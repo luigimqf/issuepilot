@@ -28,6 +28,9 @@ Fora desta feature: a API e a tela de projetos (003). A tabela `projects` nasce 
 - `@workos-inc/authkit-nextjs` (web): login AuthKit no Next.js (ADR-0005).
 - `uuidv7`: ids v7 gerados na aplicação (Postgres 16 não tem `uuidv7()` nativo).
 - Componentes shadcn/ui (copiados para o repositório, não são dependência de runtime) + `lucide-react` (ícones, design/README).
+- `jose` (integrations): verificar o JWT de sessão do AuthKit pelo JWKS do WorkOS (já é dependência do SDK; explícita para o import).
+- `clsx`, `tailwind-merge`, `class-variance-authority` (web): utilitários que os componentes copiados do shadcn/ui importam. `server-only` (web): impede importar código de sessão no cliente.
+- Desenvolvimento: `yaml` + `tsx` (contracts: validação do contrato e teste de paridade), `playwright-bdd` (raiz: `.feature` → Playwright, previsto na constituição), `postgres` e os pacotes do workspace na raiz (steps de aceite que conferem o banco), `tsx` na raiz (script `platform:create-tenant`).
 
 ## Estratégia de testes
 

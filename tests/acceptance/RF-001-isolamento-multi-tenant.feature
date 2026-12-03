@@ -1,5 +1,6 @@
 # language: pt
 # Fonte: specs/product.md (RF-001) e specs/features/001-tenancy-rbac/spec.md.
+# Os cenários de projetos dependem da API de projetos (feature 003) e ficam pendentes até lá.
 
 Funcionalidade: Isolamento multi-tenant
   Como Tenant Admin
@@ -11,10 +12,22 @@ Funcionalidade: Isolamento multi-tenant
 
   Cenário: Usuário só vê dados do próprio tenant
     Dado que estou autenticado como Tenant Admin de "Acme"
+    Quando listo os usuários
+    Então vejo apenas os usuários de "Acme"
+
+  Cenário: Recurso de outro tenant pelo id
+    Dado que estou autenticado como Tenant Admin de "Acme"
+    Quando faço PATCH /users/{id} de um usuário de "Globex"
+    Então recebo 404 com code "NOT_FOUND"
+
+  @depende-003 @fixme
+  Cenário: Usuário só vê projetos do próprio tenant
+    Dado que estou autenticado como Tenant Admin de "Acme"
     Quando listo os projetos
     Então vejo apenas o projeto de "Acme"
 
-  Cenário: Recurso de outro tenant pelo id
+  @depende-003 @fixme
+  Cenário: Projeto de outro tenant pelo id
     Dado que estou autenticado como Tenant Admin de "Acme"
     Quando peço o projeto de "Globex" pelo id
     Então recebo 404 com code "NOT_FOUND"
@@ -30,13 +43,13 @@ Funcionalidade: Isolamento multi-tenant
     Então só linhas com o tenant_id de "Acme" são retornadas
 
     Exemplos:
-      | tabela                       |
-      | users                        |
-      | roles                        |
-      | role_assignments             |
-      | invitations                  |
-      | projects                     |
-      | domain_events                |
+      | tabela           |
+      | users            |
+      | roles            |
+      | role_assignments |
+      | invitations      |
+      | projects         |
+      | domain_events    |
 
   Cenário: Evento de auditoria é imutável
     Dado um evento gravado em "domain_events" de "Acme"

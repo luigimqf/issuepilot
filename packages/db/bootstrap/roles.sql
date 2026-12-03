@@ -44,5 +44,12 @@ ALTER DEFAULT PRIVILEGES FOR ROLE migrator IN SCHEMA public
 ALTER DEFAULT PRIVILEGES FOR ROLE migrator IN SCHEMA public
   GRANT USAGE, SELECT ON SEQUENCES TO app_user;
 
--- pgvector (base de conhecimento). Criar extensão exige o administrador, por isso fica aqui.
+-- withPlatform (packages/db) abre a transação como app_user e faz SET LOCAL ROLE platform_admin.
+-- INHERIT FALSE: o app_user não herda os privilégios nem as policies do platform_admin; só os usa
+-- depois do SET ROLE (que a API só faz com o PLATFORM_ADMIN_TOKEN válido). Exige Postgres 16.
+GRANT platform_admin TO app_user WITH INHERIT FALSE, SET TRUE;
+
+-- Extensões. Criar extensão exige o administrador, por isso ficam aqui.
+-- pgvector: base de conhecimento. citext: e-mails sem diferenciar maiúsculas (users, invitations).
 CREATE EXTENSION IF NOT EXISTS vector;
+CREATE EXTENSION IF NOT EXISTS citext;

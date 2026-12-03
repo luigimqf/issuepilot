@@ -157,7 +157,7 @@ Pessoa com acesso a um tenant. Um mesmo e-mail em dois tenants = dois registros.
 | user_id | uuid | sim | FK `users` |
 | role_id | uuid | sim | FK `roles` |
 | project_id | uuid | não | FK `projects`; nulo = tenant inteiro |
-| created_by | uuid | sim | FK `users` |
+| created_by | uuid | sim | FK `users`; na aceitação de convite, `invitations.invited_by` ou, se nulo, o próprio usuário |
 | created_at | timestamptz | sim | UTC |
 
 **Índices:** único `(tenant_id, user_id, role_id, coalesce(project_id, '00000000-0000-0000-0000-000000000000'))`.
@@ -174,7 +174,7 @@ Pessoa com acesso a um tenant. Um mesmo e-mail em dois tenants = dois registros.
 | roles | jsonb | sim | `[{ roleKey, projectId? }]`, ao menos 1 |
 | workos_invitation_id | text | não | |
 | status | text | sim | `pending` / `accepted` / `revoked` / `expired` |
-| invited_by | uuid | sim | FK `users` |
+| invited_by | uuid | não | FK `users`; nulo = convite criado pelo Platform Admin (primeiro Tenant Admin do tenant) |
 | expires_at | timestamptz | sim | criado com +7 dias |
 | created_at, updated_at | timestamptz | sim | UTC |
 

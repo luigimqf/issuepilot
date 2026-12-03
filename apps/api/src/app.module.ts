@@ -1,5 +1,6 @@
-import { Module } from "@nestjs/common";
+import { Module, type DynamicModule } from "@nestjs/common";
 import { HealthModule } from "./health/health.module.js";
+import { InfraModule, type InfraOverrides } from "./infra/infra.module.js";
 import { AuditModule } from "./modules/audit/audit.module.js";
 import { ConfigHealthModule } from "./modules/config-health/config-health.module.js";
 import { IdentityModule } from "./modules/identity/identity.module.js";
@@ -9,17 +10,24 @@ import { RulesModule } from "./modules/rules/rules.module.js";
 import { SpecsModule } from "./modules/specs/specs.module.js";
 import { WorkflowModule } from "./modules/workflow/workflow.module.js";
 
-@Module({
-  imports: [
-    HealthModule,
-    IdentityModule,
-    WorkflowModule,
-    SpecsModule,
-    RulesModule,
-    KnowledgeModule,
-    IntegrationsModule,
-    AuditModule,
-    ConfigHealthModule,
-  ],
-})
-export class AppModule {}
+@Module({})
+export class AppModule {
+  /** `overrides` permite aos testes injetar o fake de identidade e o DbClient. */
+  static register(overrides: InfraOverrides = {}): DynamicModule {
+    return {
+      module: AppModule,
+      imports: [
+        InfraModule.register(overrides),
+        HealthModule,
+        IdentityModule,
+        WorkflowModule,
+        SpecsModule,
+        RulesModule,
+        KnowledgeModule,
+        IntegrationsModule,
+        AuditModule,
+        ConfigHealthModule,
+      ],
+    };
+  }
+}

@@ -1,0 +1,32 @@
+import {
+  BASE_ROLES,
+  can,
+  type EffectivePermission,
+  type Permission,
+  type RoleKey,
+} from "@issue-pilot/domain";
+
+export interface MenuItem {
+  href: string;
+  label: string;
+  icon: "home" | "users";
+  /** Permissão no tenant inteiro exigida para ver o item; nulo = todos. */
+  permission: Permission | null;
+}
+
+/** Menu do console. Cada tela mostra só o que o papel pode ver (design/README.md). */
+export const MENU: readonly MenuItem[] = [
+  { href: "/", label: "Início", icon: "home", permission: null },
+  { href: "/usuarios", label: "Usuários e papéis", icon: "users", permission: "users.manage" },
+];
+
+export function menuFor(permissions: readonly EffectivePermission[]): MenuItem[] {
+  return MENU.filter((item) => item.permission === null || can(permissions, item.permission));
+}
+
+/** Rótulo do papel principal (o primeiro, na ordem da matriz) para o rodapé do menu. */
+export function primaryRoleLabel(roleKeys: readonly RoleKey[]): string | null {
+  const order = Object.keys(BASE_ROLES) as RoleKey[];
+  const first = [...roleKeys].sort((a, b) => order.indexOf(a) - order.indexOf(b))[0];
+  return first ? BASE_ROLES[first].name : null;
+}

@@ -1,13 +1,35 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
+import { defineBddConfig } from "playwright-bdd";
 import { apiUrl, appUrl, usingExternalServers } from "./tests/e2e/urls.js";
 
 const ci = Boolean(process.env.CI);
 
+// Banco e credenciais locais vêm do .env (no CI, das variáveis do job).
+const rootEnv = resolve(import.meta.dirname, ".env");
+if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
+// O e2e usa o adapter fake de identidade: a API só o aceita com NODE_ENV=test.
+process.env.PLATFORM_ADMIN_TOKEN ||= "e2e-only-platform-token";
+
+const testEnv = {
+  NODE_ENV: "test",
+  IDENTITY_PROVIDER: "fake",
+  PLATFORM_ADMIN_TOKEN: process.env.PLATFORM_ADMIN_TOKEN,
+};
+
+// Testes de aceite: os .feature de tests/acceptance viram testes do Playwright (playwright-bdd).
+const acceptanceDir = defineBddConfig({
+  features: "tests/acceptance/*.feature",
+  steps: "tests/acceptance/steps/*.ts",
+  outputDir: ".features-gen",
+});
+
 // Por padrão sobe api e web já compiladas (pnpm test:e2e compila antes).
-// Para testar contra o docker compose (proxy que imita o ALB):
+// Para testar contra o docker compose (proxy que imita o ALB), o compose precisa rodar com
+// NODE_ENV=test e IDENTITY_PROVIDER=fake:
 //   E2E_APP_URL=http://localhost:3000 E2E_API_URL=http://localhost:3000/api pnpm exec playwright test
 export default defineConfig({
-  testDir: "./tests/e2e",
   forbidOnly: ci,
   retries: ci ? 1 : 0,
   reporter: ci ? [["github"], ["html", { open: "never" }]] : "list",
@@ -15,19 +37,23 @@ export default defineConfig({
     baseURL: appUrl,
     trace: "on-first-retry",
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    { name: "e2e", testDir: "./tests/e2e", use: { ...devices["Desktop Chrome"] } },
+    { name: "aceite", testDir: acceptanceDir, use: { ...devices["Desktop Chrome"] } },
+  ],
   webServer: usingExternalServers
     ? undefined
     : [
         {
           command: "pnpm --filter @issue-pilot/api start",
           url: `${apiUrl}/health`,
-          env: { API_PORT: new URL(apiUrl).port },
+          env: { ...testEnv, API_PORT: new URL(apiUrl).port },
           reuseExistingServer: !ci,
         },
         {
           command: "pnpm --filter @issue-pilot/web start",
-          url: appUrl,
+          url: `${appUrl}/login`,
+          env: { ...testEnv, API_INTERNAL_URL: apiUrl },
           reuseExistingServer: !ci,
         },
       ],

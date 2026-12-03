@@ -23,5 +23,9 @@
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
+  },
+  "dependencies": {
+    "@workos-inc/node": "^12.4.1",
+    "jose": "^6.2.19"
   }
 }

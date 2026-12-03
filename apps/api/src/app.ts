@@ -1,17 +1,39 @@
 import "reflect-metadata";
-import { ConsoleLogger, type INestApplication } from "@nestjs/common";
+import {
+  ConsoleLogger,
+  type INestApplication,
+  type LoggerService,
+  type LogLevel,
+} from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
+import { z } from "zod";
 import { AppModule } from "./app.module.js";
+import { ErrorFilter } from "./common/errors/error.filter.js";
+import type { InfraOverrides } from "./infra/infra.module.js";
 
 /** Prefixo de todas as rotas: o ALB manda `/api/*` para a API (ADR-0006). */
 export const API_PREFIX = "api";
 
-export async function createApp(): Promise<INestApplication> {
-  const app = await NestFactory.create(AppModule, {
-    // Logs em JSON estruturado (infra/README.md › Observabilidade).
-    logger: new ConsoleLogger({ json: true }),
-  });
+// Mensagens padrão de validação em pt-BR; as da spec vêm dos próprios schemas (packages/contracts).
+z.config(z.locales.pt());
+
+/** Configuração comum à aplicação real e à dos testes. */
+export function configureApp<T extends INestApplication>(app: T): T {
   app.setGlobalPrefix(API_PREFIX);
+  app.useGlobalFilters(new ErrorFilter());
   app.enableShutdownHooks();
   return app;
+}
+
+export async function createApp(
+  options: InfraOverrides & { logger?: LoggerService | LogLevel[] | false } = {},
+): Promise<INestApplication> {
+  const { logger, ...overrides } = options;
+  const app = await NestFactory.create(AppModule.register(overrides), {
+    // Logs em JSON estruturado (infra/README.md › Observabilidade).
+    logger: logger ?? new ConsoleLogger({ json: true }),
+    // Erro na inicialização (ex. IDENTITY_PROVIDER=fake fora de teste) rejeita em vez de abortar o processo.
+    abortOnError: false,
+  });
+  return configureApp(app);
 }

@@ -1,0 +1,203 @@
+// Helpers dos testes de integração da API: app em memória com o adapter fake de identidade
+// e Postgres real (papel app_user). Os dados de teste são semeados pelo próprio packages/db.
+import type { INestApplication, Type } from "@nestjs/common";
+import { Test } from "@nestjs/testing";
+import {
+  createDbClient,
+  enterTenant,
+  eventsRepo,
+  identityRepo,
+  projectsRepo,
+  type DbClient,
+} from "@issue-pilot/db";
+import { BASE_ROLES, ROLE_KEYS, type RoleKey } from "@issue-pilot/domain";
+import {
+  encodeFakeSessionToken,
+  FakeIdentityProvider,
+  fakeOrganizationId,
+} from "@issue-pilot/integrations";
+import { uuidv7 } from "uuidv7";
+import { AppModule } from "../src/app.module.js";
+import { configureApp } from "../src/app.js";
+
+export const PLATFORM_TOKEN = process.env.PLATFORM_ADMIN_TOKEN!;
+
+export interface TestApp {
+  app: INestApplication;
+  baseUrl: string;
+  fake: FakeIdentityProvider;
+  db: DbClient;
+  close(): Promise<void>;
+}
+
+export async function createTestApp(
+  options: { controllers?: Type[]; fake?: FakeIdentityProvider } = {},
+): Promise<TestApp> {
+  const fake = options.fake ?? new FakeIdentityProvider();
+  const db = createDbClient(process.env.DATABASE_URL!, { max: 4 });
+  const moduleRef = await Test.createTestingModule({
+    imports: [AppModule.register({ identityProvider: fake, db })],
+    controllers: options.controllers ?? [],
+  }).compile();
+  const app = configureApp(moduleRef.createNestApplication({ logger: false }));
+  await app.listen(0);
+  const baseUrl = `${await app.getUrl()}/api`;
+  return {
+    app,
+    baseUrl,
+    fake,
+    db,
+    close: async () => {
+      await app.close();
+      await db.close();
+    },
+  };
+}
+
+export interface SeededUser {
+  id: string;
+  workosUserId: string;
+  email: string;
+  name: string;
+  token: string;
+  assignmentIds: string[];
+}
+
+export interface SeededTenant {
+  id: string;
+  slug: string;
+  name: string;
+  orgId: string;
+  roleIds: Record<RoleKey, string>;
+  projects: Record<string, string>;
+  users: Record<string, SeededUser>;
+}
+
+export interface SeedSpec {
+  name: string;
+  projects?: string[];
+  users?: Record<
+    string,
+    { roles: Array<{ roleKey: RoleKey; project?: string }>; status?: "active" | "deactivated" }
+  >;
+}
+
+const suffix = () => uuidv7().slice(-8);
+
+/** Cria um tenant completo direto no banco (com os papéis base), como o provisionamento faz. */
+export async function seedTenant(db: DbClient, spec: SeedSpec): Promise<SeededTenant> {
+  const id = uuidv7();
+  const slug = `${spec.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${suffix()}`;
+  const orgId = fakeOrganizationId(id);
+  const roleIds = Object.fromEntries(ROLE_KEYS.map((k) => [k, uuidv7()])) as Record<
+    RoleKey,
+    string
+  >;
+  const projectsByName: Record<string, string> = {};
+  const usersByLabel: Record<string, SeededUser> = {};
+
+  await db.withPlatform(async (tx) => {
+    await identityRepo.insertTenant(tx, { id, name: spec.name, slug, workosOrganizationId: orgId });
+    await enterTenant(tx, id);
+    await identityRepo.insertRoles(
+      tx,
+      ROLE_KEYS.map((key) => ({ id: roleIds[key], tenantId: id, key, ...BASE_ROLES[key] })),
+    );
+  });
+
+  await db.withTenant(id, async (tx) => {
+    for (const name of spec.projects ?? []) {
+      projectsByName[name] = uuidv7();
+      await projectsRepo.insertProject(tx, { id: projectsByName[name]!, tenantId: id, name });
+    }
+    for (const [label, userSpec] of Object.entries(spec.users ?? {})) {
+      const userId = uuidv7();
+      const workosUserId = `user_${label}_${suffix()}`;
+      const email = `${label}@${slug}.test`;
+      const name = label.charAt(0).toUpperCase() + label.slice(1);
+      await identityRepo.insertUser(tx, { id: userId, tenantId: id, workosUserId, email, name });
+      if (userSpec.status === "deactivated")
+        await identityRepo.updateUser(tx, userId, { status: "deactivated" });
+      const assignmentIds: string[] = [];
+      for (const role of userSpec.roles) {
+        const assignmentId = uuidv7();
+        assignmentIds.push(assignmentId);
+        await identityRepo.insertAssignment(tx, {
+          id: assignmentId,
+          tenantId: id,
+          userId,
+          roleId: roleIds[role.roleKey],
+          projectId: role.project ? projectsByName[role.project]! : null,
+          createdBy: userId,
+        });
+      }
+      usersByLabel[label] = {
+        id: userId,
+        workosUserId,
+        email,
+        name,
+        assignmentIds,
+        token: encodeFakeSessionToken({ userId: workosUserId, organizationId: orgId, email, name }),
+      };
+    }
+  });
+
+  return {
+    id,
+    slug,
+    name: spec.name,
+    orgId,
+    roleIds,
+    projects: projectsByName,
+    users: usersByLabel,
+  };
+}
+
+/** Sessão fake de alguém que ainda não é User do tenant (convidado) ou de nenhuma organização. */
+export function sessionToken(claims: {
+  userId?: string;
+  organizationId: string | null;
+  email: string;
+  name?: string;
+}) {
+  return encodeFakeSessionToken({
+    userId: claims.userId ?? `user_${suffix()}`,
+    organizationId: claims.organizationId,
+    email: claims.email,
+    name: claims.name ?? claims.email.split("@")[0]!,
+  });
+}
+
+export interface ApiResponse<T = unknown> {
+  status: number;
+  body: T;
+}
+
+/** Chamada HTTP à API de teste com token Bearer opcional. */
+export async function call<T = Record<string, unknown>>(
+  baseUrl: string,
+  method: string,
+  path: string,
+  options: { token?: string; body?: unknown } = {},
+): Promise<ApiResponse<T>> {
+  const response = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers: {
+      ...(options.token ? { authorization: `Bearer ${options.token}` } : {}),
+      ...(options.body !== undefined ? { "content-type": "application/json" } : {}),
+    },
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+  });
+  const text = await response.text();
+  return { status: response.status, body: (text ? JSON.parse(text) : null) as T };
+}
+
+/** Eventos de domínio do tenant (para conferir auditoria nos testes). */
+export function eventsOf(db: DbClient, tenantId: string, eventType: string) {
+  return db.withTenant(tenantId, (tx) => eventsRepo.listEventsByType(tx, eventType));
+}
+
+/** O slug existe? (lido como platform_admin; não depende de paginação nem de execuções anteriores). */
+export function slugExists(db: DbClient, slug: string) {
+  return db.withPlatform((tx) => identityRepo.slugInUse(tx, slug));
+}

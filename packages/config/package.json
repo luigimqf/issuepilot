@@ -8,12 +8,21 @@
     "./prettier": "./prettier.json",
     "./tsconfig/*": "./tsconfig/*"
   },
+  "scripts": {
+    "test": "vitest run"
+  },
   "dependencies": {
     "@eslint/js": "^10.0.1",
     "@next/eslint-plugin-next": "^16.4.6",
     "eslint-config-prettier": "^10.1.9",
     "globals": "^17.15.0",
     "typescript-eslint": "^8.74.0"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "eslint": "^10.16.0",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   },
   "peerDependencies": {
     "eslint": "^10.0.0",

@@ -1,0 +1,240 @@
+// T12: GET /users, PATCH /users/{id}, POST /users/{id}/role-assignments, DELETE /role-assignments/{id}
+// (cenários "Último Tenant Admin", "Sem permissão para gerenciar usuários", "Admin informa a conta do Jira",
+// "Usuário só vê dados do próprio tenant" e "Recurso de outro tenant pelo id" na camada de API).
+import { roleAssignmentSchema, userListSchema, userSchema } from "@issue-pilot/contracts";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { UserLifecycleHooks } from "../src/modules/identity/user-lifecycle.hooks.js";
+import {
+  call,
+  createTestApp,
+  eventsOf,
+  seedTenant,
+  type SeededTenant,
+  type TestApp,
+} from "./helpers.js";
+
+let t: TestApp;
+let acme: SeededTenant;
+let globex: SeededTenant;
+const deactivated: Array<{ tenantId: string; userId: string }> = [];
+
+beforeAll(async () => {
+  t = await createTestApp();
+  t.app.get(UserLifecycleHooks).register({
+    onUserDeactivated: async (_tx, ctx) => {
+      deactivated.push(ctx);
+    },
+  });
+  acme = await seedTenant(t.db, {
+    name: "Acme",
+    projects: ["Pagamentos"],
+    users: {
+      admin: { roles: [{ roleKey: "tenant_admin" }] },
+      lead: { roles: [{ roleKey: "tech_lead" }] },
+      ana: { roles: [{ roleKey: "developer", project: "Pagamentos" }] },
+    },
+  });
+  globex = await seedTenant(t.db, {
+    name: "Globex",
+    projects: ["Faturamento"],
+    users: { admin: { roles: [{ roleKey: "tenant_admin" }] } },
+  });
+});
+
+afterAll(async () => {
+  await t?.close();
+});
+
+const asAdmin = (method: string, path: string, body?: unknown) =>
+  call(t.baseUrl, method, path, { token: acme.users.admin!.token, body });
+
+describe("GET /users", () => {
+  it("Usuário só vê dados do próprio tenant, com papéis e paginação", async () => {
+    const res = await asAdmin("GET", "/users");
+    expect(res.status).toBe(200);
+    const { data, meta } = userListSchema.parse(res.body);
+    expect(data?.map((u) => u.id).sort()).toEqual(
+      Object.values(acme.users)
+        .map((u) => u.id)
+        .sort(),
+    );
+    expect(meta).toEqual({ page: 1, pageSize: 20, total: 3 });
+    expect(data?.find((u) => u.id === acme.users.ana!.id)?.roleAssignments).toEqual([
+      {
+        id: acme.users.ana!.assignmentIds[0],
+        roleKey: "developer",
+        projectId: acme.projects.Pagamentos,
+      },
+    ]);
+  });
+
+  it("busca por nome ou e-mail e pagina", async () => {
+    const byName = userListSchema.parse((await asAdmin("GET", "/users?q=ana")).body);
+    expect(byName.data?.map((u) => u.id)).toEqual([acme.users.ana!.id]);
+    const page2 = userListSchema.parse((await asAdmin("GET", "/users?page=2&pageSize=2")).body);
+    expect(page2.data).toHaveLength(1);
+    expect(page2.meta).toEqual({ page: 2, pageSize: 2, total: 3 });
+  });
+
+  it("pageSize acima de 100 → 400", async () => {
+    expect((await asAdmin("GET", "/users?pageSize=101")).status).toBe(400);
+  });
+
+  it("Sem permissão para gerenciar usuários (Tech Lead) → 403", async () => {
+    const res = await call(t.baseUrl, "GET", "/users", { token: acme.users.lead!.token });
+    expect(res.status).toBe(403);
+    expect(res.body).toMatchObject({ code: "FORBIDDEN" });
+  });
+});
+
+describe("PATCH /users/{id}", () => {
+  it("Recurso de outro tenant pelo id → 404", async () => {
+    const res = await asAdmin("PATCH", `/users/${globex.users.admin!.id}`, {
+      status: "deactivated",
+    });
+    expect(res.status).toBe(404);
+    expect(res.body).toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("Admin informa a conta do Jira", async () => {
+    const res = await asAdmin("PATCH", `/users/${acme.users.ana!.id}`, {
+      issueTrackerAccountId: "5b10ac8d82e05b22cc7d4ef5",
+    });
+    expect(res.status).toBe(200);
+    expect(userSchema.parse(res.body).issueTrackerAccountId).toBe("5b10ac8d82e05b22cc7d4ef5");
+    const events = await eventsOf(t.db, acme.id, "user.issue_tracker_account_updated");
+    expect(events.at(-1)).toMatchObject({
+      actorId: acme.users.admin!.id,
+      payload: { userId: acme.users.ana!.id },
+    });
+    // O id da conta é dado pessoal: não vai para o payload do evento.
+    expect(JSON.stringify(events.at(-1)?.payload)).not.toContain("5b10ac8d82e05b22cc7d4ef5");
+  });
+
+  it("limpa a conta do Jira com null", async () => {
+    const res = await asAdmin("PATCH", `/users/${acme.users.ana!.id}`, {
+      issueTrackerAccountId: null,
+    });
+    expect(userSchema.parse(res.body).issueTrackerAccountId).toBeNull();
+  });
+
+  it("desativar chama o gancho onUserDeactivated e grava user.deactivated; reativar grava user.reactivated", async () => {
+    const res = await asAdmin("PATCH", `/users/${acme.users.ana!.id}`, { status: "deactivated" });
+    expect(res.status).toBe(200);
+    expect(userSchema.parse(res.body).status).toBe("deactivated");
+    expect(deactivated).toContainEqual({ tenantId: acme.id, userId: acme.users.ana!.id });
+    expect((await eventsOf(t.db, acme.id, "user.deactivated")).at(-1)).toMatchObject({
+      payload: { userId: acme.users.ana!.id },
+    });
+    // A sessão da pessoa desativada deixa de valer.
+    expect((await call(t.baseUrl, "GET", "/me", { token: acme.users.ana!.token })).status).toBe(
+      403,
+    );
+
+    const back = await asAdmin("PATCH", `/users/${acme.users.ana!.id}`, { status: "active" });
+    expect(userSchema.parse(back.body).status).toBe("active");
+    expect(await eventsOf(t.db, acme.id, "user.reactivated")).toHaveLength(1);
+  });
+
+  it("não desativa o único Tenant Admin → 409 LAST_TENANT_ADMIN", async () => {
+    const res = await asAdmin("PATCH", `/users/${acme.users.admin!.id}`, { status: "deactivated" });
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({
+      code: "LAST_TENANT_ADMIN",
+      message: "O tenant precisa ter pelo menos um Tenant Admin.",
+    });
+  });
+
+  it("corpo vazio → 400", async () => {
+    expect((await asAdmin("PATCH", `/users/${acme.users.ana!.id}`, {})).status).toBe(400);
+  });
+});
+
+describe("POST /users/{id}/role-assignments", () => {
+  it("atribui papel restrito a projeto e grava role.assigned", async () => {
+    const res = await asAdmin("POST", `/users/${acme.users.ana!.id}/role-assignments`, {
+      roleKey: "auditor",
+      projectId: acme.projects.Pagamentos,
+    });
+    expect(res.status).toBe(201);
+    expect(roleAssignmentSchema.parse(res.body)).toMatchObject({
+      roleKey: "auditor",
+      projectId: acme.projects.Pagamentos,
+    });
+    expect((await eventsOf(t.db, acme.id, "role.assigned")).at(-1)).toMatchObject({
+      actorId: acme.users.admin!.id,
+      projectId: acme.projects.Pagamentos,
+      payload: {
+        userId: acme.users.ana!.id,
+        roleKey: "auditor",
+        projectId: acme.projects.Pagamentos,
+      },
+    });
+  });
+
+  it("mesmo papel no mesmo escopo → 409", async () => {
+    const res = await asAdmin("POST", `/users/${acme.users.ana!.id}/role-assignments`, {
+      roleKey: "auditor",
+      projectId: acme.projects.Pagamentos,
+    });
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("projeto de outro tenant → 404", async () => {
+    const res = await asAdmin("POST", `/users/${acme.users.ana!.id}/role-assignments`, {
+      roleKey: "developer",
+      projectId: globex.projects.Faturamento,
+    });
+    expect(res.status).toBe(404);
+  });
+
+  it("usuário de outro tenant → 404", async () => {
+    const res = await asAdmin("POST", `/users/${globex.users.admin!.id}/role-assignments`, {
+      roleKey: "auditor",
+    });
+    expect(res.status).toBe(404);
+  });
+
+  it("papel inválido → 400", async () => {
+    const res = await asAdmin("POST", `/users/${acme.users.ana!.id}/role-assignments`, {
+      roleKey: "gestao",
+    });
+    expect(res.status).toBe(400);
+  });
+});
+
+describe("DELETE /role-assignments/{id}", () => {
+  it("Último Tenant Admin: remover o próprio papel → 409 com a mensagem da spec", async () => {
+    const res = await asAdmin("DELETE", `/role-assignments/${acme.users.admin!.assignmentIds[0]}`);
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({
+      code: "LAST_TENANT_ADMIN",
+      message: "O tenant precisa ter pelo menos um Tenant Admin.",
+    });
+  });
+
+  it("com outro Tenant Admin, remove e grava role.unassigned", async () => {
+    const assigned = await asAdmin("POST", `/users/${acme.users.lead!.id}/role-assignments`, {
+      roleKey: "tenant_admin",
+    });
+    expect(assigned.status).toBe(201);
+    const res = await asAdmin("DELETE", `/role-assignments/${acme.users.admin!.assignmentIds[0]}`);
+    expect(res.status).toBe(204);
+    expect((await eventsOf(t.db, acme.id, "role.unassigned")).at(-1)).toMatchObject({
+      payload: { userId: acme.users.admin!.id, roleKey: "tenant_admin", projectId: null },
+    });
+  });
+
+  it("atribuição de outro tenant → 404", async () => {
+    const res = await call(
+      t.baseUrl,
+      "DELETE",
+      `/role-assignments/${globex.users.admin!.assignmentIds[0]}`,
+      {
+        token: acme.users.lead!.token,
+      },
+    );
+    expect(res.status).toBe(404);
+  });
+});

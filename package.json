@@ -14,18 +14,28 @@
     "format": "prettier --write .",
     "typecheck": "turbo run typecheck && tsc -p tsconfig.json",
     "test": "turbo run test",
-    "test:e2e": "turbo run build --filter=@issue-pilot/api --filter=@issue-pilot/web && playwright test",
+    "test:e2e": "turbo run build --filter=@issue-pilot/api --filter=@issue-pilot/web && bddgen && playwright test",
     "db:bootstrap": "pnpm --filter @issue-pilot/db db:bootstrap",
     "db:generate": "pnpm --filter @issue-pilot/db db:generate",
-    "db:migrate": "pnpm --filter @issue-pilot/db db:migrate"
+    "db:migrate": "pnpm --filter @issue-pilot/db db:migrate",
+    "db:migrate:down": "pnpm --filter @issue-pilot/db db:migrate:down",
+    "contract:check": "pnpm --filter @issue-pilot/contracts contract:check",
+    "platform:create-tenant": "tsx scripts/platform/create-tenant.ts"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@issue-pilot/config": "workspace:*",
     "@issue-pilot/contracts": "workspace:*",
+    "@issue-pilot/db": "workspace:*",
+    "@issue-pilot/domain": "workspace:*",
+    "@issue-pilot/integrations": "workspace:*",
     "@playwright/test": "^1.65.2",
     "@types/node": "catalog:",
     "eslint": "^10.16.0",
+    "playwright-bdd": "^9.2.1",
+    "postgres": "^4.2.0",
     "prettier": "^3.10.1",
+    "tsx": "^4.23.15",
     "turbo": "^2.11.13",
     "typescript": "catalog:"
   }
