@@ -13,11 +13,16 @@
   },
   "dependencies": {
     "@issue-pilot/contracts": "workspace:*",
+    "@issue-pilot/db": "workspace:*",
+    "@issue-pilot/domain": "workspace:*",
+    "@issue-pilot/integrations": "workspace:*",
     "@nestjs/common": "^12.6.3",
     "@nestjs/core": "^12.6.3",
     "@nestjs/platform-express": "^12.6.3",
     "reflect-metadata": "^0.2.2",
-    "rxjs": "^7.8.2"
+    "rxjs": "^7.8.2",
+    "uuidv7": "^1.2.1",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@issue-pilot/config": "workspace:*",

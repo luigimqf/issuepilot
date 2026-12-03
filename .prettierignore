@@ -16,3 +16,5 @@ packages/db/migrations/
 playwright-report/
 test-results/
 next-env.d.ts
+.features-gen/
+apps/web/app/theme.css

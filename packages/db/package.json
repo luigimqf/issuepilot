@@ -19,7 +19,8 @@
     "test": "vitest run",
     "db:bootstrap": "tsx scripts/bootstrap.ts",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate"
+    "db:migrate": "drizzle-kit migrate",
+    "db:migrate:down": "tsx scripts/migrate-down.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",

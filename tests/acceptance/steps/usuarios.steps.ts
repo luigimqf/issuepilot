@@ -1,0 +1,155 @@
+// RF-003 — Usuários, convites e papéis.
+import { randomUUID } from "node:crypto";
+import { expect, type Page } from "@playwright/test";
+import { eventsRepo, identityRepo } from "@issue-pilot/db";
+import { Given, pending, Then, When } from "./fixtures.js";
+
+const DAY = 24 * 60 * 60 * 1000;
+
+Given(
+  "o tenant {string} com um projeto {string}",
+  async ({ world }, name: string, project: string) => {
+    world.meTenant = await world.createTenant(name, { projects: [project] });
+  },
+);
+
+Given("que sou Tenant Admin", async ({ world, page }) => {
+  world.me = world.meTenant!.people.admin!;
+  await world.signIn(page, world.me);
+});
+
+Given("que sou o único Tenant Admin", async ({ world, page }) => {
+  world.me = world.meTenant!.people.admin!;
+  await world.signIn(page, world.me);
+});
+
+Given("que sou Tech Lead", async ({ world, page }) => {
+  world.me = await world.addPerson(world.meTenant!, "lead", "tech_lead");
+  await world.signIn(page, world.me);
+});
+
+// A tela só oferece "Tenant inteiro" até a API de projetos (feature 003).
+When("convido {string} como Developer no projeto {string}", pending("feature 003", 2));
+
+async function invite(page: Page, email: string) {
+  await page.goto("/usuarios");
+  await page.getByRole("button", { name: "Convidar pessoa" }).click();
+  const dialog = page.getByRole("dialog", { name: "Convidar pessoa" });
+  await dialog.getByLabel("E-mail corporativo").fill(email);
+  await dialog.getByRole("button", { name: "Enviar convite" }).click();
+}
+
+When("convido {string}", async ({ page }, email: string) => {
+  await invite(page, email);
+});
+
+When("convido {string} de novo", async ({ page }, email: string) => {
+  await invite(page, email);
+});
+
+When("removo meu papel de Tenant Admin", async ({ world, page }) => {
+  await page.goto("/usuarios");
+  const myRow = page.getByRole("row", { name: new RegExp(world.me!.email) });
+  await myRow.getByRole("button", { name: "Remover papel Tenant Admin" }).click();
+});
+
+async function saveSettings(page: Page, limit: number, approver?: string) {
+  await page.goto("/usuarios");
+  const section = page.getByRole("region", { name: "Configurações da pipeline" });
+  await section
+    .getByLabel("Tentativas automáticas de correção antes de escalar para o dev")
+    .fill(String(limit));
+  if (approver) await section.getByRole("radio", { name: approver }).check();
+  await section.getByRole("button", { name: "Salvar" }).click();
+}
+
+When(
+  "defino o limite de iterações como {int} e {string} para decidir mudanças de escopo",
+  async ({ page }, limit: number, approver: string) => {
+    await saveSettings(page, limit, approver);
+  },
+);
+
+When("defino o limite de iterações como {int}", async ({ page }, limit: number) => {
+  await saveSettings(page, limit);
+});
+
+Then(
+  "ao aceitar, Ana tem a permissão {string} só em {string}",
+  async ({ world }, permission: string, project: string) => {
+    const tenant = world.meTenant!;
+    const ana = world.person(world.data.invitedEmail as string, tenant.orgId, "Ana");
+    const me = await world.call<{ permissions: unknown[] }>("GET", "/me", { token: ana.token });
+    expect(me.status).toBe(200);
+    expect(me.body.permissions).toEqual([{ permission, projectId: tenant.projects[project] }]);
+  },
+);
+
+Then("um evento {string} é gravado", async ({ world }, eventType: string) => {
+  const events = await world.db.withTenant(world.meTenant!.id, (tx) =>
+    eventsRepo.listEventsByType(tx, eventType),
+  );
+  expect(events.length).toBeGreaterThan(0);
+});
+
+Given("um convite pendente para {string}", async ({ world }, email: string) => {
+  const res = await world.call("POST", "/invitations", {
+    token: world.meTenant!.people.admin!.token,
+    body: { email, roles: [{ roleKey: "developer" }] },
+  });
+  expect(res.status).toBe(201);
+});
+
+When(/^chamo POST \/invitations$/, async ({ world }) => {
+  await world.call("POST", "/invitations", {
+    token: world.me!.token,
+    body: { email: `novo-${world.runId}@exemplo.test`, roles: [{ roleKey: "developer" }] },
+  });
+});
+
+Then("o menu {string} não aparece para mim", async ({ world, page }, item: string) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1, name: world.meTenant!.name })).toBeVisible();
+  const menu = page.getByRole("navigation", { name: "Menu principal" });
+  await expect(menu.getByRole("link", { name: "Início" })).toBeVisible();
+  await expect(menu.getByRole("link", { name: item })).toHaveCount(0);
+});
+
+Given("um convite enviado há {int} dias", async ({ world }, days: number) => {
+  const tenant = world.meTenant!;
+  const email = `expirado-${world.runId}@${tenant.slug}.test`;
+  const createdAt = new Date(Date.now() - days * DAY);
+  await world.db.withTenant(tenant.id, (tx) =>
+    identityRepo.insertInvitation(tx, {
+      id: randomUUID(),
+      tenantId: tenant.id,
+      email,
+      roles: [{ roleKey: "developer" }],
+      invitedBy: tenant.people.admin!.id!,
+      createdAt,
+      expiresAt: new Date(createdAt.getTime() + 7 * DAY),
+    }),
+  );
+  world.data.expiredEmail = email;
+});
+
+When("a pessoa tenta aceitá-lo", async ({ world, page }) => {
+  const person = world.person(world.data.expiredEmail as string, world.meTenant!.orgId);
+  await world.signIn(page, person);
+  await page.goto("/");
+});
+
+Then("vê {string}", async ({ page }, text: string) => {
+  await expect(page.getByText(text, { exact: true })).toBeVisible();
+});
+
+// Dependem dos tokens de CLI (feature 007) e do /issue-pilot:list (feature 010).
+Given("Ana com dois tokens de CLI ativos", pending("feature 007"));
+When("o Tenant Admin desativa Ana", pending("feature 007"));
+Then("os dois tokens são revogados e o próximo comando dela no CLI falha", pending("feature 007"));
+Given("que o Jira não expôs o e-mail de Ana", pending("feature 010"));
+When("o Tenant Admin informa a conta Jira de Ana", pending("feature 010"));
+Then(
+  /^as tarefas atribuídas a essa conta passam a aparecer no \/issue-pilot:list de Ana$/,
+  pending("feature 010"),
+);

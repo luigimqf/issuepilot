@@ -42,9 +42,18 @@ describe("papéis do banco (db:bootstrap)", () => {
     expect(role).toEqual({ rolcanlogin: false, rolbypassrls: false });
   });
 
-  it("extensão pgvector instalada", async () => {
-    const rows = await app`select 1 from pg_extension where extname = 'vector'`;
-    expect(rows).toHaveLength(1);
+  it("extensões pgvector e citext instaladas", async () => {
+    const rows =
+      await app`select extname from pg_extension where extname in ('vector', 'citext') order by 1`;
+    expect(rows.map((r) => r.extname)).toEqual(["citext", "vector"]);
+  });
+
+  it("app_user pode assumir platform_admin (SET ROLE) sem herdar seus privilégios", async () => {
+    const [membership] = await app`
+      select m.inherit_option, m.set_option
+      from pg_auth_members m
+      where m.roleid = 'platform_admin'::regrole and m.member = 'app_user'::regrole`;
+    expect(membership).toEqual({ inherit_option: false, set_option: true });
   });
 });
 

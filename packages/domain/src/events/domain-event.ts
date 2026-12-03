@@ -1,0 +1,30 @@
+// Eventos de domínio (contracts/modelo-de-dados.md › DomainEvent). Gravados append-only, na mesma
+// transação da mudança que descrevem. O payload nunca leva dados sensíveis (tokens, segredos).
+
+export type ActorType = "user" | "agent" | "system" | "webhook";
+
+/** Tipos de evento da feature 001. Features seguintes acrescentam os seus. */
+export type IdentityEventType =
+  | "tenant.created"
+  | "tenant.status_changed"
+  | "tenant.settings_updated"
+  | "role.assigned"
+  | "role.unassigned"
+  | "invitation.created"
+  | "invitation.revoked"
+  | "invitation.accepted"
+  | "user.deactivated"
+  | "user.reactivated"
+  | "user.issue_tracker_account_updated";
+
+export interface NewDomainEvent {
+  tenantId: string;
+  eventType: IdentityEventType | (string & {});
+  actorType: ActorType;
+  /** `users.id`, nome do agente ou do provedor; nulo para o Platform Admin/sistema. */
+  actorId: string | null;
+  onBehalfOfUserId?: string | null;
+  projectId?: string | null;
+  issueId?: string | null;
+  payload: Record<string, unknown>;
+}

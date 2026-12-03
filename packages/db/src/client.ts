@@ -1,22 +1,93 @@
+import { sql } from "drizzle-orm";
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import * as schema from "./schema/index.js";
 
 export type Database = PostgresJsDatabase<typeof schema>;
 
+/** Transação aberta por `withTenant`/`withPlatform`. Apps só a repassam às funções deste pacote. */
+export type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
+
+export interface TenantLookup {
+  tenantId: string;
+  status: "active" | "suspended";
+}
+
+export interface LoginUserLookup {
+  userId: string;
+  status: "active" | "deactivated";
+}
+
 export interface DbClient {
+  /**
+   * Conexão crua, sem tenant: o RLS não devolve nenhuma linha de negócio por ela.
+   * Use só para checagens de infraestrutura; dados de negócio passam por `withTenant`.
+   */
   db: Database;
+  /** Única porta para dados de negócio: transação com `app.tenant_id` definido (RLS). */
+  withTenant<T>(tenantId: string, fn: (tx: Tx) => Promise<T>): Promise<T>;
+  /** Transação como `platform_admin` (só a tabela `tenants`). Use só com o token de plataforma válido. */
+  withPlatform<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
+  /** Login: tenant da organização WorkOS (função SECURITY DEFINER, devolve o mínimo). */
+  resolveTenantByWorkosOrg(workosOrganizationId: string): Promise<TenantLookup | null>;
+  /** Login: usuário do tenant pelo id do WorkOS (função SECURITY DEFINER, devolve o mínimo). */
+  findUserForLogin(tenantId: string, workosUserId: string): Promise<LoginUserLookup | null>;
   close(): Promise<void>;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function assertTenantId(tenantId: string): void {
+  if (!UUID.test(tenantId)) throw new Error("tenant_id inválido: esperado um uuid.");
+}
+
+async function setTenant(tx: Tx, tenantId: string): Promise<void> {
+  assertTenantId(tenantId);
+  await tx.execute(sql`select set_config('app.tenant_id', ${tenantId}, true)`);
+}
+
+/**
+ * Dentro de uma transação de `withPlatform`, volta ao papel da aplicação e define o tenant.
+ * Usado pelo provisionamento: cria o tenant como platform_admin e semeia os dados dele na mesma transação.
+ */
+export async function enterTenant(tx: Tx, tenantId: string): Promise<void> {
+  await tx.execute(sql`set local role none`);
+  await setTenant(tx, tenantId);
 }
 
 /**
  * Cria a conexão com o banco. Apps nunca importam o Drizzle direto: usam o que este pacote exporta.
- * A feature 001 acrescenta `withTenant`, que será a única porta para dados de negócio.
+ * A conexão deve usar o papel `app_user` (DATABASE_URL), sem BYPASSRLS.
  */
 export function createDbClient(url: string, options: { max?: number } = {}): DbClient {
-  const sql = postgres(url, { max: options.max ?? 10, onnotice: () => {} });
+  const client = postgres(url, { max: options.max ?? 10, onnotice: () => {} });
+  const db = drizzle(client, { schema });
+
   return {
-    db: drizzle(sql, { schema }),
-    close: () => sql.end(),
+    db,
+    withTenant: async (tenantId, fn) => {
+      assertTenantId(tenantId);
+      return db.transaction(async (tx) => {
+        await setTenant(tx, tenantId);
+        return fn(tx);
+      });
+    },
+    withPlatform: (fn) =>
+      db.transaction(async (tx) => {
+        await tx.execute(sql`set local role platform_admin`);
+        return fn(tx);
+      }),
+    resolveTenantByWorkosOrg: async (workosOrganizationId) => {
+      const [row] = await client<{ tenant_id: string; status: TenantLookup["status"] }[]>`
+        select tenant_id::text, status from resolve_tenant_by_workos_org(${workosOrganizationId})`;
+      return row ? { tenantId: row.tenant_id, status: row.status } : null;
+    },
+    findUserForLogin: async (tenantId, workosUserId) => {
+      assertTenantId(tenantId);
+      const [row] = await client<{ user_id: string; status: LoginUserLookup["status"] }[]>`
+        select user_id::text, status from find_user_for_login(${tenantId}, ${workosUserId})`;
+      return row ? { userId: row.user_id, status: row.status } : null;
+    },
+    close: () => client.end(),
   };
 }

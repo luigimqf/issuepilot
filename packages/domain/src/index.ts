@@ -1,3 +1,5 @@
-// Entidades, máquina de estados e eventos de domínio (sem I/O, sem fornecedor)
-// Vazio no esqueleto: o conteúdo chega com as features (specs/features/).
-export {};
+// Entidades, máquina de estados e eventos de domínio (sem I/O, sem fornecedor).
+export * from "./errors.js";
+export * from "./events/domain-event.js";
+export * from "./identity/permissions.js";
+export * from "./identity/rules.js";

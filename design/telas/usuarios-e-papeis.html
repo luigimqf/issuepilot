@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mockup · Usuários e papéis — issue-pilot</title>
+    <!--
+      Mockup da feature 001 (RF-003): tela Usuários e papéis + seção Configurações da pipeline.
+      Textos da tabela "Textos da interface" de specs/features/001-tenancy-rbac/spec.md.
+      Textos marcados com o selo "proposto" NÃO estão na spec e precisam de aprovação.
+      Cores, fontes e raios de design/tokens.json (claro e escuro).
+      Use os botões do topo para alternar o estado mostrado e o tema.
+    -->
+    <style>
+      :root {
+        --primary: #2563eb;
+        --primary-foreground: #ffffff;
+        --background: #ffffff;
+        --foreground: #0f172a;
+        --muted: #f1f5f9;
+        --muted-foreground: #64748b;
+        --border: #e2e8f0;
+        --success: #16a34a;
+        --warning: #d97706;
+        --danger: #dc2626;
+        --radius-sm: 0.25rem;
+        --radius-md: 0.5rem;
+        --radius-lg: 0.75rem;
+        --font-sans: Inter, system-ui, sans-serif;
+        --font-mono: "JetBrains Mono", ui-monospace, monospace;
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        --primary: #60a5fa;
+        --primary-foreground: #0b1120;
+        --background: #0b1120;
+        --foreground: #e2e8f0;
+        --muted: #1e293b;
+        --muted-foreground: #94a3b8;
+        --border: #334155;
+        --success: #22c55e;
+        --warning: #f59e0b;
+        --danger: #f87171;
+        color-scheme: dark;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: var(--font-sans);
+        font-size: 14px;
+        line-height: 1.5;
+        color: var(--foreground);
+        background: var(--background);
+      }
+      button, input, select { font: inherit; color: inherit; }
+
+      /* Barra do mockup (não faz parte da tela) */
+      .mock-bar {
+        position: sticky; top: 0; z-index: 50;
+        display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;
+        padding: 0.5rem 1rem; border-bottom: 1px dashed var(--border);
+        background: var(--muted); font-size: 12px;
+      }
+      .mock-bar strong { margin-right: 0.5rem; }
+      .mock-bar button {
+        border: 1px solid var(--border); background: var(--background);
+        border-radius: var(--radius-sm); padding: 0.125rem 0.5rem; cursor: pointer;
+      }
+      .mock-bar button[aria-pressed="true"] { border-color: var(--primary); color: var(--primary); }
+      .proposed {
+        display: inline-block; margin-left: 0.25rem; padding: 0 0.25rem;
+        border: 1px dashed var(--warning); border-radius: var(--radius-sm);
+        font-size: 10px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase;
+        color: var(--muted-foreground); vertical-align: middle;
+      }
+      body.hide-proposed .proposed { display: none; }
+
+      /* Shell */
+      .shell { display: grid; grid-template-columns: 232px 1fr; min-height: calc(100vh - 41px); }
+      .sidebar {
+        border-right: 1px solid var(--border); padding: 1rem 0.75rem;
+        display: flex; flex-direction: column; gap: 1rem;
+      }
+      .brand { font-weight: 600; padding: 0 0.5rem; }
+      .tenant { font-size: 12px; color: var(--muted-foreground); padding: 0 0.5rem; }
+      .nav { display: flex; flex-direction: column; gap: 2px; }
+      .nav a {
+        display: flex; align-items: center; gap: 0.5rem; padding: 0.375rem 0.5rem;
+        border-radius: var(--radius-md); color: var(--muted-foreground); text-decoration: none;
+      }
+      .nav a[aria-current="page"] { background: var(--muted); color: var(--foreground); font-weight: 500; }
+      .nav svg, .icon { width: 16px; height: 16px; flex: none; }
+      .user-menu {
+        margin-top: auto; display: flex; gap: 0.5rem; align-items: center;
+        padding: 0.5rem; border-top: 1px solid var(--border); font-size: 12px;
+      }
+      .avatar {
+        width: 28px; height: 28px; border-radius: 999px; background: var(--muted);
+        display: grid; place-items: center; font-weight: 600; font-size: 11px;
+      }
+      main { padding: 1.5rem 2rem 3rem; max-width: 1120px; width: 100%; min-width: 0; }
+
+      /* Cabeçalho */
+      .page-header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1.25rem; }
+      h1 { font-size: 20px; font-weight: 600; margin: 0; }
+      h2 { font-size: 15px; font-weight: 600; margin: 0; }
+      .subtle { color: var(--muted-foreground); }
+
+      /* Botões */
+      .btn {
+        display: inline-flex; align-items: center; gap: 0.375rem; justify-content: center;
+        height: 34px; padding: 0 0.875rem; border-radius: var(--radius-md);
+        border: 1px solid var(--border); background: var(--background); cursor: pointer; font-weight: 500;
+      }
+      .btn-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
+      .btn-ghost { border-color: transparent; background: transparent; }
+      .btn-sm { height: 28px; padding: 0 0.5rem; font-size: 13px; }
+      .btn:focus-visible, input:focus-visible, select:focus-visible, .nav a:focus-visible {
+        outline: 2px solid var(--primary); outline-offset: 2px;
+      }
+
+      /* Cartões e tabelas */
+      .card { border: 1px solid var(--border); border-radius: var(--radius-lg); margin-bottom: 1.5rem; }
+      .card-header { display: flex; justify-content: space-between; align-items: center; padding: 0.875rem 1rem; border-bottom: 1px solid var(--border); }
+      .card-body { padding: 1rem; }
+      .table-wrap { overflow-x: auto; }
+      table { width: 100%; border-collapse: collapse; }
+      th, td { text-align: left; padding: 0.625rem 1rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
+      th { font-size: 12px; font-weight: 500; color: var(--muted-foreground); white-space: nowrap; }
+      tr:last-child td { border-bottom: 0; }
+      .person { display: flex; flex-direction: column; }
+      .person small { color: var(--muted-foreground); }
+      .badges { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+      .badge {
+        display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.0625rem 0.5rem;
+        border-radius: 999px; border: 1px solid var(--border); font-size: 12px; white-space: nowrap;
+      }
+      .badge .scope { color: var(--muted-foreground); }
+      .badge button { border: 0; background: none; padding: 0; cursor: pointer; color: var(--muted-foreground); line-height: 1; }
+      .status { display: inline-flex; align-items: center; gap: 0.375rem; font-size: 13px; }
+      .dot { width: 8px; height: 8px; border-radius: 999px; background: var(--success); }
+      .dot.off { background: var(--muted-foreground); }
+      .dot.warn { background: var(--warning); }
+      .mono { font-family: var(--font-mono); font-size: 12px; }
+      .actions { display: flex; gap: 0.25rem; justify-content: flex-end; }
+
+      /* Formulários */
+      .field { display: flex; flex-direction: column; gap: 0.375rem; margin-bottom: 1rem; }
+      label, .label { font-weight: 500; }
+      .help { font-size: 12px; color: var(--muted-foreground); }
+      input[type="email"], input[type="text"], input[type="number"], select {
+        height: 36px; padding: 0 0.625rem; border: 1px solid var(--border);
+        border-radius: var(--radius-md); background: var(--background); width: 100%;
+      }
+      input[type="number"] { width: 96px; }
+      .invalid { border-color: var(--danger) !important; }
+      .error-text { font-size: 12px; color: var(--danger); display: flex; gap: 0.25rem; align-items: center; }
+      .radios { display: flex; gap: 1rem; flex-wrap: wrap; }
+      .radios label { font-weight: 400; display: flex; gap: 0.375rem; align-items: center; }
+      .row { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+
+      /* Alertas e toasts */
+      .alert {
+        display: flex; gap: 0.5rem; align-items: flex-start; padding: 0.75rem 1rem;
+        border: 1px solid var(--border); border-left: 4px solid var(--danger);
+        border-radius: var(--radius-md); margin-bottom: 1rem;
+      }
+      .toast {
+        position: fixed; right: 1.5rem; bottom: 1.5rem; z-index: 40;
+        display: flex; gap: 0.5rem; align-items: center; padding: 0.75rem 1rem;
+        border: 1px solid var(--border); border-left: 4px solid var(--success);
+        border-radius: var(--radius-md); background: var(--background); box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+      }
+
+      /* Diálogo */
+      .overlay { position: fixed; inset: 0; z-index: 45; background: rgb(15 23 42 / 0.45); display: grid; place-items: center; padding: 1rem; }
+      .dialog {
+        width: min(480px, 100%); background: var(--background); border: 1px solid var(--border);
+        border-radius: var(--radius-lg); box-shadow: 0 16px 48px rgb(0 0 0 / 0.2);
+      }
+      .dialog header { padding: 1rem 1.25rem 0; }
+      .dialog .body { padding: 1rem 1.25rem; }
+      .dialog footer { display: flex; justify-content: flex-end; gap: 0.5rem; padding: 0 1.25rem 1.25rem; }
+
+      /* Estado vazio e página sem tenant */
+      .empty { text-align: center; padding: 2rem 1rem; color: var(--muted-foreground); }
+      .empty svg { width: 28px; height: 28px; margin-bottom: 0.5rem; }
+      .no-tenant { min-height: calc(100vh - 41px); display: grid; place-items: center; padding: 2rem; text-align: center; }
+      .no-tenant .box { max-width: 420px; }
+
+      [hidden] { display: none !important; }
+
+      @media (max-width: 760px) {
+        .shell { grid-template-columns: 1fr; }
+        .sidebar { flex-direction: row; flex-wrap: wrap; align-items: center; border-right: 0; border-bottom: 1px solid var(--border); }
+        .nav { flex-direction: row; }
+        .user-menu { margin-top: 0; border-top: 0; margin-left: auto; }
+        main { padding: 1rem; }
+        .page-header { flex-direction: column; align-items: stretch; }
+        .row { grid-template-columns: 1fr; }
+        .hide-sm { display: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <!-- Ícones Lucide (home, users, user-plus, mail, more-horizontal, x, check, alert-circle, settings) -->
+      <symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10a2 2 0 0 1 .7-1.5l7-6a2 2 0 0 1 2.6 0l7 6a2 2 0 0 1 .7 1.5v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-8h6v8"/></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+      <symbol id="i-user-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6"/><path d="M22 11h-6"/></symbol>
+      <symbol id="i-mail" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68 1.65 1.65 0 0 0 10 3.17V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
+    </svg>
+
+    <div class="mock-bar" role="toolbar" aria-label="Controles do mockup (não fazem parte da tela)">
+      <strong>Mockup</strong>
+      <span>Estado:</span>
+      <button data-state="lista" aria-pressed="true">Lista</button>
+      <button data-state="convite">Diálogo de convite</button>
+      <button data-state="convite-erro">Convite com erro</button>
+      <button data-state="conta-jira">Conta do Jira</button>
+      <button data-state="erros">Erros e sucesso</button>
+      <button data-state="vazio">Estados vazios</button>
+      <button data-state="sem-tenant">Sem tenant</button>
+      <span style="margin-left: 1rem">Tema:</span>
+      <button data-theme-choice="light" aria-pressed="true">Claro</button>
+      <button data-theme-choice="dark">Escuro</button>
+      <span style="margin-left: 1rem"></span>
+      <button id="toggle-proposed" aria-pressed="true">Mostrar selos "proposto"</button>
+    </div>
+
+    <!-- ───────────── Console (Tenant Admin) ───────────── -->
+    <div class="shell" id="console">
+      <aside class="sidebar">
+        <div>
+          <div class="brand">issue-pilot</div>
+          <div class="tenant">Acme</div>
+        </div>
+        <nav class="nav" aria-label="Menu principal">
+          <a href="#"><svg><use href="#i-home" /></svg>Início<span class="proposed">proposto</span></a>
+          <a href="#" aria-current="page"><svg><use href="#i-users" /></svg>Usuários e papéis</a>
+        </nav>
+        <div class="user-menu">
+          <div class="avatar" aria-hidden="true">LS</div>
+          <div class="hide-sm">
+            <div>Luigi Souza</div>
+            <div class="subtle">Tenant Admin</div>
+          </div>
+        </div>
+      </aside>
+
+      <main>
+        <div class="page-header">
+          <h1>Usuários e papéis</h1>
+          <button class="btn btn-primary" data-open-invite><svg class="icon"><use href="#i-user-plus" /></svg>Convidar pessoa</button>
+        </div>
+
+        <!-- Erro: último Tenant Admin (estado "Erros e sucesso") -->
+        <div class="alert" role="alert" data-show="erros">
+          <svg class="icon" style="color: var(--danger)"><use href="#i-alert" /></svg>
+          <div>O tenant precisa ter pelo menos um Tenant Admin.</div>
+        </div>
+
+        <!-- Pessoas -->
+        <section class="card" aria-labelledby="pessoas-titulo">
+          <div class="card-header">
+            <h2 id="pessoas-titulo">Pessoas<span class="proposed">proposto</span></h2>
+            <span class="subtle" data-hide="vazio">4 pessoas</span>
+          </div>
+          <div class="table-wrap" data-hide="vazio">
+            <table>
+              <thead>
+                <tr>
+                  <th>Nome<span class="proposed">proposto</span></th>
+                  <th>Papéis<span class="proposed">proposto</span></th>
+                  <th class="hide-sm">Conta do Jira</th>
+                  <th>Status<span class="proposed">proposto</span></th>
+                  <th><span class="hide-sm">Ações</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><div class="person"><span>Luigi Souza</span><small>luigi@acme.com</small></div></td>
+                  <td><div class="badges"><span class="badge">Tenant Admin <button aria-label="Remover papel Tenant Admin"><svg class="icon" style="width:12px;height:12px"><use href="#i-x" /></svg></button></span></div></td>
+                  <td class="hide-sm subtle">—</td>
+                  <td><span class="status"><span class="dot"></span>Ativo</span></td>
+                  <td><div class="actions"><button class="btn btn-ghost btn-sm" aria-label="Mais ações para Luigi Souza"><svg class="icon"><use href="#i-more" /></svg></button></div></td>
+                </tr>
+                <tr>
+                  <td><div class="person"><span>Marina Lopes</span><small>marina@acme.com</small></div></td>
+                  <td><div class="badges"><span class="badge">Tech Lead <button aria-label="Remover papel Tech Lead"><svg class="icon" style="width:12px;height:12px"><use href="#i-x" /></svg></button></span></div></td>
+                  <td class="hide-sm mono">5b10ac8d82e0…</td>
+                  <td><span class="status"><span class="dot"></span>Ativo</span></td>
+                  <td><div class="actions"><button class="btn btn-ghost btn-sm" aria-label="Mais ações para Marina Lopes"><svg class="icon"><use href="#i-more" /></svg></button></div></td>
+                </tr>
+                <tr>
+                  <td><div class="person"><span>Ana Ribeiro</span><small>ana@acme.com</small></div></td>
+                  <td>
+                    <div class="badges">
+                      <span class="badge">Developer <span class="scope">· Pagamentos</span> <button aria-label="Remover papel Developer em Pagamentos"><svg class="icon" style="width:12px;height:12px"><use href="#i-x" /></svg></button></span>
+                      <button class="btn btn-ghost btn-sm" style="height:22px">+ Atribuir papel<span class="proposed">proposto</span></button>
+                    </div>
+                  </td>
+                  <td class="hide-sm subtle">—</td>
+                  <td><span class="status"><span class="dot"></span>Ativo</span></td>
+                  <td><div class="actions"><button class="btn btn-ghost btn-sm" aria-label="Mais ações para Ana Ribeiro"><svg class="icon"><use href="#i-more" /></svg></button></div></td>
+                </tr>
+                <tr>
+                  <td><div class="person"><span>Pedro Alves</span><small>pedro@acme.com</small></div></td>
+                  <td><div class="badges"><span class="badge">PO / PM</span></div></td>
+                  <td class="hide-sm subtle">—</td>
+                  <td><span class="status"><span class="dot off"></span>Desativado<span class="proposed">proposto</span></span></td>
+                  <td><div class="actions"><button class="btn btn-sm">Reativar<span class="proposed">proposto</span></button></div></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="help" style="padding: 0 1rem 0.75rem" data-hide="vazio">
+            Menu "Mais ações": Atribuir papel · Informar conta do Jira · Desativar<span class="proposed">proposto</span>
+          </p>
+          <div class="empty" data-show="vazio">
+            <svg><use href="#i-users" /></svg>
+            <div>Só você por aqui. Convide as pessoas da empresa.<span class="proposed">proposto</span></div>
+          </div>
+        </section>
+
+        <!-- Convites -->
+        <section class="card" aria-labelledby="convites-titulo">
+          <div class="card-header">
+            <h2 id="convites-titulo">Convites pendentes<span class="proposed">proposto</span></h2>
+          </div>
+          <div class="table-wrap" data-hide="vazio">
+            <table>
+              <thead>
+                <tr>
+                  <th>E-mail corporativo</th>
+                  <th>Papéis<span class="proposed">proposto</span></th>
+                  <th class="hide-sm">Expira em<span class="proposed">proposto</span></th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>bruno@acme.com</td>
+                  <td><div class="badges"><span class="badge">Developer <span class="scope">· Checkout</span></span></div></td>
+                  <td class="hide-sm">10/12/2026 14:32</td>
+                  <td><div class="actions"><button class="btn btn-sm">Revogar convite<span class="proposed">proposto</span></button></div></td>
+                </tr>
+                <tr>
+                  <td>carla@acme.com</td>
+                  <td><div class="badges"><span class="badge">Auditor</span></div></td>
+                  <td class="hide-sm"><span class="status"><span class="dot warn"></span>Expirado<span class="proposed">proposto</span></span></td>
+                  <td><div class="actions"><button class="btn btn-sm" data-open-invite>Convidar de novo<span class="proposed">proposto</span></button></div></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="empty" data-show="vazio">
+            <svg><use href="#i-mail" /></svg>
+            <div>Nenhum convite pendente.<span class="proposed">proposto</span></div>
+          </div>
+        </section>
+
+        <!-- Configurações da pipeline -->
+        <section class="card" aria-labelledby="config-titulo">
+          <div class="card-header">
+            <h2 id="config-titulo">Configurações da pipeline</h2>
+          </div>
+          <form class="card-body" onsubmit="return false">
+            <div class="field">
+              <label for="limite">Tentativas automáticas de correção antes de escalar para o dev</label>
+              <input id="limite" type="number" min="1" max="10" value="3" />
+              <span class="error-text" data-show="erros"><svg class="icon" style="width:12px;height:12px"><use href="#i-alert" /></svg>O limite precisa estar entre 1 e 10.</span>
+            </div>
+            <fieldset class="field" style="border: 0; padding: 0; margin: 0 0 1rem">
+              <legend class="label" style="margin-bottom: 0.375rem">Quem decide mudanças de escopo</legend>
+              <div class="radios">
+                <label><input type="radio" name="escopo" checked /> Só o PO</label>
+                <label><input type="radio" name="escopo" /> PO ou Tech Lead</label>
+              </div>
+            </fieldset>
+            <button class="btn btn-primary" type="submit">Salvar<span class="proposed">proposto</span></button>
+          </form>
+        </section>
+      </main>
+    </div>
+
+    <!-- ───────────── Página sem tenant ───────────── -->
+    <div class="no-tenant" id="no-tenant" hidden>
+      <div class="box">
+        <div class="brand" style="margin-bottom: 1rem">issue-pilot</div>
+        <h1 style="margin-bottom: 0.5rem">Você ainda não foi convidado para nenhuma empresa.</h1>
+        <p class="subtle">Peça ao administrador da sua empresa um convite para o seu e-mail corporativo.<span class="proposed">proposto</span></p>
+        <button class="btn" style="margin-top: 0.5rem">Sair<span class="proposed">proposto</span></button>
+      </div>
+    </div>
+
+    <!-- ───────────── Diálogo: convidar pessoa ───────────── -->
+    <div class="overlay" id="invite-dialog" hidden>
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="invite-title">
+        <header><h2 id="invite-title">Convidar pessoa</h2></header>
+        <div class="body">
+          <div class="alert" role="alert" data-show="convite-erro" style="margin-bottom: 1rem">
+            <svg class="icon" style="color: var(--danger)"><use href="#i-alert" /></svg>
+            <div>Já existe um convite pendente para este e-mail.</div>
+          </div>
+          <div class="field">
+            <label for="email">E-mail corporativo</label>
+            <input id="email" type="email" placeholder="nome@empresa.com.br" value="" />
+            <span class="error-text" data-show="convite-erro"><svg class="icon" style="width:12px;height:12px"><use href="#i-alert" /></svg>Informe um e-mail válido.</span>
+          </div>
+          <div class="row">
+            <div class="field">
+              <label for="papel">Papel<span class="proposed">proposto</span></label>
+              <select id="papel">
+                <option>Tenant Admin</option>
+                <option>Tech Lead</option>
+                <option>PO / PM</option>
+                <option selected>Developer</option>
+                <option>Auditor</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="projeto">Projeto<span class="proposed">proposto (e "Tenant inteiro")</span></label>
+              <select id="projeto">
+                <option>Tenant inteiro</option>
+                <option selected>Pagamentos</option>
+                <option>Checkout</option>
+              </select>
+            </div>
+          </div>
+          <p class="help" style="margin-top: -0.5rem">
+            O papel define o que a pessoa pode ver e fazer. Restrinja a um projeto se ela não precisar do tenant inteiro.
+          </p>
+        </div>
+        <footer>
+          <button class="btn" data-close-invite>Cancelar<span class="proposed">proposto</span></button>
+          <button class="btn btn-primary">Enviar convite<span class="proposed">proposto</span></button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- ───────────── Diálogo: conta do Jira ───────────── -->
+    <div class="overlay" id="jira-dialog" hidden>
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="jira-title">
+        <header>
+          <h2 id="jira-title">Informar conta do Jira<span class="proposed">proposto</span></h2>
+          <p class="subtle" style="margin: 0.25rem 0 0">Ana Ribeiro · ana@acme.com</p>
+        </header>
+        <div class="body">
+          <div class="field">
+            <label for="jira">Conta do Jira</label>
+            <input id="jira" type="text" class="mono" placeholder="5b10ac8d82e05b22cc7d4ef5" />
+            <span class="help">Preencha só se o vínculo automático por e-mail não funcionar.</span>
+          </div>
+        </div>
+        <footer>
+          <button class="btn">Cancelar<span class="proposed">proposto</span></button>
+          <button class="btn btn-primary">Salvar<span class="proposed">proposto</span></button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- Toasts (estado "Erros e sucesso") -->
+    <div data-show="erros" style="position: fixed; right: 1.5rem; bottom: 1.5rem; display: flex; flex-direction: column; gap: 0.5rem; z-index: 40">
+      <div class="toast" role="status" style="position: static">
+        <svg class="icon" style="color: var(--success)"><use href="#i-check" /></svg>Convite enviado para ana@acme.com.
+      </div>
+      <div class="toast" role="status" style="position: static">
+        <svg class="icon" style="color: var(--success)"><use href="#i-check" /></svg>Configurações salvas.
+      </div>
+    </div>
+
+    <script>
+      // Só controla o mockup: estado mostrado e tema.
+      const root = document.documentElement;
+      const consoleView = document.getElementById("console");
+      const noTenant = document.getElementById("no-tenant");
+      const invite = document.getElementById("invite-dialog");
+      const jira = document.getElementById("jira-dialog");
+
+      function setState(state) {
+        document.querySelectorAll("[data-state]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.state === state)));
+        consoleView.hidden = state === "sem-tenant";
+        noTenant.hidden = state !== "sem-tenant";
+        invite.hidden = !(state === "convite" || state === "convite-erro");
+        jira.hidden = state !== "conta-jira";
+        document.querySelectorAll("[data-show]").forEach((el) => (el.hidden = el.dataset.show !== state));
+        document.querySelectorAll("[data-hide]").forEach((el) => (el.hidden = el.dataset.hide === state));
+        document.getElementById("email").value = state === "convite-erro" ? "ana@" : "";
+        document.getElementById("email").classList.toggle("invalid", state === "convite-erro");
+        document.getElementById("limite").value = state === "erros" ? "0" : "3";
+        document.getElementById("limite").classList.toggle("invalid", state === "erros");
+      }
+
+      function setTheme(theme) {
+        root.dataset.theme = theme;
+        document.querySelectorAll("[data-theme-choice]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.themeChoice === theme)));
+      }
+
+      document.querySelectorAll("[data-state]").forEach((b) => b.addEventListener("click", () => setState(b.dataset.state)));
+      document.querySelectorAll("[data-theme-choice]").forEach((b) => b.addEventListener("click", () => setTheme(b.dataset.themeChoice)));
+      document.querySelectorAll("[data-open-invite]").forEach((b) => b.addEventListener("click", () => setState("convite")));
+      document.querySelectorAll("[data-close-invite]").forEach((b) => b.addEventListener("click", () => setState("lista")));
+      document.getElementById("toggle-proposed").addEventListener("click", (e) => {
+        const show = document.body.classList.toggle("hide-proposed") === false;
+        e.currentTarget.setAttribute("aria-pressed", String(show));
+      });
+
+      setTheme(matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      setState("lista");
+    </script>
+  </body>
+</html>

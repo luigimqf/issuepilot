@@ -1,7 +1,7 @@
 # Feature 001 — Multi-tenant, identidade e RBAC
 
 - **Requisitos do PRD:** RF-001, RF-002, RF-003, RF-026
-- **Status:** aprovada
+- **Status:** concluída
 - **Aprovada por / em:** Luigi, 2026-12-01
 
 ## Objetivo
@@ -41,7 +41,7 @@ Funcionalidade: Isolamento multi-tenant e controle de acesso
 
   Cenário: Recurso de outro tenant pelo id
     Dado que estou autenticado em "Acme"
-    Quando faço GET /users/{id} de um usuário de "Globex"
+    Quando faço PATCH /users/{id} de um usuário de "Globex"
     Então recebo 404 com code "NOT_FOUND"
 
   Cenário: Banco sem tenant definido
@@ -130,6 +130,11 @@ Funcionalidade: Isolamento multi-tenant e controle de acesso
     Quando chamo GET /users com o contexto de "Acme"
     Então recebo 403 com code "FORBIDDEN"
 
+  Cenário: Tenant suspenso
+    Dado que o Platform Admin suspendeu o tenant "Acme"
+    Quando um usuário de "Acme" chama qualquer rota, inclusive GET /me
+    Então recebe 403 com code "FORBIDDEN"
+
   Cenário: Slug em uso
     Dado o tenant "acme" existente
     Quando crio outro tenant com slug "acme"
@@ -138,7 +143,7 @@ Funcionalidade: Isolamento multi-tenant e controle de acesso
 
 ## Interface
 
-- **Telas/mockups:** `design/telas/usuarios-e-papeis.html` (a criar)
+- **Telas/mockups:** `design/telas/usuarios-e-papeis.html` (aprovado em 2026-12-03)
 - **Endpoints (do contrato):** `GET /me`, `GET|PATCH /tenant` (configurações da pipeline), `GET /roles`, `GET /users`, `PATCH /users/{userId}`, `POST /users/{userId}/role-assignments`, `DELETE /role-assignments/{assignmentId}`, `GET|POST /invitations`, `DELETE /invitations/{invitationId}`, `GET|POST /platform/tenants`, `PATCH /platform/tenants/{tenantId}`
 - **Entidades afetadas:** `Tenant`, `User`, `Role`, `RoleAssignment`, `Invitation`, `DomainEvent`
 
@@ -163,6 +168,19 @@ Funcionalidade: Isolamento multi-tenant e controle de acesso
 | Campo escopo | Quem decide mudanças de escopo: Só o PO · PO ou Tech Lead |
 | Configurações salvas | Configurações salvas. |
 | Limite inválido | O limite precisa estar entre 1 e 10. |
+| Menu | Início · Usuários e papéis |
+| Seções da tela | Pessoas · Convites pendentes |
+| Colunas | Nome · Papéis · Conta do Jira · Status · Ações · E-mail corporativo · Expira em |
+| Status | Ativo · Desativado · Expirado |
+| Ações | Atribuir papel · Informar conta do Jira · Desativar · Reativar · Revogar convite · Convidar de novo |
+| Campos de papel | Papel · Projeto (opção "Tenant inteiro") |
+| Botões | Enviar convite · Salvar · Cancelar · Sair |
+| Ajuda da conta Jira | Preencha só se o vínculo automático por e-mail não funcionar. (o rótulo do campo é "Conta do Jira") |
+| Sem pessoas além de mim | Só você por aqui. Convide as pessoas da empresa. |
+| Sem convites | Nenhum convite pendente. |
+| Sem tenant (ajuda) | Peça ao administrador da sua empresa um convite para o seu e-mail corporativo. |
+
+Os textos das linhas "Menu" em diante foram propostos no mockup `design/telas/usuarios-e-papeis.html` e aprovados pelo Luigi em 2026-12-03.
 
 ## Decisões registradas
 
@@ -173,6 +191,12 @@ Funcionalidade: Isolamento multi-tenant e controle de acesso
 - Platform Admin se autentica com `PLATFORM_ADMIN_TOKEN` (segredo estático no Secrets Manager, rotacionável); rotas `/platform/*` aceitam só esse token.
 - Login do console via `IdentityProvider` (adapter WorkOS); testes usam um adapter fake habilitado só com `IDENTITY_PROVIDER=fake` e `NODE_ENV=test`.
 - Configurações do tenant (limite de iterações dos gates, quem decide mudança de escopo) ficam nesta feature, na seção "Configurações da pipeline" da tela Usuários e papéis, só para Tenant Admin.
+- 2026-12-03: convite criado pelo Platform Admin tem `invited_by` nulo; na aceitação, `role_assignments.created_by` = `invited_by` ou, se nulo, o próprio usuário.
+- 2026-12-03: autenticado no WorkOS sem tenant (organização sem tenant, ou sem `User` e sem convite pendente) → a API responde 403 com code `NO_TENANT` e a mensagem "Você ainda não foi convidado para nenhuma empresa."; o console mostra essa página.
+- 2026-12-03: o cenário "Recurso de outro tenant pelo id" usa `PATCH /users/{id}` (o contrato não tem `GET /users/{id}`).
+- 2026-12-03: sem a API de projetos (feature 003), o campo Projeto do convite e da atribuição mostra só "Tenant inteiro" na 001; a parte de UI do cenário "Convidar com papel restrito a projeto" fica pendente (`@depende-003`) e a atribuição por projeto é coberta pela API. Papel restrito a projeto aparece na lista como "· projeto" até a 003 trazer o nome.
+- 2026-12-03: usuários de tenant suspenso recebem 403 `FORBIDDEN` em todas as rotas, inclusive `GET /me`.
+- 2026-12-03: os cenários "Desativar usuário revoga tokens de CLI" (depende da 007) e a parte do `/issue-pilot:list` de "Admin informa a conta do Jira" (depende da 010) ficam completos nos `.feature`, com tags `@depende-007`/`@depende-010`, como pendentes (fixme); na 001 é testada a parte existente (PATCH e gancho `onUserDeactivated`).
 
 ## Perguntas em aberto
 

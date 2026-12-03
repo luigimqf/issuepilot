@@ -32,7 +32,10 @@ Pré-requisitos: Node 22.12+ (`.nvmrc`), pnpm 9.15 (`packageManager`), Docker. C
 | Geração de Migração | `pnpm db:generate` (migração SQL manual: `pnpm db:generate --custom --name <nome>`) |
 | Papéis do banco (uma vez por ambiente) | `pnpm db:bootstrap` (usa `DATABASE_ADMIN_URL`) |
 | Migração de banco | `pnpm db:migrate` (usa `DATABASE_MIGRATOR_URL`) |
-| Criar tenant (Platform Admin) | `pnpm platform:create-tenant --name <nome> --slug <slug> --admin <email>` — **chega com a feature 001**; ainda não existe |
+| Reverter a última migração (local; fora dele, só com aprovação) | `pnpm db:migrate:down` (roda `packages/db/migrations/down/<tag>.sql`) |
+| Validar o contrato | `pnpm contract:check` (YAML, `$ref`, operationIds; também roda nos testes) |
+| Regenerar o tema do console | `pnpm --filter @issue-pilot/web theme:generate` (de `design/tokens.json`; um teste falha se divergir) |
+| Criar tenant (Platform Admin) | `pnpm platform:create-tenant --name <nome> --slug <slug> --admin <email>` (usa `API_URL` e `PLATFORM_ADMIN_TOKEN`) |
 
 ## Definição de pronto
 
@@ -58,6 +61,16 @@ Uma tarefa só está pronta quando lint, typecheck e todos os testes passam e o 
 - Testes do Nest rodam no Vitest com SWC (`unplugin-swc`); sem ele não há metadados de decorators e a injeção de dependência quebra.
 - As fronteiras de import (ORM só em `packages/db`; `packages/domain` sem fornecedor nem I/O) são regras de lint em `packages/config/eslint.config.js`.
 - A MinIO não publica mais imagens no Docker Hub: o compose usa `cgr.dev/chainguard/minio`.
+- Policies de RLS usam `nullif(current_setting('app.tenant_id', true), '')::uuid`: depois de uma transação com `set_config` local, a mesma conexão devolve `''` (não NULL) e o cast puro quebraria a consulta. Copie esse padrão em toda tabela nova.
+- `FORCE ROW LEVEL SECURITY` vale até para o dono (migrator): função `SECURITY DEFINER` que lê antes do tenant precisa de policy própria (ver `security_definer_lookup` na `0001_identity`).
+- Dados de negócio só por `withTenant`; rotas de plataforma por `withPlatform` (`SET LOCAL ROLE platform_admin`, que só vê `tenants`). Para semear dados de um tenant recém-criado na mesma transação, use `enterTenant(tx, id)`.
+- O Drizzle embrulha o erro do Postgres em `cause`: use `isUniqueViolation(err, "<constraint>")`/`isForeignKeyViolation` de `@issue-pilot/db`, nunca a mensagem.
+- Consultas ficam em `packages/db/src/repositories/*` (a API só repassa a transação). Testes de apps também não importam o Drizzle (a regra de lint vale para eles).
+- O drizzle-kit não gera "down": toda migração nova ganha `packages/db/migrations/down/<tag>.sql`. A parte manual (RLS, policies, grants, triggers) vai no fim do SQL gerado, depois de `--> statement-breakpoint`.
+- e2e/aceite usam o adapter fake de identidade: a API só sobe com `IDENTITY_PROVIDER=fake` se `NODE_ENV=test`; o console lê a sessão de teste do cookie `ip_fake_session`. O `playwright.config.ts` já configura isso.
+- O banco de teste guarda dados entre execuções: testes não podem depender de contagem global nem da primeira página de uma lista; use slugs/e-mails únicos por execução.
+- Nunca logue `error.message` de erro de banco: a mensagem do Drizzle ("Failed query: … params: …") traz os parâmetros (e-mails, nomes). O `ErrorFilter` usa `describeForLog` (tipo, código do Postgres, pilha).
+- Next 16: o antigo `middleware.ts` é `apps/web/proxy.ts`. Páginas do console dependem da sessão: o layout `(console)` é `force-dynamic` (sem isso o build pré-renderiza a página como estática). O servidor do console chama a API por `API_INTERNAL_URL` (no compose, `http://api:3001/api`).
 
 ## Nunca
 

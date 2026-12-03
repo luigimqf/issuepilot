@@ -84,6 +84,8 @@ paths:
       operationId: listTenants
       x-permission: platform_admin
       x-feature: 001-tenancy-rbac
+      security:
+        - platformToken: []
       parameters:
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PageSize"
@@ -105,6 +107,8 @@ paths:
       operationId: createTenant
       x-permission: platform_admin
       x-feature: 001-tenancy-rbac
+      security:
+        - platformToken: []
       requestBody:
         required: true
         content:
@@ -120,6 +124,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
   /platform/tenants/{tenantId}:
     patch:
       tags: [platform]
@@ -127,6 +132,8 @@ paths:
       operationId: updateTenantStatus
       x-permission: platform_admin
       x-feature: 001-tenancy-rbac
+      security:
+        - platformToken: []
       parameters:
         - $ref: "#/components/parameters/TenantId"
       requestBody:
@@ -153,6 +160,11 @@ paths:
     get:
       tags: [identity]
       summary: Usuário autenticado, tenant, papéis e permissões efetivas
+      description: |
+        No primeiro acesso de quem tem convite pendente no tenant da organização, o convite é aceito:
+        o `User` e as atribuições de papel são criados a partir dele. Convite vencido (7 dias) → 410
+        INVITATION_EXPIRED. Sem tenant (organização sem tenant, ou sem `User` e sem convite) → 403 NO_TENANT.
+        A aceitação vale para qualquer rota autenticada, não só esta.
       operationId: getMe
       x-feature: 001-tenancy-rbac
       responses:
@@ -162,6 +174,12 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Me" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: Autenticado no WorkOS sem tenant (NO_TENANT) ou tenant suspenso (FORBIDDEN)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "410": { $ref: "#/components/responses/InvitationExpired" }
   /tenant:
     get:
       tags: [identity]
@@ -1904,6 +1922,13 @@ components:
       type: http
       scheme: bearer
       description: Sessão do console (WorkOS) ou token de CLI (MCP server). O tenant vem da credencial, nunca do cliente.
+    platformToken:
+      type: http
+      scheme: bearer
+      description: |
+        PLATFORM_ADMIN_TOKEN (segredo estático, rotacionável no Secrets Manager). Aceito só nas rotas /platform/*;
+        em qualquer outra rota a API responde 403 FORBIDDEN. Token ausente ou inválido em /platform/* → 401 UNAUTHORIZED
+        com a mensagem "Token de plataforma inválido.".
   # Header opcional em chamadas do MCP server: X-Issue-Pilot-Agent (nome do agente do plugin).
 
   parameters:
@@ -2023,6 +2048,7 @@ components:
           description: permissões efetivas; projectId nulo = tenant inteiro
           items:
             type: object
+            required: [permission, projectId]
             properties:
               permission: { $ref: "#/components/schemas/Permission" }
               projectId: { type: [string, "null"], format: uuid }
@@ -2636,6 +2662,7 @@ components:
     # ── comuns ──
     PageMeta:
       type: object
+      required: [page, pageSize, total]
       properties:
         page: { type: integer }
         pageSize: { type: integer }
@@ -2648,10 +2675,10 @@ components:
           type: string
           example: VALIDATION_ERROR
           description: |
-            VALIDATION_ERROR, UNAUTHORIZED, FORBIDDEN, NOT_FOUND, CONFLICT, INVALID_TRANSITION,
-            STALE_SPEC_VERSION, LAST_TENANT_ADMIN, RULE_CONFLICT, CONFIG_INCOMPLETE,
+            VALIDATION_ERROR, UNAUTHORIZED, FORBIDDEN, NO_TENANT, NOT_FOUND, CONFLICT, INVALID_TRANSITION,
+            STALE_SPEC_VERSION, LAST_TENANT_ADMIN, INVITATION_EXPIRED, RULE_CONFLICT, CONFIG_INCOMPLETE,
             INTEGRATION_UNAVAILABLE, AUTHORIZATION_PENDING, SLOW_DOWN, EXPIRED_TOKEN,
-            UNSUPPORTED_MEDIA_TYPE, PAYLOAD_TOO_LARGE, RATE_LIMITED
+            UNSUPPORTED_MEDIA_TYPE, PAYLOAD_TOO_LARGE, RATE_LIMITED, INTERNAL_ERROR (500, sem detalhes internos)
         message: { type: string, description: mensagem em pt-BR pronta para exibir }
         details:
           type: array
@@ -2684,6 +2711,18 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     Conflict:
       description: Estado não permite a operação (INVALID_TRANSITION, STALE_SPEC_VERSION, LAST_TENANT_ADMIN, CONFLICT)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    InternalError:
+      description: |
+        Erro inesperado (INTERNAL_ERROR), sem detalhes internos. Em POST /platform/tenants, inclui a falha do
+        provedor de identidade depois de criar a organização: a organização é apagada (compensação) e nada é gravado.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    InvitationExpired:
+      description: Convite vencido (INVITATION_EXPIRED); a mensagem pede um novo convite ao administrador
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

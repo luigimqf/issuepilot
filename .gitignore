@@ -35,3 +35,6 @@ blob-report/
 COMECE-AQUI.md
 PROMPTS.md
 docs/roadmap.md
+
+# Testes gerados pelo playwright-bdd (bddgen)
+.features-gen/
