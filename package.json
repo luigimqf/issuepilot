@@ -1,0 +1,32 @@
+{
+  "name": "issue-pilot",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "prettier": "@issue-pilot/config/prettier",
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "lint": "eslint . --max-warnings=0 && prettier --check .",
+    "format": "prettier --write .",
+    "typecheck": "turbo run typecheck && tsc -p tsconfig.json",
+    "test": "turbo run test",
+    "test:e2e": "turbo run build --filter=@issue-pilot/api --filter=@issue-pilot/web && playwright test",
+    "db:bootstrap": "pnpm --filter @issue-pilot/db db:bootstrap",
+    "db:generate": "pnpm --filter @issue-pilot/db db:generate",
+    "db:migrate": "pnpm --filter @issue-pilot/db db:migrate"
+  },
+  "devDependencies": {
+    "@issue-pilot/config": "workspace:*",
+    "@issue-pilot/contracts": "workspace:*",
+    "@playwright/test": "^1.65.2",
+    "@types/node": "catalog:",
+    "eslint": "^10.16.0",
+    "prettier": "^3.10.1",
+    "turbo": "^2.11.13",
+    "typescript": "catalog:"
+  }
+}

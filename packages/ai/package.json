@@ -1,0 +1,27 @@
+{
+  "name": "@issue-pilot/ai",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Clientes da Claude API e da Voyage atrás de interfaces; prompts versionados; registro de consumo",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "devDependencies": {
+    "@issue-pilot/config": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

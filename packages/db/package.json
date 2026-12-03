@@ -1,0 +1,36 @@
+{
+  "name": "@issue-pilot/db",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Schema Drizzle, migrações e cliente com contexto de tenant (único lugar que importa o ORM)",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "db:bootstrap": "tsx scripts/bootstrap.ts",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate"
+  },
+  "dependencies": {
+    "drizzle-orm": "^0.45.4",
+    "postgres": "^4.2.0"
+  },
+  "devDependencies": {
+    "@issue-pilot/config": "workspace:*",
+    "@types/node": "catalog:",
+    "drizzle-kit": "^0.31.11",
+    "tsx": "^4.23.15",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

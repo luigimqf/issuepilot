@@ -1,0 +1,124 @@
+# Ambiente local completo: `docker compose up` (ou `docker compose up --build` após mudar código).
+# Console em http://localhost:3000 e API em http://localhost:3000/api (proxy que imita o ALB).
+# Credenciais abaixo são só do ambiente local; segredos de verdade ficam no .env (nunca commitado).
+name: issue-pilot
+
+x-app: &app
+  image: issue-pilot-app:local
+  build: .
+  env_file:
+    - path: .env
+      required: false
+  environment: &app-env
+    NODE_ENV: production
+    APP_URL: http://localhost:3000
+    API_URL: http://localhost:3000/api
+    DATABASE_URL: postgresql://app_user:app_user@postgres:5432/issue_pilot
+    DATABASE_MIGRATOR_URL: postgresql://migrator:migrator@postgres:5432/issue_pilot
+    REDIS_URL: redis://redis:6379
+    S3_ENDPOINT: http://minio:9000
+    MCP_API_URL: http://localhost:3000/api
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: issue_pilot
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d issue_pilot"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # A MinIO deixou de publicar imagens no Docker Hub; usamos o build da Chainguard.
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    command: server /data --console-address :9001
+    user: root
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:-minioadmin}
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [miniodata:/data]
+
+  # Cria o bucket da base de conhecimento; repete até o MinIO aceitar conexões.
+  minio-init:
+    image: cgr.dev/chainguard/minio-client:latest
+    depends_on: [minio]
+    restart: on-failure
+    environment:
+      MC_HOST_local: http://${S3_ACCESS_KEY_ID:-minioadmin}:${S3_SECRET_ACCESS_KEY:-minioadmin}@minio:9000
+    command: mb --ignore-existing local/${S3_BUCKET:-issue-pilot-knowledge}
+
+  # Papéis do banco (idempotente) + migrações, antes de subir a api e o worker.
+  migrate:
+    <<: *app
+    command: sh -c "pnpm db:bootstrap && pnpm db:migrate"
+    environment:
+      <<: *app-env
+      DATABASE_ADMIN_URL: postgresql://postgres:postgres@postgres:5432/issue_pilot
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *app
+    command: node apps/api/dist/main.js
+    environment:
+      <<: *app-env
+      API_PORT: "3001"
+    ports: ["3001:3001"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3001/api/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  worker:
+    <<: *app
+    command: node apps/worker/dist/main.js
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    <<: *app
+    command: pnpm --filter @issue-pilot/web start
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  proxy:
+    image: caddy:2-alpine
+    ports: ["3000:3000"]
+    volumes:
+      - ./infra/local/Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  miniodata:

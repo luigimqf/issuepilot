@@ -1,0 +1,9 @@
+{
+  "extends": "@issue-pilot/config/tsconfig/base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false
+  },
+  "include": ["playwright.config.ts", "tests/e2e"]
+}

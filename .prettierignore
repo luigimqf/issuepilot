@@ -1,0 +1,18 @@
+# Documentos escritos à mão: a formatação deles é do autor.
+*.md
+specs/
+contracts/
+docs/
+design/
+.claude/
+
+# Gerados
+pnpm-lock.yaml
+packages/db/migrations/
+**/dist/
+**/.next/
+**/.turbo/
+**/coverage/
+playwright-report/
+test-results/
+next-env.d.ts

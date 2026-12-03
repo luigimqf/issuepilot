@@ -1,0 +1,2 @@
+-- Migração inicial do esqueleto: vazia de propósito.
+-- O primeiro schema de negócio chega com a feature 001 (0001_identity).

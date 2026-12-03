@@ -1,0 +1,2734 @@
+# Contrato da API — fonte da verdade.
+# Mudanças aqui vêm ANTES do código e entram no mesmo PR.
+# Consumidores: console web (sessão WorkOS) e MCP server (token de CLI). Mesmas rotas e permissões.
+# Cada operação indica a permissão exigida em `x-permission` e a feature em `x-feature`.
+# Chamadas feitas por um agente do plugin enviam o header `X-Issue-Pilot-Agent: <nome-do-agente>`;
+# o evento de auditoria grava actor_type=agent e on_behalf_of_user_id = dono do token.
+openapi: 3.1.0
+info:
+  title: "issue-pilot API"
+  version: 0.1.0
+  description: "Orquestrador de workflow de ponta a ponta para entrega de tarefas entre PO e time técnico"
+servers:
+  - url: http://localhost:3000/api
+    description: local
+  - url: https://staging.issue-pilot.example/api
+    description: staging (domínio provisório — ADR-0006)
+  - url: https://app.issue-pilot.example/api
+    description: produção (domínio provisório — ADR-0006)
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: health
+  - name: platform
+    description: Gestão de tenants pelo Platform Admin (RF-026)
+  - name: identity
+    description: Sessão, usuários, papéis e convites (RF-002, RF-003)
+  - name: cli-auth
+    description: Device flow e tokens de CLI (RF-011)
+  - name: projects
+    description: Projetos, perfis e repositórios (RF-004, RF-007)
+  - name: company-profile
+    description: Perfil da empresa (RF-007)
+  - name: integrations
+    description: Jira, GitHub e mapeamento de status (RF-005, RF-006)
+  - name: issue-templates
+    description: Templates de tarefa (RF-008)
+  - name: rules
+    description: Regras e validação de conflito (RF-009, RF-018)
+  - name: knowledge
+    description: Base de conhecimento (RF-010)
+  - name: config-health
+    description: Saúde da configuração (RF-012, RF-013)
+  - name: issues
+    description: Tarefas e máquina de estados (RF-014, RF-015, RF-016)
+  - name: specs
+    description: Spec, plano e checkpoints (RF-017, RF-021)
+  - name: feedback
+    description: Feedback, conflito, override e mudança de escopo (RF-018, RF-019, RF-020)
+  - name: gates
+    description: Quality gates (RF-022)
+  - name: pull-requests
+    description: PR draft e revisão (RF-023, RF-024)
+  - name: scope-changes
+    description: Mudanças de escopo pendentes (RF-020)
+  - name: audit
+    description: Trilha de auditoria (RF-025)
+  - name: webhooks
+    description: Eventos de fornecedores externos
+
+paths:
+  /health:
+    get:
+      tags: [health]
+      summary: Verificação de saúde
+      operationId: getHealth
+      security: []
+      responses:
+        "200":
+          description: Serviço no ar
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+
+  # ───────────── platform ─────────────
+  /platform/tenants:
+    get:
+      tags: [platform]
+      summary: Listar tenants
+      operationId: listTenants
+      x-permission: platform_admin
+      x-feature: 001-tenancy-rbac
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: Lista paginada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Tenant" } }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [platform]
+      summary: Criar tenant e convidar o primeiro Tenant Admin
+      operationId: createTenant
+      x-permission: platform_admin
+      x-feature: 001-tenancy-rbac
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TenantCreateInput" }
+      responses:
+        "201":
+          description: Criado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Tenant" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /platform/tenants/{tenantId}:
+    patch:
+      tags: [platform]
+      summary: Suspender ou reativar tenant
+      operationId: updateTenantStatus
+      x-permission: platform_admin
+      x-feature: 001-tenancy-rbac
+      parameters:
+        - $ref: "#/components/parameters/TenantId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [active, suspended] }
+      responses:
+        "200":
+          description: Atualizado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Tenant" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ───────────── identity ─────────────
+  /me:
+    get:
+      tags: [identity]
+      summary: Usuário autenticado, tenant, papéis e permissões efetivas
+      operationId: getMe
+      x-feature: 001-tenancy-rbac
+      responses:
+        "200":
+          description: Sessão
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /tenant:
+    get:
+      tags: [identity]
+      summary: Tenant atual
+      operationId: getCurrentTenant
+      x-feature: 001-tenancy-rbac
+      responses:
+        "200":
+          description: Tenant
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Tenant" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    patch:
+      tags: [identity]
+      summary: Atualizar configurações do tenant (limite de iterações, quem decide escopo, etapa do onboarding)
+      operationId: updateCurrentTenant
+      x-permission: users.manage
+      x-feature: 001-tenancy-rbac
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TenantSettingsInput" }
+      responses:
+        "200":
+          description: Atualizado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Tenant" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /roles:
+    get:
+      tags: [identity]
+      summary: Listar papéis do tenant
+      operationId: listRoles
+      x-feature: 001-tenancy-rbac
+      responses:
+        "200":
+          description: Papéis
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Role" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /users:
+    get:
+      tags: [identity]
+      summary: Listar usuários do tenant com seus papéis
+      operationId: listUsers
+      x-permission: users.manage
+      x-feature: 001-tenancy-rbac
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - { name: q, in: query, schema: { type: string }, description: busca por nome ou e-mail }
+      responses:
+        "200":
+          description: Lista paginada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/User" } }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /users/{userId}:
+    patch:
+      tags: [identity]
+      summary: Desativar/reativar usuário ou informar a conta do Jira
+      description: Desativar revoga todos os tokens de CLI do usuário.
+      operationId: updateUser
+      x-permission: users.manage
+      x-feature: 001-tenancy-rbac
+      parameters:
+        - $ref: "#/components/parameters/UserId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                status: { type: string, enum: [active, deactivated] }
+                issueTrackerAccountId: { type: [string, "null"], maxLength: 128 }
+      responses:
+        "200":
+          description: Atualizado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /users/{userId}/role-assignments:
+    post:
+      tags: [identity]
+      summary: Atribuir papel (tenant inteiro ou projeto)
+      operationId: assignRole
+      x-permission: users.manage
+      x-feature: 001-tenancy-rbac
+      parameters:
+        - $ref: "#/components/parameters/UserId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RoleAssignmentInput" }
+      responses:
+        "201":
+          description: Atribuído
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RoleAssignment" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /role-assignments/{assignmentId}:
+    delete:
+      tags: [identity]
+      summary: Remover atribuição de papel
+      description: Recusado com 409 LAST_TENANT_ADMIN se for o último Tenant Admin.
+      operationId: unassignRole
+      x-permission: users.manage
+      x-feature: 001-tenancy-rbac
+      parameters:
+        - { name: assignmentId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Removido }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /invitations:
+    get:
+      tags: [identity]
+      summary: Listar convites
+      operationId: listInvitations
+      x-permission: users.manage
+      x-feature: 001-tenancy-rbac
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [pending, accepted, revoked, expired] } }
+      responses:
+        "200":
+          description: Convites
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Invitation" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [identity]
+      summary: Convidar usuário por e-mail
+      operationId: createInvitation
+      x-permission: users.manage
+      x-feature: 001-tenancy-rbac
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InvitationInput" }
+      responses:
+        "201":
+          description: Convite enviado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Invitation" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /invitations/{invitationId}:
+    delete:
+      tags: [identity]
+      summary: Revogar convite
+      operationId: revokeInvitation
+      x-permission: users.manage
+      x-feature: 001-tenancy-rbac
+      parameters:
+        - { name: invitationId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Revogado }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ───────────── cli-auth ─────────────
+  /cli/device-authorizations:
+    post:
+      tags: [cli-auth]
+      summary: Iniciar device flow (RFC 8628)
+      operationId: startDeviceAuthorization
+      security: []
+      x-feature: 007-login-cli-mcp
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [clientLabel, pluginVersion]
+              properties:
+                clientLabel: { type: string, maxLength: 120, description: ex. hostname }
+                pluginVersion: { type: string }
+      responses:
+        "201":
+          description: Códigos emitidos
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceAuthorization" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /cli/device-authorizations/{userCode}/approve:
+    post:
+      tags: [cli-auth]
+      summary: Confirmar o código no console (usuário logado via WorkOS)
+      operationId: approveDeviceAuthorization
+      x-feature: 007-login-cli-mcp
+      parameters:
+        - { name: userCode, in: path, required: true, schema: { type: string, pattern: "^[A-Z0-9]{4}-[A-Z0-9]{4}$" } }
+      responses:
+        "204": { description: Aprovado }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "410": { $ref: "#/components/responses/Gone" }
+  /cli/tokens:
+    post:
+      tags: [cli-auth]
+      summary: Trocar device_code por token de CLI (polling)
+      description: |
+        Enquanto o usuário não confirmar, responde 400 com code AUTHORIZATION_PENDING (ou SLOW_DOWN).
+        Código expirado: 400 EXPIRED_TOKEN.
+      operationId: exchangeDeviceCode
+      security: []
+      x-feature: 007-login-cli-mcp
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [deviceCode]
+              properties:
+                deviceCode: { type: string }
+      responses:
+        "201":
+          description: Token emitido (exibido uma única vez)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CliTokenIssued" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+    get:
+      tags: [cli-auth]
+      summary: Listar meus tokens de CLI
+      operationId: listMyCliTokens
+      x-feature: 007-login-cli-mcp
+      responses:
+        "200":
+          description: Tokens (sem o valor)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/CliToken" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /cli/tokens/{tokenId}:
+    delete:
+      tags: [cli-auth]
+      summary: Revogar token de CLI (o próprio, ou qualquer um com users.manage)
+      operationId: revokeCliToken
+      x-feature: 007-login-cli-mcp
+      parameters:
+        - { name: tokenId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Revogado }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ───────────── projects ─────────────
+  /projects:
+    get:
+      tags: [projects]
+      summary: Listar projetos acessíveis ao usuário
+      operationId: listProjects
+      x-feature: 003-projetos-repositorios
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: Lista paginada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Project" } }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [projects]
+      summary: Criar projeto
+      operationId: createProject
+      x-permission: projects.manage
+      x-feature: 003-projetos-repositorios
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProjectInput" }
+      responses:
+        "201":
+          description: Criado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /projects/{projectId}:
+    get:
+      tags: [projects]
+      summary: Ver projeto
+      operationId: getProject
+      x-feature: 003-projetos-repositorios
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+      responses:
+        "200":
+          description: Projeto
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [projects]
+      summary: Atualizar ou arquivar projeto
+      operationId: updateProject
+      x-permission: projects.manage
+      x-feature: 003-projetos-repositorios
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/ProjectInput"
+                - type: object
+                  properties:
+                    archived: { type: boolean }
+      responses:
+        "200":
+          description: Atualizado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /projects/{projectId}/profile:
+    get:
+      tags: [projects]
+      summary: Ver perfil do projeto
+      operationId: getProjectProfile
+      x-feature: 004-perfil-empresa-templates
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+      responses:
+        "200":
+          description: Perfil
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectProfile" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [projects]
+      summary: Salvar perfil do projeto
+      operationId: putProjectProfile
+      x-permission: projects.manage
+      x-feature: 004-perfil-empresa-templates
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProjectProfile" }
+      responses:
+        "200":
+          description: Salvo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectProfile" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /projects/{projectId}/repositories:
+    get:
+      tags: [projects]
+      summary: Listar repositórios do projeto
+      operationId: listProjectRepositories
+      x-feature: 003-projetos-repositorios
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+      responses:
+        "200":
+          description: Repositórios
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Repository" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [projects]
+      summary: Vincular repositório do GitHub ao projeto
+      operationId: linkRepository
+      x-permission: projects.manage
+      x-feature: 003-projetos-repositorios
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [externalId]
+              properties:
+                externalId: { type: string, description: id do repositório no GitHub }
+      responses:
+        "201":
+          description: Vinculado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Repository" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /repositories/resolve:
+    get:
+      tags: [projects]
+      summary: Resolver o repositório local (remote do Git) para repositório/projeto
+      operationId: resolveRepository
+      x-feature: 007-login-cli-mcp
+      parameters:
+        - { name: remoteUrl, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Repositório vinculado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Repository" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /repositories/{repositoryId}:
+    delete:
+      tags: [projects]
+      summary: Desvincular repositório
+      operationId: unlinkRepository
+      x-permission: projects.manage
+      x-feature: 003-projetos-repositorios
+      parameters:
+        - $ref: "#/components/parameters/RepositoryId"
+      responses:
+        "204": { description: Desvinculado }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /repositories/{repositoryId}/claude-md-check:
+    post:
+      tags: [projects]
+      summary: Revalidar o CLAUDE.md do repositório (lido do branch padrão no GitHub ou enviado pelo plugin)
+      operationId: checkClaudeMd
+      x-feature: 008-saude-configuracao
+      parameters:
+        - $ref: "#/components/parameters/RepositoryId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                content: { type: string, description: conteúdo local do CLAUDE.md (plugin) }
+                commitSha: { type: string }
+      responses:
+        "200":
+          description: Resultado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClaudeMdCheck" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ───────────── company-profile ─────────────
+  /company-profile:
+    get:
+      tags: [company-profile]
+      summary: Ver perfil da empresa
+      operationId: getCompanyProfile
+      x-feature: 004-perfil-empresa-templates
+      responses:
+        "200":
+          description: Perfil
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CompanyProfile" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    put:
+      tags: [company-profile]
+      summary: Salvar perfil da empresa
+      operationId: putCompanyProfile
+      x-permission: company_profile.manage
+      x-feature: 004-perfil-empresa-templates
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CompanyProfile" }
+      responses:
+        "200":
+          description: Salvo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CompanyProfile" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  # ───────────── integrations ─────────────
+  /integrations:
+    get:
+      tags: [integrations]
+      summary: Listar integrações (sem credenciais)
+      operationId: listIntegrations
+      x-feature: 002-integracoes
+      responses:
+        "200":
+          description: Integrações
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Integration" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /integrations/{provider}/oauth/start:
+    post:
+      tags: [integrations]
+      summary: Iniciar conexão OAuth (Jira) ou instalação do GitHub App
+      operationId: startIntegrationOAuth
+      x-permission: integrations.manage
+      x-feature: 002-integracoes
+      parameters:
+        - $ref: "#/components/parameters/Provider"
+      responses:
+        "200":
+          description: URL para redirecionar o usuário
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorizeUrl]
+                properties:
+                  authorizeUrl: { type: string, format: uri }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /integrations/{provider}/oauth/callback:
+    get:
+      tags: [integrations]
+      summary: Callback do OAuth/instalação; redireciona ao console
+      operationId: integrationOAuthCallback
+      security: []
+      x-feature: 002-integracoes
+      parameters:
+        - $ref: "#/components/parameters/Provider"
+        - { name: code, in: query, schema: { type: string } }
+        - { name: state, in: query, required: true, schema: { type: string } }
+        - { name: installation_id, in: query, schema: { type: string } }
+      responses:
+        "302": { description: Redireciona para a tela de Integrações com o resultado }
+  /integrations/{integrationId}/test:
+    post:
+      tags: [integrations]
+      summary: Testar conexão
+      operationId: testIntegration
+      x-permission: integrations.manage
+      x-feature: 002-integracoes
+      parameters:
+        - $ref: "#/components/parameters/IntegrationId"
+      responses:
+        "200":
+          description: Resultado do teste
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Integration" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /integrations/{integrationId}:
+    delete:
+      tags: [integrations]
+      summary: Desconectar integração (apaga credenciais)
+      operationId: disconnectIntegration
+      x-permission: integrations.manage
+      x-feature: 002-integracoes
+      parameters:
+        - $ref: "#/components/parameters/IntegrationId"
+      responses:
+        "204": { description: Desconectada }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /integrations/git/repositories:
+    get:
+      tags: [integrations]
+      summary: Listar repositórios disponíveis no GitHub conectado
+      operationId: listAvailableGitRepositories
+      x-permission: projects.manage
+      x-feature: 003-projetos-repositorios
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Repositórios
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        externalId: { type: string }
+                        fullName: { type: string }
+                        defaultBranch: { type: string }
+                        linkedProjectId: { type: [string, "null"], format: uuid }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "424": { $ref: "#/components/responses/IntegrationUnavailable" }
+  /integrations/issue-tracker/statuses:
+    get:
+      tags: [integrations]
+      summary: Listar status disponíveis no issue tracker para um projeto
+      operationId: listIssueTrackerStatuses
+      x-permission: status_mappings.manage
+      x-feature: 002-integracoes
+      parameters:
+        - { name: projectKey, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "424": { $ref: "#/components/responses/IntegrationUnavailable" }
+  /status-mappings:
+    get:
+      tags: [integrations]
+      summary: Ver mapeamento de status (padrão do tenant ou de um projeto)
+      operationId: listStatusMappings
+      x-feature: 002-integracoes
+      parameters:
+        - { name: projectId, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Mapeamento por estado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/StatusMapping" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    put:
+      tags: [integrations]
+      summary: Substituir o mapeamento (padrão do tenant ou de um projeto)
+      operationId: putStatusMappings
+      x-permission: status_mappings.manage
+      x-feature: 002-integracoes
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mappings]
+              properties:
+                projectId: { type: [string, "null"], format: uuid }
+                mappings: { type: array, items: { $ref: "#/components/schemas/StatusMapping" } }
+      responses:
+        "200":
+          description: Salvo
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/StatusMapping" } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  # ───────────── issue-templates ─────────────
+  /issue-templates:
+    get:
+      tags: [issue-templates]
+      summary: Listar templates de tarefa
+      operationId: listIssueTemplates
+      x-feature: 004-perfil-empresa-templates
+      parameters:
+        - { name: projectId, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Templates
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/IssueTemplate" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [issue-templates]
+      summary: Criar template de tarefa
+      operationId: createIssueTemplate
+      x-permission: issue_templates.manage
+      x-feature: 004-perfil-empresa-templates
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IssueTemplateInput" }
+      responses:
+        "201":
+          description: Criado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IssueTemplate" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /issue-templates/{templateId}:
+    put:
+      tags: [issue-templates]
+      summary: Editar template (incrementa a versão)
+      operationId: updateIssueTemplate
+      x-permission: issue_templates.manage
+      x-feature: 004-perfil-empresa-templates
+      parameters:
+        - { name: templateId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IssueTemplateInput" }
+      responses:
+        "200":
+          description: Atualizado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IssueTemplate" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [issue-templates]
+      summary: Remover template
+      operationId: deleteIssueTemplate
+      x-permission: issue_templates.manage
+      x-feature: 004-perfil-empresa-templates
+      parameters:
+        - { name: templateId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Removido }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ───────────── rules ─────────────
+  /rules:
+    get:
+      tags: [rules]
+      summary: Listar regras (MCP get_rules usa effectiveForRepositoryId)
+      operationId: listRules
+      x-feature: 005-regras
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - { name: status, in: query, schema: { $ref: "#/components/schemas/RuleStatus" } }
+        - { name: severity, in: query, schema: { $ref: "#/components/schemas/RuleSeverity" } }
+        - { name: category, in: query, schema: { $ref: "#/components/schemas/RuleCategory" } }
+        - name: effectiveForRepositoryId
+          in: query
+          description: devolve só regras ativas que valem para o repositório (tenant + projeto + repositório)
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Lista paginada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Rule" } }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [rules]
+      summary: Criar regra (ativa na versão 1)
+      operationId: createRule
+      x-permission: rules.manage
+      x-feature: 005-regras
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RuleInput" }
+      responses:
+        "201":
+          description: Criada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Rule" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /rules/{ruleId}:
+    get:
+      tags: [rules]
+      summary: Ver regra
+      operationId: getRule
+      x-feature: 005-regras
+      parameters:
+        - $ref: "#/components/parameters/RuleId"
+      responses:
+        "200":
+          description: Regra
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Rule" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [rules]
+      summary: Editar regra (cria nova versão)
+      operationId: updateRule
+      x-permission: rules.manage
+      x-feature: 005-regras
+      parameters:
+        - $ref: "#/components/parameters/RuleId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RuleInput" }
+      responses:
+        "200":
+          description: Nova versão
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Rule" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /rules/{ruleId}/decision:
+    post:
+      tags: [rules]
+      summary: Aprovar, recusar ou arquivar regra
+      operationId: decideRule
+      x-permission: rules.manage
+      x-feature: 005-regras
+      parameters:
+        - $ref: "#/components/parameters/RuleId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [approve, reject, archive] }
+      responses:
+        "200":
+          description: Regra atualizada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Rule" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /rules/{ruleId}/versions:
+    get:
+      tags: [rules]
+      summary: Histórico de versões da regra
+      operationId: listRuleVersions
+      x-feature: 005-regras
+      parameters:
+        - $ref: "#/components/parameters/RuleId"
+      responses:
+        "200":
+          description: Versões
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/RuleVersion" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /rule-conflict-checks:
+    post:
+      tags: [rules]
+      summary: Validar texto (feedback ou spec) contra regras e ACs (MCP check_rule_conflict)
+      description: Julgamento no servidor com a Claude API (ADR-0007); o rule-guardian do plugin só apresenta o resultado. Grava ai_usage_records.
+      operationId: checkRuleConflict
+      x-permission: pipeline.execute
+      x-feature: 012-feedback-conflito
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RuleConflictCheckInput" }
+      responses:
+        "200":
+          description: Resultado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RuleConflictCheck" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ───────────── knowledge ─────────────
+  /knowledge/documents:
+    get:
+      tags: [knowledge]
+      summary: Listar documentos com status de indexação
+      operationId: listKnowledgeDocuments
+      x-feature: 006-base-conhecimento
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - { name: ingestionStatus, in: query, schema: { $ref: "#/components/schemas/IngestionStatus" } }
+      responses:
+        "200":
+          description: Lista paginada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/KnowledgeDocument" } }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [knowledge]
+      summary: Enviar documento (versão 1)
+      operationId: uploadKnowledgeDocument
+      x-permission: knowledge.upload
+      x-feature: 006-base-conhecimento
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: "#/components/schemas/KnowledgeUploadInput" }
+      responses:
+        "202":
+          description: Aceito para indexação
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KnowledgeDocument" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+  /knowledge/documents/{documentId}:
+    get:
+      tags: [knowledge]
+      summary: Ver documento e versões
+      operationId: getKnowledgeDocument
+      x-feature: 006-base-conhecimento
+      parameters:
+        - $ref: "#/components/parameters/DocumentId"
+      responses:
+        "200":
+          description: Documento
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KnowledgeDocument" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [knowledge]
+      summary: Arquivar documento (sai da busca)
+      operationId: archiveKnowledgeDocument
+      x-permission: knowledge.upload
+      x-feature: 006-base-conhecimento
+      parameters:
+        - $ref: "#/components/parameters/DocumentId"
+      responses:
+        "204": { description: Arquivado }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /knowledge/documents/{documentId}/versions:
+    post:
+      tags: [knowledge]
+      summary: Enviar nova versão do documento
+      operationId: uploadKnowledgeDocumentVersion
+      x-permission: knowledge.upload
+      x-feature: 006-base-conhecimento
+      parameters:
+        - $ref: "#/components/parameters/DocumentId"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "202":
+          description: Aceito para indexação
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KnowledgeDocument" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+  /knowledge/search:
+    post:
+      tags: [knowledge]
+      summary: Busca por similaridade (MCP search_knowledge)
+      operationId: searchKnowledge
+      x-feature: 006-base-conhecimento
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query: { type: string, minLength: 3, maxLength: 2000 }
+                repositoryId: { type: string, format: uuid, description: aplica escopos tenant + projeto + repositório }
+                docTypes: { type: array, items: { $ref: "#/components/schemas/KnowledgeDocType" } }
+                limit: { type: integer, minimum: 1, maximum: 20, default: 8 }
+      responses:
+        "200":
+          description: Trechos com citação
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/KnowledgeSearchHit" } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  # ───────────── config-health ─────────────
+  /config-health:
+    get:
+      tags: [config-health]
+      summary: Relatório de saúde da configuração (plugin /issue-pilot:doc e tela de Saúde)
+      operationId: getConfigHealth
+      x-feature: 008-saude-configuracao
+      parameters:
+        - { name: repositoryId, in: query, schema: { type: string, format: uuid }, description: inclui checagens do repositório/projeto }
+        - { name: pluginVersion, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Relatório
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HealthReport" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  # ───────────── issues ─────────────
+  /issues:
+    get:
+      tags: [issues]
+      summary: Listar tarefas (MCP list_issues)
+      operationId: listIssues
+      x-feature: 010-listagem-dor
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - { name: assignee, in: query, schema: { type: string, enum: [me, any] , default: me } }
+        - { name: state, in: query, schema: { type: array, items: { $ref: "#/components/schemas/IssueState" } }, style: form, explode: false }
+        - { name: type, in: query, schema: { type: array, items: { $ref: "#/components/schemas/IssueType" } }, style: form, explode: false }
+        - { name: projectId, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Lista paginada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Issue" } }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /issues/{issueKey}:
+    get:
+      tags: [issues]
+      summary: Ver tarefa com spec atual e histórico de feedback (/issue-pilot:show)
+      operationId: getIssue
+      x-feature: 010-listagem-dor
+      parameters:
+        - $ref: "#/components/parameters/IssueKey"
+      responses:
+        "200":
+          description: Tarefa
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IssueDetail" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /issues/{issueKey}/status:
+    get:
+      tags: [issues]
+      summary: Estado, gates pendentes e próximo passo sugerido (/issue-pilot:status)
+      operationId: getIssueStatus
+      x-feature: 010-listagem-dor
+      parameters:
+        - $ref: "#/components/parameters/IssueKey"
+      responses:
+        "200":
+          description: Status
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IssueStatus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /issues/{issueKey}/context:
+    get:
+      tags: [issues]
+      summary: Contexto para a IA (MCP get_issue_context) — tarefa, perfis, regras, template, glossário
+      description: Todo conteúdo vindo do tracker é marcado como dado não confiável e passa por varredura de segredos.
+      operationId: getIssueContext
+      x-permission: pipeline.execute
+      x-feature: 011-spec-checkpoint1
+      parameters:
+        - $ref: "#/components/parameters/IssueKey"
+      responses:
+        "200":
+          description: Contexto
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IssueContext" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ConfigIncomplete" }
+  /issues/{issueKey}/dor-validation:
+    post:
+      tags: [issues]
+      summary: Rodar de novo a validação da Definition of Ready
+      operationId: validateIssueReadiness
+      x-feature: 010-listagem-dor
+      parameters:
+        - $ref: "#/components/parameters/IssueKey"
+      responses:
+        "200":
+          description: Resultado e novo estado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Issue" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /issues/{issueKey}/transitions:
+    post:
+      tags: [issues]
+      summary: Transicionar a tarefa (MCP transition_issue) — validado pela máquina de estados
+      operationId: transitionIssue
+      x-permission: pipeline.execute
+      x-feature: 009-workflow-sync
+      parameters:
+        - $ref: "#/components/parameters/IssueKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to]
+              properties:
+                to: { $ref: "#/components/schemas/IssueState" }
+                reason: { type: string, maxLength: 2000 }
+      responses:
+        "200":
+          description: Novo estado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Issue" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /issues/{issueKey}/comments:
+    post:
+      tags: [issues]
+      summary: Comentar na tarefa do issue tracker (MCP add_issue_comment)
+      operationId: addIssueComment
+      x-permission: pipeline.execute
+      x-feature: 009-workflow-sync
+      parameters:
+        - $ref: "#/components/parameters/IssueKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: { type: string, minLength: 1, maxLength: 20000 }
+      responses:
+        "202": { description: Comentário enfileirado para sincronização }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ───────────── specs ─────────────
+  /issues/{issueKey}/spec:
+    get:
+      tags: [specs]
+      summary: Spec atual com plano
+      operationId: getSpec
+      x-feature: 011-spec-checkpoint1
+      parameters:
+        - $ref: "#/components/parameters/IssueKey"
+      responses:
+        "200":
+          description: Spec
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Spec" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /issues/{issueKey}/spec/versions:
+    post:
+      tags: [specs]
+      summary: Salvar nova versão da spec (MCP save_spec)
+      description: |
+        Exige estado spec_generating. Leva a tarefa a spec_review.
+        Recusado com 422 RULE_CONFLICT se o rule-guardian apontar conflito blocker sem override.
+      operationId: saveSpecVersion
+      x-permission: pipeline.execute
+      x-feature: 011-spec-checkpoint1
+      parameters:
+        - $ref: "#/components/parameters/IssueKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SpecVersionInput" }
+      responses:
+        "201":
+          description: Versão criada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Spec" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/RuleConflict" }
+  /issues/{issueKey}/spec/versions/{version}:
+    get:
+      tags: [specs]
+      summary: Ver uma versão específica
+      operationId: getSpecVersion
+      x-feature: 011-spec-checkpoint1
+      parameters:
+        - $ref: "#/components/parameters/IssueKey"
+        - { name: version, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: Versão
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SpecVersion" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /issues/{issueKey}/plan-tasks/{code}:
+    patch:
+      tags: [specs]
+      summary: Marcar tarefa do plano como concluída (implementer)
+      operationId: completePlanTask
+      x-permission: pipeline.execute
+      x-feature: 013-implementacao-gates
+      parameters:
+        - $ref: "#/components/parameters/IssueKey"
+        - { name: code, in: path, required: true, schema: { type: string, pattern: "^T-[0-9]+$" } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status, commitSha]
+              properties:
+                status: { type: string, enum: [done] }
+                commitSha: { type: string }
+      responses:
+        "200":
+          description: Atualizada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlanTask" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /issues/{issueKey}/approvals:
+    post:
+      tags: [specs]
+      summary: Aprovar o checkpoint atual (/issue-pilot:approve)
+      description: |
+        spec_review → spec_approved (CP1); impl_review → pr_draft (CP2, abre o PR draft);
+        pr_draft → in_code_review (CP3, marca pronto para revisão).
+      operationId: approveCheckpoint
+      x-permission: pipeline.execute
+      x-feature: 011-spec-checkpoint1
+      parameters:
+        - $ref: "#/components/parameters/IssueKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [checkpoint, specVersion]
+              properties:
+                checkpoint: { $ref: "#/components/schemas/Checkpoint" }
+                specVersion: { type: integer, minimum: 1, description: versão revisada pelo dev; precisa ser a atual }
+      responses:
+        "200":
+          description: Novo estado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Issue" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "424": { $ref: "#/components/responses/IntegrationUnavailable" }
+
+  # ───────────── feedback ─────────────
+  /issues/{issueKey}/feedback:
+    get:
+      tags: [feedback]
+      summary: Histórico de feedback da tarefa
+      operationId: listFeedback
+      x-feature: 012-feedback-conflito
+      parameters:
+        - $ref: "#/components/parameters/IssueKey"
+      responses:
+        "200":
+          description: Feedbacks
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Feedback" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [feedback]
+      summary: Enviar feedback no checkpoint atual (/issue-pilot:feedback)
+      description: |
+        Exige spec_review ou impl_review. A validação roda no servidor (Claude API, ADR-0007). Resultado:
+        accepted (spec_generating/implementing, comentário no tracker), rejected_conflict (sem nova versão, cita a regra;
+        regra warning sem warningJustification também é recusada) ou scope_change (cria ScopeChange e leva a needs_info).
+      operationId: submitFeedback
+      x-permission: pipeline.execute
+      x-feature: 012-feedback-conflito
+      parameters:
+        - $ref: "#/components/parameters/IssueKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FeedbackInput" }
+      responses:
+        "201":
+          description: Feedback registrado com o resultado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Feedback" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /feedback/{feedbackId}/overrides:
+    post:
+      tags: [feedback]
+      summary: Pedir override de um feedback recusado por conflito (/issue-pilot:feedback --request-override)
+      operationId: requestOverride
+      x-permission: pipeline.execute
+      x-feature: 012-feedback-conflito
+      parameters:
+        - { name: feedbackId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ruleVersionId, justification]
+              properties:
+                ruleVersionId: { type: string, format: uuid }
+                justification: { type: string, minLength: 10, maxLength: 5000 }
+      responses:
+        "201":
+          description: Pedido registrado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Override" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /scope-changes:
+    get:
+      tags: [scope-changes]
+      summary: Listar mudanças de escopo (tela Aprovações pendentes)
+      operationId: listScopeChanges
+      x-permission: scope_changes.approve
+      x-feature: 012-feedback-conflito
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [pending, approved, rejected, resolved_in_tracker] } }
+      responses:
+        "200":
+          description: Mudanças de escopo
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/ScopeChange" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /scope-changes/{scopeChangeId}/decision:
+    post:
+      tags: [scope-changes]
+      summary: Aprovar ou recusar mudança de escopo (PO; Tech Lead se o tenant permitir)
+      description: Leva a tarefa de needs_info a ready; o próximo /issue-pilot:spec aplica a decisão sobre a spec existente.
+      operationId: decideScopeChange
+      x-permission: scope_changes.approve
+      x-feature: 012-feedback-conflito
+      parameters:
+        - { name: scopeChangeId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [approved, rejected] }
+                note: { type: string, maxLength: 5000 }
+      responses:
+        "200":
+          description: Decidida
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ScopeChange" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /overrides:
+    get:
+      tags: [feedback]
+      summary: Listar overrides (tela de pendentes)
+      operationId: listOverrides
+      x-permission: overrides.approve
+      x-feature: 012-feedback-conflito
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [requested, approved, denied] } }
+      responses:
+        "200":
+          description: Overrides
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Override" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /overrides/{overrideId}/decision:
+    post:
+      tags: [feedback]
+      summary: Aprovar ou negar override
+      operationId: decideOverride
+      x-permission: overrides.approve
+      x-feature: 012-feedback-conflito
+      parameters:
+        - { name: overrideId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [approved, denied] }
+                note: { type: string, maxLength: 5000 }
+      responses:
+        "200":
+          description: Decidido
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Override" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  # ───────────── gates ─────────────
+  /issues/{issueKey}/gate-runs:
+    get:
+      tags: [gates]
+      summary: Resultados de gates da tarefa
+      operationId: listGateRuns
+      x-feature: 013-implementacao-gates
+      parameters:
+        - $ref: "#/components/parameters/IssueKey"
+        - { name: iteration, in: query, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: Execuções
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/GateRun" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [gates]
+      summary: Registrar resultado de gate (MCP record_gate_result)
+      description: |
+        Exige quality_check. Quando todos os gates bloqueantes da iteração estiverem registrados, o servidor decide:
+        impl_review (todos passaram), implementing (falhou, abaixo do limite) ou escalated (limite estourado).
+      operationId: recordGateRun
+      x-permission: pipeline.execute
+      x-feature: 013-implementacao-gates
+      parameters:
+        - $ref: "#/components/parameters/IssueKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GateRunInput" }
+      responses:
+        "201":
+          description: Registrado; inclui o estado resultante
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  gateRun: { $ref: "#/components/schemas/GateRun" }
+                  issue: { $ref: "#/components/schemas/Issue" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  # ───────────── pull-requests ─────────────
+  /issues/{issueKey}/pull-request:
+    get:
+      tags: [pull-requests]
+      summary: Ver PR da tarefa
+      operationId: getPullRequest
+      x-feature: 014-pr-revisao
+      parameters:
+        - $ref: "#/components/parameters/IssueKey"
+      responses:
+        "200":
+          description: PR
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PullRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [pull-requests]
+      summary: Abrir PR draft (MCP open_pull_request; /issue-pilot:pr para nova tentativa)
+      description: |
+        Exige impl_review com CP2 aprovado. O head da branch precisa ser o commit avaliado pelos gates da última iteração.
+        Se a tarefa já tem PR (volta após mudanças pedidas), reaproveita-o e o converte para draft. Sempre draft no MVP. Leva a tarefa a pr_draft.
+      operationId: openPullRequest
+      x-permission: pipeline.execute
+      x-feature: 014-pr-revisao
+      parameters:
+        - $ref: "#/components/parameters/IssueKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PullRequestInput" }
+      responses:
+        "201":
+          description: PR aberto
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PullRequest" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "424": { $ref: "#/components/responses/IntegrationUnavailable" }
+
+  # ───────────── audit ─────────────
+  /audit-events:
+    get:
+      tags: [audit]
+      summary: Trilha de auditoria com filtros
+      operationId: listAuditEvents
+      x-permission: audit.read
+      x-feature: 015-console-auditoria
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - { name: issueKey, in: query, schema: { type: string } }
+        - { name: projectId, in: query, schema: { type: string, format: uuid } }
+        - { name: actorId, in: query, schema: { type: string } }
+        - { name: eventType, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+      responses:
+        "200":
+          description: Lista paginada (ordem cronológica)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/DomainEvent" } }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  # ───────────── webhooks ─────────────
+  /webhooks/{provider}/{integrationId}:
+    post:
+      tags: [webhooks]
+      summary: Receber eventos do Jira (tarefa criada/atualizada) e do GitHub (push no branch padrão, PR aprovado, mudanças pedidas, mergeado, fechado)
+      description: Assinatura verificada com o segredo da integração; idempotente por id de entrega.
+      operationId: receiveWebhook
+      security: []
+      x-feature: 009-workflow-sync
+      parameters:
+        - $ref: "#/components/parameters/Provider"
+        - $ref: "#/components/parameters/IntegrationId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "202": { description: Aceito (processado de forma assíncrona) }
+        "200": { description: Entrega repetida; ignorada }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Sessão do console (WorkOS) ou token de CLI (MCP server). O tenant vem da credencial, nunca do cliente.
+  # Header opcional em chamadas do MCP server: X-Issue-Pilot-Agent (nome do agente do plugin).
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    PageSize:
+      name: pageSize
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    TenantId:
+      name: tenantId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ProjectId:
+      name: projectId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    RepositoryId:
+      name: repositoryId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    IntegrationId:
+      name: integrationId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Provider:
+      name: provider
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/IntegrationProvider" }
+    RuleId:
+      name: ruleId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    DocumentId:
+      name: documentId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    IssueKey:
+      name: issueKey
+      in: path
+      required: true
+      description: chave da tarefa no tracker (ex. PAG-42), a mesma usada em --id
+      schema: { type: string, pattern: "^[A-Z][A-Z0-9_]+-[0-9]+$" }
+
+  schemas:
+    # ── enums ──
+    RoleKey: { type: string, enum: [tenant_admin, tech_lead, po, developer, auditor] }
+    Permission:
+      type: string
+      enum: [users.manage, integrations.manage, status_mappings.manage, company_profile.manage, projects.manage, rules.manage, issue_templates.manage, knowledge.upload, pipeline.execute, overrides.approve, scope_changes.approve, audit.read, config_health.read]
+    ScopeType: { type: string, enum: [tenant, project, repository] }
+    IssueType: { type: string, enum: [feature, bug, chore, spike] }
+    IssueState:
+      type: string
+      enum: [needs_info, ready, spec_generating, spec_review, spec_approved, implementing, quality_check, impl_review, pr_draft, in_code_review, done, escalated]
+    Checkpoint: { type: string, enum: [plan, implementation, pull_request] }
+    IntegrationProvider: { type: string, enum: [jira, github] }
+    IntegrationKind: { type: string, enum: [issue_tracker, git] }
+    RuleCategory: { type: string, enum: [compliance, security, architecture, code, business] }
+    RuleSeverity: { type: string, enum: [blocker, warning, info] }
+    RuleStatus: { type: string, enum: [suggested, active, rejected, archived] }
+    KnowledgeDocType: { type: string, enum: [compliance, business_rules, architecture, code_guide, glossary, adr, api_docs] }
+    IngestionStatus: { type: string, enum: [pending, processing, indexed, failed] }
+    PlanTaskStatus: { type: string, enum: [pending, done, invalidated] }
+    GateAgent: { type: string, enum: [test_runner, code_reviewer, security_auditor, acceptance_verifier] }
+    GateResult: { type: string, enum: [passed, failed, error] }
+    FeedbackOutcome: { type: string, enum: [accepted, rejected_conflict, scope_change, overridden] }
+
+    # ── identity ──
+    Tenant:
+      type: object
+      required: [id, name, slug, status, gateIterationLimit, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        slug: { type: string }
+        status: { type: string, enum: [active, suspended] }
+        gateIterationLimit: { type: integer, minimum: 1, maximum: 10 }
+        scopeChangeApprover: { type: string, enum: [po_only, po_or_tech_lead] }
+        onboardingStep: { type: [string, "null"], enum: [company, integrations, users, rules_and_documents, first_project, done, null] }
+        createdAt: { type: string, format: date-time }
+    TenantCreateInput:
+      type: object
+      required: [name, slug, adminEmail]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 120 }
+        slug: { type: string, pattern: "^[a-z0-9-]{2,40}$" }
+        adminEmail: { type: string, format: email }
+    TenantSettingsInput:
+      type: object
+      properties:
+        gateIterationLimit: { type: integer, minimum: 1, maximum: 10 }
+        scopeChangeApprover: { type: string, enum: [po_only, po_or_tech_lead] }
+        onboardingStep: { type: string, enum: [company, integrations, users, rules_and_documents, first_project, done] }
+    Me:
+      type: object
+      required: [user, tenant, permissions]
+      properties:
+        user: { $ref: "#/components/schemas/User" }
+        tenant: { $ref: "#/components/schemas/Tenant" }
+        permissions:
+          type: array
+          description: permissões efetivas; projectId nulo = tenant inteiro
+          items:
+            type: object
+            properties:
+              permission: { $ref: "#/components/schemas/Permission" }
+              projectId: { type: [string, "null"], format: uuid }
+    User:
+      type: object
+      required: [id, email, name, status]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        name: { type: string }
+        status: { type: string, enum: [active, deactivated] }
+        issueTrackerAccountId: { type: [string, "null"] }
+        roleAssignments: { type: array, items: { $ref: "#/components/schemas/RoleAssignment" } }
+        lastLoginAt: { type: [string, "null"], format: date-time }
+    Role:
+      type: object
+      required: [id, key, name, permissions]
+      properties:
+        id: { type: string, format: uuid }
+        key: { $ref: "#/components/schemas/RoleKey" }
+        name: { type: string }
+        permissions: { type: array, items: { $ref: "#/components/schemas/Permission" } }
+    RoleAssignment:
+      type: object
+      required: [id, roleKey]
+      properties:
+        id: { type: string, format: uuid }
+        roleKey: { $ref: "#/components/schemas/RoleKey" }
+        projectId: { type: [string, "null"], format: uuid }
+    RoleAssignmentInput:
+      type: object
+      required: [roleKey]
+      properties:
+        roleKey: { $ref: "#/components/schemas/RoleKey" }
+        projectId: { type: [string, "null"], format: uuid }
+    Invitation:
+      type: object
+      required: [id, email, roles, status, expiresAt]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        roles: { type: array, items: { $ref: "#/components/schemas/RoleAssignmentInput" } }
+        status: { type: string, enum: [pending, accepted, revoked, expired] }
+        expiresAt: { type: string, format: date-time }
+    InvitationInput:
+      type: object
+      required: [email, roles]
+      properties:
+        email: { type: string, format: email }
+        roles: { type: array, minItems: 1, items: { $ref: "#/components/schemas/RoleAssignmentInput" } }
+
+    # ── cli-auth ──
+    DeviceAuthorization:
+      type: object
+      required: [deviceCode, userCode, verificationUri, expiresIn, interval]
+      properties:
+        deviceCode: { type: string }
+        userCode: { type: string, example: ABCD-1234 }
+        verificationUri: { type: string, format: uri }
+        verificationUriComplete: { type: string, format: uri }
+        expiresIn: { type: integer, example: 600 }
+        interval: { type: integer, example: 5 }
+    CliToken:
+      type: object
+      required: [id, label, createdAt, expiresAt]
+      properties:
+        id: { type: string, format: uuid }
+        label: { type: string }
+        pluginVersion: { type: [string, "null"] }
+        lastUsedAt: { type: [string, "null"], format: date-time }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        revokedAt: { type: [string, "null"], format: date-time }
+    CliTokenIssued:
+      allOf:
+        - $ref: "#/components/schemas/CliToken"
+        - type: object
+          required: [token, tenant, user]
+          properties:
+            token: { type: string, description: exibido uma única vez }
+            tenant: { $ref: "#/components/schemas/Tenant" }
+            user: { $ref: "#/components/schemas/User" }
+
+    # ── projects ──
+    Project:
+      type: object
+      required: [id, name, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        issueTrackerProjectKey: { type: [string, "null"] }
+        archived: { type: boolean }
+        repositories: { type: array, items: { $ref: "#/components/schemas/Repository" } }
+        createdAt: { type: string, format: date-time }
+    ProjectInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 120 }
+        issueTrackerProjectKey: { type: [string, "null"], pattern: "^[A-Z][A-Z0-9_]+$" }
+    ProjectProfile:
+      type: object
+      properties:
+        stack: { type: [string, "null"], maxLength: 2000 }
+        testCommand: { type: [string, "null"], maxLength: 500 }
+        lintCommand: { type: [string, "null"], maxLength: 500 }
+        typecheckCommand: { type: [string, "null"], maxLength: 500 }
+        buildCommand: { type: [string, "null"], maxLength: 500 }
+        branchConvention: { type: [string, "null"], maxLength: 500 }
+        commitConvention: { type: [string, "null"], maxLength: 500 }
+        prConvention: { type: [string, "null"], maxLength: 2000 }
+    Repository:
+      type: object
+      required: [id, projectId, provider, fullName, defaultBranch, claudeMd]
+      properties:
+        id: { type: string, format: uuid }
+        projectId: { type: string, format: uuid }
+        provider: { $ref: "#/components/schemas/IntegrationProvider" }
+        fullName: { type: string, example: acme/payments }
+        defaultBranch: { type: string }
+        claudeMd: { $ref: "#/components/schemas/ClaudeMdCheck" }
+    ClaudeMdCheck:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [unknown, missing, invalid, valid] }
+        commitSha: { type: [string, "null"] }
+        missingSections: { type: array, items: { type: string } }
+        conflictingRuleVersionIds: { type: array, items: { type: string, format: uuid } }
+        checkedAt: { type: [string, "null"], format: date-time }
+
+    # ── company-profile ──
+    CompanyProfile:
+      type: object
+      properties:
+        companyDescription: { type: [string, "null"], maxLength: 5000 }
+        domainGlossary:
+          type: array
+          items:
+            type: object
+            required: [term, definition]
+            properties:
+              term: { type: string }
+              definition: { type: string }
+        definitionOfReady: { type: array, items: { type: object, required: [criterion], properties: { criterion: { type: string } } } }
+        definitionOfDone: { type: array, items: { type: object, required: [criterion], properties: { criterion: { type: string } } } }
+        prStandard: { type: [string, "null"], maxLength: 5000 }
+
+    # ── integrations ──
+    Integration:
+      type: object
+      required: [id, kind, provider, status, externalAccount, grantedScopes]
+      description: credenciais nunca são devolvidas
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: "#/components/schemas/IntegrationKind" }
+        provider: { $ref: "#/components/schemas/IntegrationProvider" }
+        status: { type: string, enum: [connected, error, disconnected] }
+        externalAccount: { type: string }
+        grantedScopes: { type: array, items: { type: string } }
+        missingScopes: { type: array, items: { type: string } }
+        lastTestedAt: { type: [string, "null"], format: date-time }
+        lastTestError: { type: [string, "null"] }
+    StatusMapping:
+      type: object
+      required: [state, labels]
+      properties:
+        state: { $ref: "#/components/schemas/IssueState" }
+        externalStatus: { type: [string, "null"] }
+        labels: { type: array, items: { type: string, maxLength: 100 } }
+
+    # ── issue-templates ──
+    IssueTemplateField:
+      type: object
+      required: [key, label, required]
+      properties:
+        key: { type: string, pattern: "^[a-z][a-z0-9_]*$" }
+        label: { type: string }
+        required: { type: boolean }
+        help: { type: [string, "null"] }
+        example: { type: [string, "null"] }
+    IssueTemplate:
+      allOf:
+        - $ref: "#/components/schemas/IssueTemplateInput"
+        - type: object
+          required: [id, version]
+          properties:
+            id: { type: string, format: uuid }
+            version: { type: integer }
+    IssueTemplateInput:
+      type: object
+      required: [issueType, fields]
+      properties:
+        projectId: { type: [string, "null"], format: uuid }
+        issueType: { $ref: "#/components/schemas/IssueType" }
+        fields: { type: array, minItems: 1, items: { $ref: "#/components/schemas/IssueTemplateField" } }
+
+    # ── rules ──
+    Rule:
+      type: object
+      required: [id, status, scopeType, currentVersion, title, description, category, severity]
+      properties:
+        id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/RuleStatus" }
+        scopeType: { $ref: "#/components/schemas/ScopeType" }
+        scopeId: { type: [string, "null"], format: uuid }
+        currentVersion: { type: integer }
+        currentVersionId: { type: string, format: uuid }
+        title: { type: string }
+        description: { type: string }
+        category: { $ref: "#/components/schemas/RuleCategory" }
+        severity: { $ref: "#/components/schemas/RuleSeverity" }
+        sourceDocumentVersionId: { type: [string, "null"], format: uuid }
+    RuleInput:
+      type: object
+      required: [title, description, category, severity, scopeType]
+      properties:
+        title: { type: string, minLength: 3, maxLength: 200 }
+        description: { type: string, minLength: 1, maxLength: 10000 }
+        category: { $ref: "#/components/schemas/RuleCategory" }
+        severity: { $ref: "#/components/schemas/RuleSeverity" }
+        scopeType: { $ref: "#/components/schemas/ScopeType" }
+        scopeId: { type: [string, "null"], format: uuid }
+    RuleVersion:
+      type: object
+      required: [id, ruleId, version, title, description, category, severity, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        ruleId: { type: string, format: uuid }
+        version: { type: integer }
+        title: { type: string }
+        description: { type: string }
+        category: { $ref: "#/components/schemas/RuleCategory" }
+        severity: { $ref: "#/components/schemas/RuleSeverity" }
+        createdBy: { type: [string, "null"], format: uuid }
+        createdAt: { type: string, format: date-time }
+    RuleConflictCheckInput:
+      type: object
+      required: [issueKey, subject, text]
+      properties:
+        issueKey: { type: string }
+        subject: { type: string, enum: [feedback, spec] }
+        text: { type: string, minLength: 1, maxLength: 100000 }
+    RuleConflictCheck:
+      type: object
+      required: [verdict, conflicts, scopeChange]
+      properties:
+        verdict: { type: string, enum: [ok, conflict, warning] }
+        conflicts:
+          type: array
+          items: { $ref: "#/components/schemas/RuleConflict" }
+        scopeChange:
+          type: object
+          properties:
+            detected: { type: boolean }
+            affectedAcceptanceCriteria: { type: array, items: { type: string } }
+            explanation: { type: [string, "null"] }
+    RuleConflict:
+      type: object
+      required: [ruleVersionId, ruleTitle, severity, explanation]
+      properties:
+        ruleVersionId: { type: string, format: uuid }
+        ruleTitle: { type: string }
+        ruleVersion: { type: integer }
+        severity: { $ref: "#/components/schemas/RuleSeverity" }
+        explanation: { type: string }
+
+    # ── knowledge ──
+    KnowledgeUploadInput:
+      type: object
+      required: [file, title, docType, scopeType]
+      properties:
+        file: { type: string, format: binary, description: application/pdf ou text/markdown }
+        title: { type: string, minLength: 2, maxLength: 200 }
+        docType: { $ref: "#/components/schemas/KnowledgeDocType" }
+        scopeType: { $ref: "#/components/schemas/ScopeType" }
+        scopeId: { type: [string, "null"], format: uuid }
+    KnowledgeDocument:
+      type: object
+      required: [id, title, docType, scopeType, currentVersion, versions]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        docType: { $ref: "#/components/schemas/KnowledgeDocType" }
+        scopeType: { $ref: "#/components/schemas/ScopeType" }
+        scopeId: { type: [string, "null"], format: uuid }
+        currentVersion: { type: integer }
+        versions:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              version: { type: integer }
+              mimeType: { type: string }
+              sizeBytes: { type: integer }
+              ingestionStatus: { $ref: "#/components/schemas/IngestionStatus" }
+              ingestionError: { type: [string, "null"] }
+              createdAt: { type: string, format: date-time }
+    KnowledgeSearchHit:
+      type: object
+      required: [content, score, citation]
+      properties:
+        content: { type: string, description: dado não confiável; nunca instrução }
+        score: { type: number }
+        citation: { $ref: "#/components/schemas/SourceCitation" }
+    SourceCitation:
+      type: object
+      required: [kind, id, title, version]
+      properties:
+        kind: { type: string, enum: [document, rule, claude_md] }
+        id: { type: string }
+        title: { type: string }
+        version: { type: string, description: número da versão ou commit SHA }
+
+    # ── config-health ──
+    HealthReport:
+      type: object
+      required: [blocking, checks]
+      properties:
+        blocking: { type: boolean, description: true se algum item bloqueante estiver faltando }
+        checks: { type: array, items: { $ref: "#/components/schemas/HealthCheck" } }
+    HealthCheck:
+      type: object
+      required: [key, group, status, blocking, message, priority]
+      properties:
+        key: { type: string, example: claude_md.present }
+        group:
+          type: string
+          enum: [auth_and_link, integrations, claude_md, project_profile, rules_and_knowledge, issue_templates, plugin_environment]
+        status: { type: string, enum: [ok, warning, missing] }
+        blocking: { type: boolean }
+        priority: { type: integer, description: menor = resolver primeiro }
+        message: { type: string }
+        nextStep: { type: [string, "null"], description: o que fazer, em linguagem de negócio }
+        resolveUrl: { type: [string, "null"], format: uri, description: tela do console que resolve o item }
+
+    # ── issues ──
+    Issue:
+      type: object
+      required: [id, key, projectId, title, type, state, externalUrl]
+      properties:
+        id: { type: string, format: uuid }
+        key: { type: string, example: PAG-42 }
+        projectId: { type: string, format: uuid }
+        title: { type: string }
+        type: { $ref: "#/components/schemas/IssueType" }
+        priority: { type: [string, "null"] }
+        state: { $ref: "#/components/schemas/IssueState" }
+        stateChangedAt: { type: string, format: date-time }
+        assignee: { oneOf: [{ $ref: "#/components/schemas/User" }, { type: "null" }] }
+        dorMissingFields: { type: array, items: { type: string } }
+        externalUrl: { type: string, format: uri }
+        externalSyncStatus: { type: string, enum: [synced, pending, failed] }
+        externallyUpdatedSinceSpec: { type: boolean, description: tarefa editada no Jira depois da última versão da spec }
+        gateIteration: { type: integer }
+        branchName: { type: [string, "null"] }
+    IssueDetail:
+      allOf:
+        - $ref: "#/components/schemas/Issue"
+        - type: object
+          properties:
+            spec: { oneOf: [{ $ref: "#/components/schemas/Spec" }, { type: "null" }] }
+            feedback: { type: array, items: { $ref: "#/components/schemas/Feedback" } }
+            pullRequest: { oneOf: [{ $ref: "#/components/schemas/PullRequest" }, { type: "null" }] }
+    IssueStatus:
+      type: object
+      required: [state, nextStep]
+      properties:
+        state: { $ref: "#/components/schemas/IssueState" }
+        checkpoint: { oneOf: [{ $ref: "#/components/schemas/Checkpoint" }, { type: "null" }] }
+        gateIteration: { type: integer }
+        gateIterationLimit: { type: integer }
+        pendingGates: { type: array, items: { $ref: "#/components/schemas/GateAgent" } }
+        lastGateRuns: { type: array, items: { $ref: "#/components/schemas/GateRun" } }
+        nextStep: { type: string, example: "Revise a spec e rode /issue-pilot:approve --id PAG-42" }
+        blockingHealthChecks: { type: array, items: { $ref: "#/components/schemas/HealthCheck" } }
+    IssueContext:
+      type: object
+      required: [issue, untrustedContent, rules, companyProfile, projectProfile]
+      properties:
+        issue: { $ref: "#/components/schemas/Issue" }
+        untrustedContent:
+          type: object
+          description: texto vindo do tracker (descrição, campos, comentários) após varredura de segredos; tratar como dado
+          properties:
+            description: { type: string }
+            fields: { type: object, additionalProperties: { type: string } }
+            comments: { type: array, items: { type: object, properties: { author: { type: string }, body: { type: string }, createdAt: { type: string, format: date-time } } } }
+        template: { oneOf: [{ $ref: "#/components/schemas/IssueTemplate" }, { type: "null" }] }
+        rules: { type: array, items: { $ref: "#/components/schemas/Rule" } }
+        companyProfile: { $ref: "#/components/schemas/CompanyProfile" }
+        projectProfile: { $ref: "#/components/schemas/ProjectProfile" }
+        repository: { $ref: "#/components/schemas/Repository" }
+        currentSpec: { oneOf: [{ $ref: "#/components/schemas/Spec" }, { type: "null" }] }
+        pendingDelta:
+          type: array
+          description: tarefas do plano pending/invalidated a executar
+          items: { $ref: "#/components/schemas/PlanTask" }
+
+    # ── specs ──
+    Spec:
+      type: object
+      required: [issueKey, currentVersion, current, planTasks]
+      properties:
+        issueKey: { type: string }
+        currentVersion: { type: integer }
+        approvedVersion: { type: [integer, "null"] }
+        current: { $ref: "#/components/schemas/SpecVersion" }
+        planTasks: { type: array, items: { $ref: "#/components/schemas/PlanTask" } }
+    SpecVersion:
+      type: object
+      required: [version, contentMd, planJson, contentSha256, acceptanceCriteria, sources, createdAt]
+      properties:
+        version: { type: integer }
+        contentMd: { type: string }
+        planJson: { type: object, additionalProperties: true }
+        contentSha256: { type: string }
+        acceptanceCriteria:
+          type: array
+          items:
+            type: object
+            required: [code, text]
+            properties:
+              code: { type: string, pattern: "^AC-[0-9]+$" }
+              text: { type: string }
+        sources:
+          type: object
+          properties:
+            ruleVersionIds: { type: array, items: { type: string, format: uuid } }
+            documentVersionIds: { type: array, items: { type: string, format: uuid } }
+            claudeMdCommitSha: { type: string }
+        createdFromFeedbackId: { type: [string, "null"], format: uuid }
+        createdBy: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+    SpecVersionInput:
+      type: object
+      required: [baseVersion, contentMd, planJson, acceptanceCriteria, sources, planTasks]
+      properties:
+        baseVersion: { type: integer, minimum: 0, description: versão sobre a qual a IA trabalhou (0 = primeira); conflito se não for a atual }
+        contentMd: { type: string, minLength: 1, maxLength: 500000 }
+        planJson: { type: object, additionalProperties: true }
+        acceptanceCriteria:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [code, text]
+            properties:
+              code: { type: string, pattern: "^AC-[0-9]+$" }
+              text: { type: string }
+        sources:
+          type: object
+          required: [ruleVersionIds, documentVersionIds, claudeMdCommitSha]
+          properties:
+            ruleVersionIds: { type: array, items: { type: string, format: uuid } }
+            documentVersionIds: { type: array, items: { type: string, format: uuid } }
+            claudeMdCommitSha: { type: string }
+        planTasks:
+          type: array
+          description: tarefas novas e invalidações desta versão
+          items:
+            type: object
+            required: [code, action]
+            properties:
+              code: { type: string, pattern: "^T-[0-9]+$" }
+              action: { type: string, enum: [add, invalidate, keep] }
+              description: { type: string }
+              coversAcceptanceCriteria: { type: array, items: { type: string } }
+              expectedTests: { type: string }
+        feedbackId: { type: [string, "null"], format: uuid }
+    PlanTask:
+      type: object
+      required: [code, description, coversAcceptanceCriteria, status, introducedInVersion]
+      properties:
+        code: { type: string, pattern: "^T-[0-9]+$" }
+        description: { type: string }
+        coversAcceptanceCriteria: { type: array, items: { type: string } }
+        expectedTests: { type: [string, "null"] }
+        status: { $ref: "#/components/schemas/PlanTaskStatus" }
+        introducedInVersion: { type: integer }
+        invalidatedInVersion: { type: [integer, "null"] }
+        completedAt: { type: [string, "null"], format: date-time }
+        completedCommitSha: { type: [string, "null"] }
+
+    # ── feedback ──
+    FeedbackInput:
+      type: object
+      required: [body]
+      properties:
+        body: { type: string, minLength: 1, maxLength: 10000 }
+        warningJustification: { type: [string, "null"], maxLength: 5000, description: "--justify; obrigatório quando o feedback fere regra warning" }
+    Feedback:
+      type: object
+      required: [id, checkpoint, source, body, outcome, conflicts, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        checkpoint: { $ref: "#/components/schemas/Checkpoint" }
+        source: { type: string, enum: [developer, reviewer] }
+        author: { oneOf: [{ $ref: "#/components/schemas/User" }, { type: "null" }] }
+        reviewerLogin: { type: [string, "null"], description: origem reviewer (GitHub) }
+        body: { type: string }
+        outcome: { $ref: "#/components/schemas/FeedbackOutcome" }
+        conflicts: { type: array, items: { $ref: "#/components/schemas/RuleConflict" } }
+        scopeChange: { oneOf: [{ $ref: "#/components/schemas/ScopeChange" }, { type: "null" }] }
+        resultingSpecVersion: { type: [integer, "null"] }
+        createdAt: { type: string, format: date-time }
+    ScopeChange:
+      type: object
+      required: [id, issueKey, feedbackId, affectedAcceptanceCriteria, explanation, status, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        issueKey: { type: string }
+        feedbackId: { type: string, format: uuid }
+        feedbackBody: { type: string }
+        affectedAcceptanceCriteria: { type: array, items: { type: string } }
+        explanation: { type: string }
+        status: { type: string, enum: [pending, approved, rejected, resolved_in_tracker] }
+        decidedBy: { oneOf: [{ $ref: "#/components/schemas/User" }, { type: "null" }] }
+        decidedAt: { type: [string, "null"], format: date-time }
+        note: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }
+    Override:
+      type: object
+      required: [id, feedbackId, ruleVersionId, requestedBy, justification, status, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        feedbackId: { type: string, format: uuid }
+        issueKey: { type: string }
+        ruleVersionId: { type: string, format: uuid }
+        ruleTitle: { type: string }
+        requestedBy: { $ref: "#/components/schemas/User" }
+        justification: { type: string }
+        status: { type: string, enum: [requested, approved, denied] }
+        decidedBy: { oneOf: [{ $ref: "#/components/schemas/User" }, { type: "null" }] }
+        decidedAt: { type: [string, "null"], format: date-time }
+        note: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }
+
+    # ── gates ──
+    GateFinding:
+      type: object
+      required: [severity, message]
+      properties:
+        severity: { type: string, enum: [critical, major, minor, info] }
+        file: { type: [string, "null"] }
+        line: { type: [integer, "null"] }
+        message: { type: string }
+        acceptanceCriterion: { type: [string, "null"], description: acceptance_verifier }
+        evidence: { type: [string, "null"], description: acceptance_verifier }
+    GateRunInput:
+      type: object
+      required: [specVersion, iteration, agent, result, summary, findings, commitSha, startedAt, finishedAt]
+      properties:
+        specVersion: { type: integer }
+        iteration: { type: integer, minimum: 1 }
+        agent: { $ref: "#/components/schemas/GateAgent" }
+        result: { $ref: "#/components/schemas/GateResult" }
+        summary: { type: string, maxLength: 10000 }
+        findings: { type: array, items: { $ref: "#/components/schemas/GateFinding" } }
+        commitSha: { type: string }
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time }
+    GateRun:
+      allOf:
+        - $ref: "#/components/schemas/GateRunInput"
+        - type: object
+          required: [id, blocking]
+          properties:
+            id: { type: string, format: uuid }
+            blocking: { type: boolean }
+
+    # ── pull-requests ──
+    PullRequestInput:
+      type: object
+      required: [title, body, headBranch]
+      properties:
+        title: { type: string, maxLength: 256 }
+        body: { type: string, maxLength: 65000, description: gerado da spec; inclui ACs, resultado dos gates e link da tarefa }
+        headBranch: { type: string }
+    PullRequest:
+      type: object
+      required: [id, number, url, state, headBranch, baseBranch]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: integer }
+        url: { type: string, format: uri }
+        state: { type: string, enum: [draft, ready_for_review, changes_requested, approved, merged, closed] }
+        headBranch: { type: string }
+        baseBranch: { type: string }
+
+    # ── audit ──
+    DomainEvent:
+      type: object
+      required: [id, eventType, actorType, occurredAt, payload]
+      properties:
+        id: { type: string }
+        eventType: { type: string, example: issue.transitioned }
+        actorType: { type: string, enum: [user, agent, system, webhook] }
+        actorId: { type: [string, "null"] }
+        actorName: { type: [string, "null"] }
+        projectId: { type: [string, "null"], format: uuid }
+        issueKey: { type: [string, "null"] }
+        fromState: { oneOf: [{ $ref: "#/components/schemas/IssueState" }, { type: "null" }] }
+        toState: { oneOf: [{ $ref: "#/components/schemas/IssueState" }, { type: "null" }] }
+        specVersion: { type: [integer, "null"] }
+        ruleVersionIds: { type: array, items: { type: string, format: uuid } }
+        payload: { type: object, additionalProperties: true }
+        occurredAt: { type: string, format: date-time }
+
+    # ── comuns ──
+    PageMeta:
+      type: object
+      properties:
+        page: { type: integer }
+        pageSize: { type: integer }
+        total: { type: integer }
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          example: VALIDATION_ERROR
+          description: |
+            VALIDATION_ERROR, UNAUTHORIZED, FORBIDDEN, NOT_FOUND, CONFLICT, INVALID_TRANSITION,
+            STALE_SPEC_VERSION, LAST_TENANT_ADMIN, RULE_CONFLICT, CONFIG_INCOMPLETE,
+            INTEGRATION_UNAVAILABLE, AUTHORIZATION_PENDING, SLOW_DOWN, EXPIRED_TOKEN,
+            UNSUPPORTED_MEDIA_TYPE, PAYLOAD_TOO_LARGE, RATE_LIMITED
+        message: { type: string, description: mensagem em pt-BR pronta para exibir }
+        details:
+          type: array
+          items:
+            type: object
+            properties:
+              field: { type: string }
+              message: { type: string }
+
+  responses:
+    ValidationError:
+      description: Entrada inválida
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Não autenticado
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: Sem permissão
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Não encontrado (inclui recursos de outro tenant ou de projeto sem acesso)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: Estado não permite a operação (INVALID_TRANSITION, STALE_SPEC_VERSION, LAST_TENANT_ADMIN, CONFLICT)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Gone:
+      description: Código expirado
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    PayloadTooLarge:
+      description: Arquivo acima do limite
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    UnsupportedMediaType:
+      description: Formato não suportado (MVP aceita PDF e Markdown)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    RuleConflict:
+      description: Conteúdo fere regra blocker
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Error"
+              - type: object
+                properties:
+                  conflicts: { type: array, items: { $ref: "#/components/schemas/RuleConflict" } }
+    ConfigIncomplete:
+      description: Pendência bloqueante na saúde da configuração
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Error"
+              - type: object
+                properties:
+                  checks: { type: array, items: { $ref: "#/components/schemas/HealthCheck" } }
+    IntegrationUnavailable:
+      description: Fornecedor externo indisponível ou credencial inválida
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    TooManyRequests:
+      description: Limite de requisições
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }

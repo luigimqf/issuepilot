@@ -1,0 +1,11 @@
+packages:
+  - apps/*
+  - packages/*
+
+# Versões compartilhadas entre pacotes (use "catalog:" no package.json).
+# TypeScript fica em 6.0: o typescript-eslint e o @nestjs/cli ainda não suportam o 7.
+catalog:
+  "@types/node": ^22.20.7
+  typescript: ~6.0.3
+  vitest: ^5.1.2
+  zod: ^4.6.7

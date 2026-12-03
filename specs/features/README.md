@@ -1,0 +1,34 @@
+# Features do MVP
+
+Fatias verticais em ordem de implementação. Todas as decisões foram fechadas em 2026-12-01; nenhuma spec tem pergunta em aberto.
+
+- **001:** spec aprovada, `plan.md` e `tasks.md` prontos: é a próxima a implementar.
+- **002–015:** spec pronta para aprovação; `plan.md` e `tasks.md` são escritos (P4b/P4c) quando chegar a vez, já com o código real das anteriores.
+
+| # | Feature | Requisitos | Depende de | Entrega |
+|---|---|---|---|---|
+| 001 | [Multi-tenant, identidade e RBAC](001-tenancy-rbac/spec.md) | RF-001, RF-002, RF-003, RF-026 | esqueleto (P3) | RLS, login WorkOS, 5 papéis, convites, `domain_events` |
+| 002 | [Integrações e mapeamento de status](002-integracoes/spec.md) | RF-005, RF-006 | 001 | adapters Jira/GitHub, credenciais criptografadas, mapeamento |
+| 003 | [Projetos e repositórios](003-projetos-repositorios/spec.md) | RF-004 | 001, 002 | projetos, vínculo de repositórios, status do `CLAUDE.md` |
+| 004 | [Perfis e templates de tarefa](004-perfil-empresa-templates/spec.md) | RF-007, RF-008 | 001, 003 | perfil da empresa/projeto, DoR/DoD, templates |
+| 005 | [Regras](005-regras/spec.md) | RF-009 | 001, 003 | regras versionadas, sugeridas, efetivas por repositório |
+| 006 | [Base de conhecimento](006-base-conhecimento/spec.md) | RF-010 | 001, 003 | upload, ingestão, busca vetorial com citação |
+| 007 | [Login do CLI, MCP server e plugin](007-login-cli-mcp/spec.md) | RF-011 | 001, 003 | device flow, tokens de CLI, MCP server, esqueleto do plugin |
+| 008 | [Saúde da configuração e onboarding](008-saude-configuracao/spec.md) | RF-012, RF-013 | 002–007 | serviço `config-health`, `/issue-pilot:doc`, `CLAUDE.md` assistido, onboarding |
+| 009 | [Máquina de estados e sincronização](009-workflow-sync/spec.md) | RF-014 | 001, 002 | 12 estados, eventos, sync com Jira, webhooks |
+| 010 | [Entrada na pipeline, DoR e consulta](010-listagem-dor/spec.md) | RF-015, RF-016 | 004, 007, 009 | importação, DoR, `list`/`show`/`status` |
+| 011 | [Spec e checkpoint 1](011-spec-checkpoint1/spec.md) | RF-017 | 005, 006, 008, 010 | `spec-writer`, `rule-guardian`, `save_spec`, `approve` (CP1) |
+| 012 | [Feedback, conflito e override](012-feedback-conflito/spec.md) | RF-018, RF-019, RF-020 | 011 | `feedback`, validação de conflito no servidor, override, mudança de escopo, Aprovações pendentes |
+| 013 | [Implementação e quality gates](013-implementacao-gates/spec.md) | RF-021, RF-022 | 011, 012 | `dev`, agentes de gate, loop e escalada, CP2 |
+| 014 | [PR, checkpoint 3 e merge](014-pr-revisao/spec.md) | RF-023, RF-024 | 013 | PR draft, `pr`, CP3, webhooks de review/merge |
+| 015 | [Auditoria](015-console-auditoria/spec.md) | RF-025 | 001 (eventos de todas) | tela de auditoria com filtros |
+
+**Fora do MVP:** RF-027 (analytics), RF-028 (`code-quality`).
+
+## Como seguir
+
+Roteiro completo, com marcos e acompanhamento: [`docs/roadmap.md`](../../docs/roadmap.md).
+
+1. Rode o prompt **P3** (`PROMPTS.md`) para criar o esqueleto (golden path): monorepo, docker compose, lint, typecheck, testes, CI verde.
+2. Rode o **P4d** na feature 001 (`tasks.md` já existe).
+3. Para cada feature seguinte: aprove a spec → P4b (plano) → P4c (tarefas) → P4d (execução) → P4e (revisão independente).

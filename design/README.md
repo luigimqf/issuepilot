@@ -1,0 +1,40 @@
+# Design
+
+O agente segue o que está aqui. Quanto mais concreta a referência, menos ele inventa:
+
+**HTML/código** > link do Figma > screenshot > descrição em texto
+
+## Telas
+
+Console web (o dev usa só o CLI). Princípios de UX: nenhuma configuração exige editar arquivo ou rodar comando; linguagem de negócio ("Conectar Jira", não "token e escopo") com ajuda contextual em cada campo; assistentes passo a passo; cada tela mostra só o que o papel pode ver e alterar.
+
+| Tela | Arquivo | Requisitos | Status |
+|---|---|---|---|
+| Início / Saúde da configuração | `design/telas/saude-da-configuracao.html` | RF-012 | a fazer |
+| Onboarding guiado | `design/telas/onboarding.html` | RF-013 | a fazer |
+| Perfil da empresa | `design/telas/perfil-da-empresa.html` | RF-007 | a fazer |
+| Usuários e papéis (com Configurações da pipeline) | `design/telas/usuarios-e-papeis.html` | RF-003 | a fazer |
+| Integrações | `design/telas/integracoes.html` | RF-005 | a fazer |
+| Mapeamento de status | `design/telas/mapeamento-de-status.html` | RF-006 | a fazer |
+| Templates de tarefa | `design/telas/templates-de-tarefa.html` | RF-008 | a fazer |
+| Regras | `design/telas/regras.html` | RF-009 | a fazer |
+| Base de conhecimento | `design/telas/base-de-conhecimento.html` | RF-010 | a fazer |
+| Projetos e repositórios (com perfil do projeto) | `design/telas/projetos.html` | RF-004, RF-007 | a fazer |
+| Aprovações pendentes (overrides + mudanças de escopo) | `design/telas/aprovacoes-pendentes.html` | RF-019, RF-020 | a fazer |
+| Auditoria | `design/telas/auditoria.html` | RF-025 | a fazer |
+| Ativar CLI (código do device flow) | `design/telas/ativar-cli.html` | RF-011 | a fazer |
+| Meus dispositivos (tokens de CLI) | `design/telas/meus-dispositivos.html` | RF-011 | a fazer |
+
+Fora do MVP: Pipeline (só leitura) e Analytics.
+
+Coloque os mockups em `design/telas/`. Cada feature com tela cria o mockup HTML na primeira tarefa da fase de frontend, a partir dos textos da tabela da spec, e você aprova antes da implementação.
+
+## Direção visual
+
+- **Personalidade:** sóbria e confiável: ferramenta B2B de trabalho, densa mas calma, sem ilustrações decorativas.
+- **Referências:** Linear (densidade e navegação lateral), dashboard da Vercel (tabelas, estados vazios, selos de status).
+- **Biblioteca de componentes:** shadcn/ui (Radix + Tailwind), ícones Lucide.
+- **Modo escuro:** sim; segue a preferência do sistema, com alternância manual (`colorDark` em `tokens.json`).
+- **Prioridade de tela:** desktop primeiro (console administrativo).
+
+Cores, fontes e espaçamentos ficam em `tokens.json`.

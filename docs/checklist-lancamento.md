@@ -1,0 +1,42 @@
+# Checklist antes do primeiro deploy em produção
+
+## Produto
+- [ ] Todos os requisitos marcados `MVP` em `specs/product.md` estão concluídos
+- [ ] Todas as "perguntas em aberto" do PRD foram respondidas ou adiadas conscientemente
+- [ ] Textos revisados por um humano (ortografia, tom)
+
+## Qualidade
+- [ ] CI verde na `main`
+- [ ] Testes de aceite de todas as jornadas passando em staging
+- [ ] Console testado em desktop nos navegadores definidos em `specs/requisitos-nao-funcionais.md`
+- [ ] Plugin testado na versão mínima suportada do Claude Code
+
+## Segurança e privacidade
+- [ ] Segredos de produção diferentes dos de staging
+- [ ] HTTPS, cabeçalhos de segurança e rate limit ativos
+- [ ] Política de privacidade e termos de uso publicados
+- [ ] Fluxo de exclusão/exportação de dados (LGPD), se aplicável
+- [ ] Dependências sem vulnerabilidades críticas conhecidas
+
+## Operação
+- [ ] Backup automático configurado **e uma restauração testada**
+- [ ] Rastreamento de erros e alerta de queda ativos
+- [ ] Procedimento de rollback testado ao menos uma vez
+- [ ] Alerta de custo configurado no provedor
+- [ ] Domínio, e-mail transacional (SPF/DKIM) e DNS conferidos
+
+## Específico do seu produto
+- [ ] Teste de isolamento RLS passando para **todas** as tabelas de negócio, com dois tenants
+- [ ] Papel `app_user` sem `BYPASSRLS` e sem `UPDATE`/`DELETE` em `domain_events`
+- [ ] Credenciais de integração criptografadas por tenant no KMS de produção; nenhuma rota as devolve
+- [ ] Busca vetorial filtrando por tenant e escopo (teste com documentos de dois tenants)
+- [ ] Webhooks do Jira e do GitHub com assinatura verificada e idempotência
+- [ ] Teste de prompt injection: tarefa e documento com instruções maliciosas não alteram regras nem comportamento
+- [ ] Varredura de segredos ativa antes de entregar contexto ao modelo
+- [ ] Jornada J2 completa (tarefa → PR mergeado) executada num tenant de staging com Jira e GitHub reais
+- [ ] Rotina de exclusão de tenant (LGPD) testada em staging
+- [ ] Revogação de token de CLI testada (o comando seguinte falha)
+- [ ] Faixa de versões do plugin compatíveis com a API publicada
+- [ ] Domínio provisório `issue-pilot.example` trocado pelo definitivo (Terraform, `.env`, `contracts/openapi.yaml`, callbacks do Jira, GitHub App e WorkOS)
+- [ ] AWS Budgets configurado em 80% e 100% de US$ 500/mês
+- [ ] Ferramentas do `security-auditor` (gitleaks, osv-scanner) documentadas no README do plugin

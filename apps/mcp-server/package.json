@@ -1,0 +1,27 @@
+{
+  "name": "@issue-pilot/mcp-server",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Ferramentas MCP consumidas pelo plugin; chama a API com o token do dev",
+  "type": "module",
+  "bin": {
+    "issue-pilot-mcp": "./dist/main.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/main.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@issue-pilot/config": "workspace:*",
+    "@types/node": "catalog:",
+    "tsx": "^4.23.15",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

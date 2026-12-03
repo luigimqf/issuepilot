@@ -1,0 +1,675 @@
+# Modelo de dados
+
+> Fonte da verdade do banco. O schema real (migrações) é gerado a partir daqui.
+> Nomes de entidades e campos vêm de `specs/glossario.md` (coluna "Código").
+
+## Convenções (valem para todas as tabelas)
+
+- Chave primária `id uuid` (v7, gerado pela aplicação), exceto onde indicado.
+- `created_at` e `updated_at` em `timestamptz`, sempre UTC.
+- **Toda tabela de negócio tem `tenant_id uuid NOT NULL` (FK `tenants.id`) e RLS habilitado e forçado:**
+  ```sql
+  ALTER TABLE <t> ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE <t> FORCE ROW LEVEL SECURITY;
+  CREATE POLICY tenant_isolation ON <t>
+    USING (tenant_id = current_setting('app.tenant_id', true)::uuid)
+    WITH CHECK (tenant_id = current_setting('app.tenant_id', true)::uuid);
+  ```
+- A aplicação conecta com o papel `app_user` (sem `BYPASSRLS`, não é dono das tabelas). O cliente de `packages/db` abre toda transação com `SELECT set_config('app.tenant_id', $1, true)`. Sem tenant definido, nenhuma linha é visível.
+- O papel `platform_admin` só tem acesso a `tenants`.
+- Migrações rodam com o papel `migrator` (dono das tabelas).
+- Toda FK entre tabelas de negócio inclui `tenant_id` (FK composta `(tenant_id, id)`) para impedir referência cruzada entre tenants.
+- Exclusão de tenant apaga todos os dados do tenant (LGPD), inclusive `domain_events`, por rotina dedicada com aprovação.
+
+## Diagrama
+
+```mermaid
+erDiagram
+    TENANT ||--o{ USER : "tem"
+    TENANT ||--o{ ROLE : "tem"
+    USER ||--o{ ROLE_ASSIGNMENT : "recebe"
+    ROLE ||--o{ ROLE_ASSIGNMENT : "é atribuído"
+    PROJECT ||--o{ ROLE_ASSIGNMENT : "restringe (opcional)"
+    TENANT ||--o{ INVITATION : "envia"
+    USER ||--o{ CLI_TOKEN : "possui"
+    TENANT ||--|| COMPANY_PROFILE : "tem"
+    TENANT ||--o{ PROJECT : "tem"
+    PROJECT ||--|| PROJECT_PROFILE : "tem"
+    PROJECT ||--o{ REPOSITORY : "tem"
+    TENANT ||--o{ INTEGRATION : "conecta"
+    TENANT ||--o{ STATUS_MAPPING : "configura"
+    TENANT ||--o{ ISSUE_TEMPLATE : "define"
+    TENANT ||--o{ RULE : "define"
+    RULE ||--|{ RULE_VERSION : "versiona"
+    TENANT ||--o{ KNOWLEDGE_DOCUMENT : "tem"
+    KNOWLEDGE_DOCUMENT ||--|{ KNOWLEDGE_DOCUMENT_VERSION : "versiona"
+    KNOWLEDGE_DOCUMENT_VERSION ||--o{ KNOWLEDGE_CHUNK : "divide em"
+    PROJECT ||--o{ ISSUE : "contém"
+    ISSUE ||--o| SPEC : "tem"
+    SPEC ||--|{ SPEC_VERSION : "versiona"
+    SPEC ||--o{ PLAN_TASK : "planeja"
+    ISSUE ||--o{ FEEDBACK : "recebe"
+    FEEDBACK ||--o{ OVERRIDE : "pode pedir"
+    ISSUE ||--o{ GATE_RUN : "passa por"
+    ISSUE ||--o| PULL_REQUEST : "gera"
+    TENANT ||--o{ DOMAIN_EVENT : "registra"
+    TENANT ||--o{ WEBHOOK_DELIVERY : "recebe"
+    FEEDBACK ||--o| SCOPE_CHANGE : "pode gerar"
+    ISSUE ||--o{ AI_USAGE_RECORD : "consome"
+    TENANT ||--o{ CONSISTENCY_FINDING : "tem"
+```
+
+## Enums (tipos Postgres)
+
+| Enum | Valores |
+|---|---|
+| `role_key` | `tenant_admin`, `tech_lead`, `po`, `developer`, `auditor` |
+| `scope_type` | `tenant`, `project`, `repository` |
+| `issue_type` | `feature`, `bug`, `chore`, `spike` |
+| `issue_state` | `needs_info`, `ready`, `spec_generating`, `spec_review`, `spec_approved`, `implementing`, `quality_check`, `impl_review`, `pr_draft`, `in_code_review`, `done`, `escalated` |
+| `checkpoint` | `plan`, `implementation`, `pull_request` |
+| `scope_change_status` | `pending`, `approved`, `rejected`, `resolved_in_tracker` |
+| `ai_operation` | `rule_conflict_check`, `rule_suggestion`, `consistency_check`, `embedding` |
+| `consistency_kind` | `rule_rule`, `claude_md_rule` |
+| `integration_kind` | `issue_tracker`, `git` |
+| `integration_provider` | `jira`, `github` |
+| `integration_status` | `connected`, `error`, `disconnected` |
+| `rule_category` | `compliance`, `security`, `architecture`, `code`, `business` |
+| `rule_severity` | `blocker`, `warning`, `info` |
+| `rule_status` | `suggested`, `active`, `rejected`, `archived` |
+| `knowledge_doc_type` | `compliance`, `business_rules`, `architecture`, `code_guide`, `glossary`, `adr`, `api_docs` |
+| `ingestion_status` | `pending`, `processing`, `indexed`, `failed` |
+| `plan_task_status` | `pending`, `done`, `invalidated` |
+| `feedback_source` | `developer`, `reviewer` |
+| `feedback_outcome` | `accepted`, `rejected_conflict`, `scope_change`, `overridden` |
+| `override_status` | `requested`, `approved`, `denied` |
+| `gate_agent` | `test_runner`, `code_reviewer`, `security_auditor`, `acceptance_verifier` |
+| `gate_result` | `passed`, `failed`, `error` |
+| `pull_request_state` | `draft`, `ready_for_review`, `changes_requested`, `approved`, `merged`, `closed` |
+| `actor_type` | `user`, `agent`, `system`, `webhook` |
+| `claude_md_status` | `unknown`, `missing`, `invalid`, `valid` |
+
+## Entidades
+
+### Tenant (`tenants`)
+
+Empresa cliente. Raiz do isolamento; **única tabela sem `tenant_id`**.
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | gerado pelo sistema |
+| name | text | sim | 2–120 caracteres |
+| slug | text | sim | único; `^[a-z0-9-]{2,40}$` |
+| workos_organization_id | text | sim | único |
+| status | text | sim | `active` / `suspended`; padrão `active` |
+| gate_iteration_limit | int | sim | padrão 3; 1–10 (D8) |
+| scope_change_approver | text | sim | `po_only` (padrão) / `po_or_tech_lead` (D6) |
+| onboarding_step | text | não | última etapa concluída do onboarding guiado |
+| created_at | timestamptz | sim | UTC |
+| updated_at | timestamptz | sim | UTC |
+
+**Índices:** `slug` único; `workos_organization_id` único.
+**Exclusão:** física, em cascata por rotina dedicada (LGPD), só com aprovação.
+**Quem pode ler/escrever:** Platform Admin escreve; usuários do tenant leem o próprio (política `id = app.tenant_id`).
+
+### User (`users`)
+
+Pessoa com acesso a um tenant. Um mesmo e-mail em dois tenants = dois registros.
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| workos_user_id | text | sim | único por tenant |
+| email | citext | sim | único por tenant |
+| name | text | sim | |
+| issue_tracker_account_id | text | não | id da conta no Jira; vinculado por e-mail ou informado pelo Admin (Q9) |
+| git_account_login | text | não | login no GitHub |
+| status | text | sim | `active` / `deactivated` (desativar revoga os `cli_tokens`) |
+| last_login_at | timestamptz | não | |
+| created_at, updated_at | timestamptz | sim | UTC |
+
+**Índices:** `(tenant_id, email)` único; `(tenant_id, workos_user_id)` único; `(tenant_id, issue_tracker_account_id)`.
+**Exclusão:** lógica (`status = deactivated`); anonimização sob pedido LGPD (nome e e-mail substituídos; eventos mantêm o `id`).
+**Quem pode ler/escrever:** todos do tenant leem nome/e-mail; `users.manage` escreve.
+
+### Role (`roles`)
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| key | role_key | sim | único por tenant |
+| name | text | sim | rótulo pt-BR |
+| permissions | text[] | sim | lista de `Permission` (matriz do PRD §2) |
+| is_system | boolean | sim | `true` para os 5 base (não editáveis no MVP) |
+| created_at, updated_at | timestamptz | sim | UTC |
+
+**Exclusão:** proibida para `is_system`.
+**Seed:** os 5 papéis base criados com o tenant.
+
+### RoleAssignment (`role_assignments`)
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| user_id | uuid | sim | FK `users` |
+| role_id | uuid | sim | FK `roles` |
+| project_id | uuid | não | FK `projects`; nulo = tenant inteiro |
+| created_by | uuid | sim | FK `users` |
+| created_at | timestamptz | sim | UTC |
+
+**Índices:** único `(tenant_id, user_id, role_id, coalesce(project_id, '00000000-0000-0000-0000-000000000000'))`.
+**Exclusão:** física (gera evento `role.unassigned`).
+**Regra:** o tenant precisa ter ao menos um `tenant_admin` sem `project_id`.
+
+### Invitation (`invitations`)
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| email | citext | sim | |
+| roles | jsonb | sim | `[{ roleKey, projectId? }]`, ao menos 1 |
+| workos_invitation_id | text | não | |
+| status | text | sim | `pending` / `accepted` / `revoked` / `expired` |
+| invited_by | uuid | sim | FK `users` |
+| expires_at | timestamptz | sim | criado com +7 dias |
+| created_at, updated_at | timestamptz | sim | UTC |
+
+**Índices:** `(tenant_id, email)` único onde `status = 'pending'`.
+
+### CliToken (`cli_tokens`)
+
+Token opaco do plugin/MCP server (ADR-0005). Códigos de device flow são efêmeros e ficam no Redis (TTL 10 min), não no banco.
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| user_id | uuid | sim | FK `users` |
+| token_hash | bytea | sim | SHA-256 do token; único |
+| label | text | sim | ex. hostname da máquina |
+| plugin_version | text | não | |
+| last_used_at | timestamptz | não | |
+| expires_at | timestamptz | sim | criado com +90 dias; renovado (+90 dias) a cada uso |
+| revoked_at | timestamptz | não | |
+| created_at | timestamptz | sim | UTC |
+
+**Regra:** a busca por `token_hash` ocorre antes de o tenant ser conhecido; é feita por função `SECURITY DEFINER` que devolve só `(tenant_id, user_id, expires_at, revoked_at)`.
+
+### CompanyProfile (`company_profiles`)
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK; único |
+| company_description | text | não | |
+| domain_glossary | jsonb | sim | `[{ term, definition }]`; padrão `[]` |
+| definition_of_ready | jsonb | sim | `[{ criterion }]` adicionais aos campos obrigatórios dos templates |
+| definition_of_done | jsonb | sim | `[{ criterion }]` |
+| pr_standard | text | não | padrão de título/descrição de PR |
+| created_at, updated_at | timestamptz | sim | UTC |
+
+### Project (`projects`)
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| name | text | sim | único por tenant |
+| issue_tracker_project_key | text | não | ex. `PAG` no Jira; único por tenant |
+| archived_at | timestamptz | não | |
+| created_at, updated_at | timestamptz | sim | UTC |
+
+**Exclusão:** lógica (`archived_at`).
+**Quem pode ler/escrever:** quem tem atribuição no tenant ou no projeto lê; `projects.manage` escreve.
+
+### ProjectProfile (`project_profiles`)
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| project_id | uuid | sim | FK; único |
+| stack | text | não | descrição livre |
+| test_command | text | não | obrigatório para a saúde ficar ok |
+| lint_command | text | não | idem |
+| typecheck_command | text | não | |
+| build_command | text | não | idem |
+| branch_convention | text | não | ex. `feat/{issueKey}-{slug}` |
+| commit_convention | text | não | ex. Conventional Commits |
+| pr_convention | text | não | |
+| created_at, updated_at | timestamptz | sim | UTC |
+
+### Repository (`repositories`)
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| project_id | uuid | sim | FK |
+| provider | integration_provider | sim | `github` no MVP |
+| external_id | text | sim | id do repositório no provedor |
+| full_name | text | sim | ex. `acme/payments`; único por tenant |
+| default_branch | text | sim | |
+| claude_md_status | claude_md_status | sim | padrão `unknown` |
+| claude_md_commit_sha | text | não | commit em que foi validado |
+| claude_md_missing_sections | text[] | não | |
+| claude_md_checked_at | timestamptz | não | revalidado por webhook de push no branch padrão e sob demanda |
+| created_at, updated_at | timestamptz | sim | UTC |
+
+**Índices:** `(tenant_id, provider, external_id)` único.
+
+### Integration (`integrations`)
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| kind | integration_kind | sim | |
+| provider | integration_provider | sim | |
+| status | integration_status | sim | |
+| external_account | text | sim | Jira: URL do site; GitHub: id da instalação |
+| granted_scopes | text[] | sim | |
+| encrypted_credentials | bytea | sim | envelope encryption com chave por tenant; nunca sai da API |
+| encryption_key_ref | text | sim | referência da chave no KMS (Q13) |
+| webhook_secret_encrypted | bytea | não | |
+| last_tested_at | timestamptz | não | |
+| last_test_error | text | não | mensagem sem dados sensíveis |
+| connected_by | uuid | sim | FK `users` |
+| created_at, updated_at | timestamptz | sim | UTC |
+
+**Índices:** `(tenant_id, kind)` único (uma integração por tipo no MVP).
+**Quem pode ler/escrever:** `integrations.manage`; a API nunca devolve `encrypted_credentials`.
+
+### StatusMapping (`status_mappings`)
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| project_id | uuid | não | nulo = padrão do tenant; projeto sobrepõe |
+| state | issue_state | sim | |
+| external_status | text | não | nulo = só labels |
+| labels | text[] | sim | padrão `[]` |
+| created_at, updated_at | timestamptz | sim | UTC |
+
+**Índices:** único `(tenant_id, coalesce(project_id, uuid_nil), state)`.
+**Regra:** `external_status` ou ao menos uma label.
+
+### IssueTemplate (`issue_templates`)
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| project_id | uuid | não | nulo = tenant inteiro |
+| issue_type | issue_type | sim | |
+| fields | jsonb | sim | `[{ key, label, required, help?, example? }]`, ao menos 1 |
+| version | int | sim | incrementa a cada edição |
+| created_by | uuid | sim | FK `users` |
+| created_at, updated_at | timestamptz | sim | UTC |
+
+**Índices:** único `(tenant_id, coalesce(project_id, uuid_nil), issue_type)`.
+
+### Rule (`rules`) e RuleVersion (`rule_versions`)
+
+`rules` guarda o estado atual; `rule_versions` guarda retratos imutáveis citados por spec, feedback e auditoria.
+
+`rules`:
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| scope_type | scope_type | sim | |
+| scope_id | uuid | não | `projects.id` ou `repositories.id`; nulo se `tenant` |
+| status | rule_status | sim | |
+| current_version | int | sim | começa em 1 |
+| source_document_version_id | uuid | não | quando sugerida pela IA |
+| approved_by | uuid | não | FK `users` |
+| approved_at | timestamptz | não | |
+| created_at, updated_at | timestamptz | sim | UTC |
+
+`rule_versions` (somente inserção):
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| rule_id | uuid | sim | FK `rules` |
+| version | int | sim | único por `rule_id` |
+| title | text | sim | 3–200 caracteres |
+| description | text | sim | |
+| category | rule_category | sim | |
+| severity | rule_severity | sim | |
+| created_by | uuid | não | nulo se sugerida pela IA |
+| created_at | timestamptz | sim | UTC |
+
+**Exclusão:** regra é arquivada (`archived`); versões nunca são apagadas.
+
+### KnowledgeDocument (`knowledge_documents`), KnowledgeDocumentVersion (`knowledge_document_versions`) e KnowledgeChunk (`knowledge_chunks`)
+
+`knowledge_documents`:
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| title | text | sim | |
+| doc_type | knowledge_doc_type | sim | |
+| scope_type | scope_type | sim | |
+| scope_id | uuid | não | |
+| current_version | int | sim | |
+| archived_at | timestamptz | não | |
+| created_at, updated_at | timestamptz | sim | UTC |
+
+`knowledge_document_versions`:
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| document_id | uuid | sim | FK |
+| version | int | sim | único por documento |
+| storage_key | text | sim | `tenants/{tenantId}/knowledge/{documentId}/{version}` |
+| mime_type | text | sim | `application/pdf` ou `text/markdown` no MVP |
+| size_bytes | bigint | sim | ≤ 20 MB (20 971 520) |
+| sha256 | text | sim | |
+| ingestion_status | ingestion_status | sim | |
+| ingestion_error | text | não | |
+| uploaded_by | uuid | sim | FK `users` |
+| created_at, updated_at | timestamptz | sim | UTC |
+
+`knowledge_chunks`:
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| document_version_id | uuid | sim | FK |
+| ordinal | int | sim | |
+| content | text | sim | |
+| embedding | vector(1024) | sim | Voyage AI `voyage-3.5` |
+| scope_type | scope_type | sim | copiado do documento (filtro) |
+| scope_id | uuid | não | idem |
+| doc_type | knowledge_doc_type | sim | idem |
+| created_at | timestamptz | sim | UTC |
+
+**Índices:** HNSW em `embedding` (`vector_cosine_ops`); `(tenant_id, scope_type, scope_id)`.
+**Regra:** a busca usa só chunks de versões `indexed` e atuais, e sempre filtra por tenant (RLS) e escopo aplicável ao repositório/projeto.
+
+### Issue (`issues`)
+
+Espelho de uma tarefa do issue tracker com o estado interno da pipeline.
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| project_id | uuid | sim | FK |
+| external_provider | integration_provider | sim | `jira` |
+| external_id | text | sim | |
+| external_key | text | sim | ex. `PAG-42`; usado nos comandos `--id` |
+| external_url | text | sim | |
+| title | text | sim | |
+| issue_type | issue_type | sim | |
+| priority | text | não | valor do tracker |
+| assignee_user_id | uuid | não | FK `users` |
+| state | issue_state | sim | |
+| state_changed_at | timestamptz | sim | |
+| dor_missing_fields | text[] | sim | padrão `[]` |
+| previous_state | issue_state | não | estado antes de `spec_generating` (para o timeout de 2 h) |
+| external_updated_at | timestamptz | não | última edição da tarefa no Jira |
+| branch_name | text | não | |
+| gate_iteration | int | sim | padrão 0; zera ao entrar em `implementing` vindo de checkpoint |
+| external_sync_status | text | sim | `synced` / `pending` / `failed` |
+| last_synced_at | timestamptz | não | |
+| created_at, updated_at | timestamptz | sim | UTC |
+
+**Índices:** `(tenant_id, external_provider, external_id)` único; `(tenant_id, external_key)` único; `(tenant_id, assignee_user_id, state)`; `(state, state_changed_at)` para o job de timeout.
+**Entrada:** só tarefas com a label `issue-pilot` em projeto com `issue_tracker_project_key` mapeado.
+**Exclusão:** proibida (histórico de auditoria).
+**Regra:** `state` só muda pela máquina de estados de `packages/domain`, na mesma transação do `DomainEvent`.
+
+### Spec (`specs`), SpecVersion (`spec_versions`) e PlanTask (`plan_tasks`)
+
+`specs`:
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| issue_id | uuid | sim | FK; único |
+| current_version | int | sim | |
+| approved_version | int | não | versão aprovada no CP1 |
+| created_at, updated_at | timestamptz | sim | UTC |
+
+`spec_versions` (somente inserção):
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| spec_id | uuid | sim | FK |
+| version | int | sim | único por spec |
+| content_md | text | sim | `spec.md` |
+| plan_json | jsonb | sim | `plan.json` |
+| content_sha256 | text | sim | detecção de divergência com o arquivo local (ADR-0003) |
+| acceptance_criteria | jsonb | sim | `[{ code: "AC-1", text }]` |
+| sources | jsonb | sim | `{ ruleVersionIds[], documentVersionIds[], claudeMdCommitSha }` |
+| created_from_feedback_id | uuid | não | FK `feedbacks` |
+| created_by | uuid | sim | FK `users` (dev que rodou o comando) |
+| created_at | timestamptz | sim | UTC |
+
+`plan_tasks`:
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| spec_id | uuid | sim | FK |
+| code | text | sim | `T-n`; único por spec; nunca reaproveitado |
+| description | text | sim | |
+| covers_acceptance_criteria | text[] | sim | ex. `{AC-1,AC-3}` |
+| expected_tests | text | não | |
+| status | plan_task_status | sim | |
+| introduced_in_version | int | sim | |
+| invalidated_in_version | int | não | |
+| completed_at | timestamptz | não | |
+| completed_commit_sha | text | não | |
+| created_at, updated_at | timestamptz | sim | UTC |
+
+### Feedback (`feedbacks`) e Override (`overrides`)
+
+`feedbacks`:
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| issue_id | uuid | sim | FK |
+| checkpoint | checkpoint | sim | `plan` ou `implementation` (dev); `pull_request` (revisor, D10) |
+| source | feedback_source | sim | |
+| author_user_id | uuid | não | nulo se veio do revisor via webhook |
+| reviewer_login | text | não | login do revisor no GitHub (origem `reviewer`) |
+| body | text | sim | 1–10 000 caracteres |
+| outcome | feedback_outcome | sim | |
+| conflicts | jsonb | sim | `[{ ruleVersionId, severity, explanation }]`; padrão `[]` |
+| warning_justification | text | não | `--justify` (Q5) |
+| resulting_spec_version | int | não | quando aceito |
+| external_comment_id | text | não | comentário criado no tracker |
+| created_at | timestamptz | sim | UTC |
+
+`overrides`:
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| feedback_id | uuid | sim | FK |
+| rule_version_id | uuid | sim | FK `rule_versions` |
+| requested_by | uuid | sim | FK `users` |
+| justification | text | sim | |
+| status | override_status | sim | |
+| decided_by | uuid | não | FK `users`; precisa ter `overrides.approve` |
+| decided_at | timestamptz | não | |
+| decision_note | text | não | |
+| created_at, updated_at | timestamptz | sim | UTC |
+
+**Regra:** quem pede não pode decidir o próprio override.
+
+### GateRun (`gate_runs`)
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| issue_id | uuid | sim | FK |
+| spec_version | int | sim | |
+| iteration | int | sim | 1..limite do tenant |
+| agent | gate_agent | sim | |
+| result | gate_result | sim | |
+| blocking | boolean | sim | |
+| summary | text | sim | |
+| findings | jsonb | sim | `[{ severity, file?, line?, message }]` (acceptance_verifier: `[{ ac, evidence, status }]`) |
+| commit_sha | text | sim | |
+| started_at | timestamptz | sim | UTC |
+| finished_at | timestamptz | sim | UTC |
+
+**Exclusão:** proibida.
+
+### PullRequest (`pull_requests`)
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| issue_id | uuid | sim | FK; único |
+| repository_id | uuid | sim | FK |
+| external_id | text | sim | |
+| number | int | sim | |
+| url | text | sim | |
+| head_branch | text | sim | |
+| base_branch | text | sim | |
+| state | pull_request_state | sim | |
+| created_at, updated_at | timestamptz | sim | UTC |
+
+### DomainEvent (`domain_events`)
+
+Log imutável de tudo o que acontece. Alimenta a auditoria e o analytics futuro.
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | bigint | sim | identity (ordem total por tenant via `occurred_at, id`) |
+| tenant_id | uuid | sim | FK |
+| project_id | uuid | não | |
+| team_id | uuid | não | reservado (Q8) |
+| issue_id | uuid | não | |
+| actor_type | actor_type | sim | |
+| actor_id | text | não | `users.id`, nome do agente ou do provedor |
+| on_behalf_of_user_id | uuid | não | quando `actor_type = agent`: dev que executou (header `X-Issue-Pilot-Agent`) |
+| event_type | text | sim | ex. `issue.transitioned`, `spec.version_created`, `checkpoint.approved`, `feedback.submitted`, `gate.recorded`, `override.requested`, `override.decided`, `scope_change.decided`, `tenant.settings_updated`, `rule.version_created`, `role.assigned`, `integration.connected`, `cli_token.issued` |
+| from_state | issue_state | não | em transições |
+| to_state | issue_state | não | em transições |
+| spec_version | int | não | |
+| rule_version_ids | uuid[] | não | regras citadas |
+| payload | jsonb | sim | detalhes sem dados sensíveis |
+| occurred_at | timestamptz | sim | UTC |
+
+**Índices:** `(tenant_id, occurred_at)`; `(tenant_id, issue_id, occurred_at)`; `(tenant_id, event_type, occurred_at)`.
+**Exclusão:** proibida. `REVOKE UPDATE, DELETE ON domain_events FROM app_user`; trigger que rejeita `UPDATE`/`DELETE`.
+**Quem pode ler:** `audit.read`.
+
+### ScopeChange (`scope_changes`)
+
+Mudança de escopo detectada num feedback (D6/Q2). Leva a tarefa a `needs_info`.
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| issue_id | uuid | sim | FK |
+| feedback_id | uuid | sim | FK; único |
+| affected_acceptance_criteria | text[] | sim | ex. `{AC-2}` |
+| explanation | text | sim | gerada pela validação no servidor |
+| return_state | issue_state | sim | `spec_review` ou `impl_review` (de onde saiu) |
+| status | scope_change_status | sim | |
+| decided_by | uuid | não | FK `users`; PO, ou Tech Lead se `scope_change_approver = po_or_tech_lead` |
+| decided_at | timestamptz | não | |
+| decision_note | text | não | |
+| created_at, updated_at | timestamptz | sim | UTC |
+
+**Regra:** só uma mudança `pending` por tarefa; decidi-la (ou a DoR passar após edição no Jira) leva a tarefa de `needs_info` a `ready`.
+
+### AiUsageRecord (`ai_usage_records`)
+
+Consumo da IA do servidor (D9). Somente inserção.
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| issue_id | uuid | não | FK; nulo em operações sem tarefa (ex. ingestão) |
+| operation | ai_operation | sim | |
+| provider | text | sim | `anthropic` / `voyage` |
+| model | text | sim | |
+| input_tokens | int | sim | |
+| output_tokens | int | sim | 0 para embeddings |
+| created_at | timestamptz | sim | UTC |
+
+**Índices:** `(tenant_id, created_at)`; `(tenant_id, issue_id)`.
+
+### ConsistencyFinding (`consistency_findings`)
+
+Avisos de consistência calculados no worker (ADR-0007) e exibidos na saúde da configuração.
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| kind | consistency_kind | sim | |
+| repository_id | uuid | não | FK; em `claude_md_rule` |
+| claude_md_commit_sha | text | não | em `claude_md_rule` |
+| rule_version_ids | uuid[] | sim | 1 (claude_md_rule) ou 2 (rule_rule) |
+| explanation | text | sim | |
+| resolved_at | timestamptz | não | preenchido quando uma das partes muda e o conflito some |
+| created_at | timestamptz | sim | UTC |
+
+**Regra:** recalculado quando uma regra ganha versão nova ou o `CLAUDE.md` muda (webhook de push no branch padrão).
+
+### WebhookDelivery (`webhook_deliveries`)
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK (resolvido pelo segredo/rota do webhook) |
+| provider | integration_provider | sim | |
+| delivery_id | text | sim | id do provedor; único por `(tenant_id, provider)` (idempotência) |
+| event_type | text | sim | |
+| status | text | sim | `received` / `processed` / `ignored` / `failed` |
+| error | text | não | |
+| received_at | timestamptz | sim | UTC |
+| processed_at | timestamptz | não | UTC |
+
+**Retenção:** 30 dias (job diário apaga entregas mais antigas).
+
+## Regras de integridade entre entidades
+
+- Toda FK entre tabelas de negócio é composta com `tenant_id`; é impossível referenciar linha de outro tenant.
+- `issues.state` só muda pela máquina de estados; cada mudança grava um `domain_events` com `from_state`/`to_state` na mesma transação.
+- `spec_versions`, `rule_versions`, `gate_runs`, `ai_usage_records` e `domain_events` são somente inserção.
+- Um `pull_requests` só é criado se o head da branch for o `commit_sha` dos `gate_runs` aprovados da última iteração.
+- `plan_tasks.code` nunca é reaproveitado dentro de uma spec; tarefas `invalidated` não voltam a `pending` (uma nova tarefa é criada).
+- `specs.approved_version` só é definido na transição `spec_review → spec_approved` e precisa ser igual a `current_version`.
+- Um `override` só pode ser `approved` por usuário com `overrides.approve` e diferente de `requested_by`.
+- O tenant sempre tem ao menos um `role_assignments` de `tenant_admin` sem `project_id`.
+- `knowledge_chunks` de versões não atuais ou não `indexed` não entram na busca.
+- Um repositório pertence a um único projeto; uma tarefa pertence ao projeto cujo `issue_tracker_project_key` corresponde à chave da tarefa.
+
+## Dados iniciais (seed)
+
+- Ao criar um tenant: os 5 papéis base com as permissões da matriz do PRD §2, `company_profiles` vazio e mapeamento de status padrão só com labels (`ip:<estado>` para cada estado).
+- Desenvolvimento local: tenants "Acme" e "Globex" (para testes de isolamento), um usuário por papel em cada um, um projeto com repositório e regras de exemplo do documento de visão ("nunca registrar dados pessoais em logs", "toda rota pública exige autenticação", "migrações precisam ser reversíveis").

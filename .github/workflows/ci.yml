@@ -1,0 +1,101 @@
+# CI do issue-pilot. Os comandos são os da tabela "Comandos" do AGENTS.md.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  specs:
+    name: Specs sem placeholders nos documentos de fundação
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./scripts/check-placeholders.sh --strict specs/constitution.md contracts/
+
+  build-and-test:
+    name: Lint, typecheck, testes e build
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: issue_pilot
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-retries 10
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-retries 10
+    env:
+      NODE_ENV: test
+      # Superusuário só para o db:bootstrap; migrações e aplicação usam os papéis reais.
+      DATABASE_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/issue_pilot
+      DATABASE_MIGRATOR_URL: postgresql://migrator:migrator@localhost:5432/issue_pilot
+      DATABASE_URL: postgresql://app_user:app_user@localhost:5432/issue_pilot
+      REDIS_URL: redis://localhost:6379
+      IDENTITY_PROVIDER: fake
+      PLATFORM_ADMIN_TOKEN: ci-only-platform-token
+      KMS_PROVIDER: local
+      LOCAL_MASTER_KEY: ci-only-not-a-secret-0123456789abcdef
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Instalar
+        run: pnpm install --frozen-lockfile
+      - name: Lint e typecheck
+        run: pnpm lint && pnpm typecheck
+      - name: Papéis do banco (app_user, migrator, platform_admin)
+        run: pnpm db:bootstrap
+      - name: Migrações
+        run: pnpm db:migrate
+      - name: Testes (inclui isolamento RLS)
+        run: pnpm test
+      - name: Instalar navegadores do Playwright
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Testes de aceite / e2e
+        run: pnpm test:e2e
+      - name: Build
+        run: pnpm build
+      - name: Relatório do Playwright
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7
+
+  compose:
+    name: docker compose sobe o ambiente local
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Subir o ambiente
+        run: docker compose up -d --build
+      - name: Esperar a api e o console pelo proxy (imita o ALB)
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:3000/api/health && curl -fsS -o /dev/null http://localhost:3000/; then
+              echo; echo "ambiente no ar"; exit 0
+            fi
+            sleep 3
+          done
+          docker compose ps -a
+          docker compose logs
+          exit 1
+      - name: Derrubar
+        if: always()
+        run: docker compose down -v

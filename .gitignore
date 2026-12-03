@@ -1,0 +1,37 @@
+# Segredos
+.env
+.env.*
+!.env.example
+
+# Dependências e builds
+node_modules/
+dist/
+build/
+.next/
+coverage/
+__pycache__/
+.venv/
+
+# Sistema / editores
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Claude Code: preferências locais de cada pessoa
+.claude/settings.local.json
+
+# Monorepo / testes
+.turbo/
+*.tsbuildinfo
+next-env.d.ts
+playwright-report/
+test-results/
+blob-report/
+.env.local
+.env.local.bak
+
+# Andaime do toolkit de especificação: guias de uso do kit, não fazem parte do projeto
+COMECE-AQUI.md
+PROMPTS.md
+docs/roadmap.md

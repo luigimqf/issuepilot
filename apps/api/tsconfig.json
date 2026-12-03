@@ -1,0 +1,4 @@
+{
+  "extends": "@issue-pilot/config/tsconfig/nest.json",
+  "include": ["src", "tests"]
+}

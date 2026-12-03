@@ -1,0 +1,9 @@
+# Proxy local que imita o roteamento do ALB (ADR-0006): /api/* → api; demais rotas → web.
+:3000 {
+	handle /api/* {
+		reverse_proxy api:3001
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+}

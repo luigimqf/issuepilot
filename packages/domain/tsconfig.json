@@ -1,0 +1,4 @@
+{
+  "extends": "@issue-pilot/config/tsconfig/base.json",
+  "include": ["src", "tests"]
+}
