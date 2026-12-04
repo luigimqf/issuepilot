@@ -38,5 +38,5 @@
 - [ ] Revogação de token de CLI testada (o comando seguinte falha)
 - [ ] Faixa de versões do plugin compatíveis com a API publicada
 - [ ] Domínio provisório `issue-pilot.example` trocado pelo definitivo (Terraform, `.env`, `contracts/openapi.yaml`, callbacks do Jira, GitHub App e WorkOS)
-- [ ] AWS Budgets configurado em 80% e 100% de US$ 500/mês
+- [ ] AWS Budgets configurado em 80% e 100% de US$ 350/mês (infraestrutura AWS; as APIs pagas, teto de US$ 150, são acompanhadas nos painéis dos fornecedores)
 - [ ] Ferramentas do `security-auditor` (gitleaks, osv-scanner) documentadas no README do plugin

@@ -1,0 +1,7 @@
+# Estado e cache locais do Terraform (o estado dos ambientes fica no S3; o do bootstrap, só na máquina
+# de quem aplicou). O .terraform.lock.hcl deve ser commitado depois do primeiro `terraform init`.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log

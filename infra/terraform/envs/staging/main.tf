@@ -1,0 +1,102 @@
+# Staging: deploy automático a cada merge na `main` (.github/workflows/deploy-staging.yml).
+# Instâncias mínimas e tasks em FARGATE_SPOT para caber no teto de custo.
+
+terraform {
+  required_version = ">= 1.10"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 6.0"
+    }
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.6"
+    }
+  }
+
+  # Bucket via `terraform init -backend-config="bucket=issue-pilot-tfstate-<ACCOUNT_ID>"` (infra/README.md).
+  backend "s3" {
+    key            = "staging/terraform.tfstate"
+    region         = "sa-east-1"
+    dynamodb_table = "issue-pilot-tfstate-lock"
+    encrypt        = true
+  }
+}
+
+provider "aws" {
+  region = "sa-east-1"
+
+  default_tags {
+    tags = {
+      Project     = "issue-pilot"
+      ManagedBy   = "terraform"
+      Environment = "staging"
+    }
+  }
+}
+
+variable "github_repository" {
+  type = string
+}
+
+variable "public_hostname" {
+  type = string
+}
+
+variable "route53_zone_id" {
+  type    = string
+  default = null
+}
+
+variable "alert_email" {
+  description = "Passe por TF_VAR_alert_email."
+  type        = string
+  default     = null
+}
+
+module "environment" {
+  source = "../../modules/environment"
+
+  environment       = "staging"
+  github_repository = var.github_repository
+  public_hostname   = var.public_hostname
+  route53_zone_id   = var.route53_zone_id
+  alert_email       = var.alert_email
+
+  vpc_cidr = "10.20.0.0/16"
+
+  db_instance_class        = "db.t4g.micro"
+  db_backup_retention_days = 7
+  db_deletion_protection   = false
+  db_skip_final_snapshot   = true
+
+  redis_node_type = "cache.t4g.micro"
+
+  use_fargate_spot = true
+  services = {
+    api    = { cpu = 256, memory = 512, desired_count = 1 }
+    worker = { cpu = 256, memory = 512, desired_count = 1 }
+    web    = { cpu = 256, memory = 512, desired_count = 1 }
+  }
+}
+
+output "app_url" {
+  value = module.environment.app_url
+}
+
+output "github_deploy_role_arn" {
+  value = module.environment.github_deploy_role_arn
+}
+
+output "external_secret_name" {
+  value = module.environment.external_secret_name
+}
+
+output "external_secret_keys" {
+  value = module.environment.external_secret_keys
+}
+
+output "alb_dns_name" {
+  value = module.environment.alb_dns_name
+}

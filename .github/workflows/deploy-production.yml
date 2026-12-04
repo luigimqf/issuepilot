@@ -1,0 +1,58 @@
+# Deploy em produção (infra/README.md, Pipeline): só manual, a partir da `main`, no environment
+# "production" do GitHub, que exige aprovação de um revisor antes de o job receber credenciais da AWS.
+# Não constrói imagem: promove a mesma imagem (por SHA) que passou em staging.
+name: Deploy produção
+
+on:
+  workflow_dispatch:
+    inputs:
+      versao:
+        description: SHA completo do commit a implantar (vazio = o que está em staging agora)
+        type: string
+        required: false
+        default: ""
+      confirmar_migracao_destrutiva:
+        description: Revisei as migrações destrutivas deste deploy e aprovo rodá-las em produção
+        type: boolean
+        default: false
+      rodar_db_bootstrap:
+        description: Rodar pnpm db:bootstrap (papéis e extensões) antes das migrações
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: sa-east-1
+
+jobs:
+  deploy:
+    name: Migrações e deploy em produção
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ vars.APP_URL }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Deploy
+        env:
+          VERSAO: ${{ inputs.versao }}
+          PROMOTE_FROM: staging
+          CONFIRM_DESTRUCTIVE: ${{ inputs.confirmar_migracao_destrutiva && 'yes' || 'no' }}
+          RUN_DB_BOOTSTRAP: ${{ inputs.rodar_db_bootstrap && 'yes' || 'no' }}
+        run: bash infra/scripts/deploy-ecs.sh production "$VERSAO"
