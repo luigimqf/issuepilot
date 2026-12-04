@@ -25,7 +25,7 @@ Clientes B2B sujeitos à LGPD, credenciais de integração criptografadas por te
 - **Observabilidade:** CloudWatch Logs e Alarms; Sentry para erros.
 - **IaC:** Terraform em `infra/terraform/`, um diretório por ambiente, estado em S3 com lock.
 - **Ambientes:** local (docker compose), staging (deploy automático na `main`), produção (manual com aprovação). Sem preview por PR no MVP.
-- **Domínio:** provisório `issue-pilot.example` (`app.` em produção, `staging.` em staging), trocado num só lugar (variáveis do Terraform e `.env`) antes do lançamento.
+- **Domínio:** `issuepilot.com.br`, registrado no Registro.br (definido em 2026-12-04, no lugar do provisório `issue-pilot.example`): `app.` em produção, `staging.` em staging; a raiz fica reservada. O DNS fica no Registro.br (sem custo) até a validação pré-lançamento, quando passa para uma hosted zone do Route 53 (certificados do ACM e HTTPS). O domínio fica num só lugar: variáveis do Terraform e `.env`.
 
 ## Consequências
 

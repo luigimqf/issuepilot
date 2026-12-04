@@ -17,14 +17,14 @@
 
 ## Ambientes
 
-Domínio provisório `issue-pilot.example`; troca em um lugar só (`infra/terraform/envs/*/terraform.tfvars` e `.env`) antes do lançamento.
+Domínio `issuepilot.com.br` (ADR-0006), registrado no Registro.br. Fica num lugar só: `infra/terraform/envs/*/terraform.tfvars` e `.env`. O DNS continua no Registro.br, sem custo, até a fase 2 da configuração. Nessa fase ele passa para o Route 53.
 
 | Ambiente | URL | Deploy | Banco | Quem aprova |
 |---|---|---|---|---|
 | local | http://localhost:3000 | `docker compose up` (Postgres+pgvector, Redis, MinIO, migrate, api, worker, web e `proxy` Caddy que imita o roteamento do ALB) | container local | — |
 | preview | — (não há no MVP) | — | — | — |
-| staging | https://staging.issue-pilot.example | automático na `main` (GitHub Actions) | RDS `db.t4g.micro`, single-AZ, desligável fora do horário | — |
-| produção | https://app.issue-pilot.example | manual (workflow com environment protegido) | RDS `db.t4g.small`, backup + PITR | Luigi |
+| staging | https://staging.issuepilot.com.br | automático na `main` (GitHub Actions) | RDS `db.t4g.micro`, single-AZ, desligável fora do horário | — |
+| produção | https://app.issuepilot.com.br | manual (workflow com environment protegido) | RDS `db.t4g.small`, backup + PITR | Luigi |
 
 Roteamento no ALB: `/api/*` → `api`; demais rotas → `web`.
 
@@ -38,7 +38,7 @@ Roteamento no ALB: `/api/*` → `api`; demais rotas → `web`.
 - **Autenticação:** WorkOS AuthKit (ADR-0005).
 - **IA no servidor:** Claude API (Anthropic) e Voyage AI `voyage-3.5` (ADR-0007).
 - **E-mail:** convites enviados pelo WorkOS; sem e-mail transacional próprio no MVP.
-- **Domínio e DNS:** Route 53 + ACM (certificados); domínio provisório até o lançamento.
+- **Domínio e DNS:** `issuepilot.com.br` no Registro.br; a partir da fase 2, DNS no Route 53 + certificados do ACM.
 - **Infraestrutura como código:** Terraform em `infra/terraform/` (`modules/` + `envs/staging`, `envs/production`), estado em S3 com lock (DynamoDB). O agente escreve; Luigi aplica.
 
 ## Terraform
@@ -56,7 +56,7 @@ Decisões de desenho do módulo `environment`:
 - **Segredos:** três segredos JSON por ambiente. `<ambiente>/runtime` e `<ambiente>/db-admin` são gerados pelo Terraform (URLs do banco com `app_user`/`migrator`/master, Redis com TLS e auth token, `WORKOS_COOKIE_PASSWORD`, `PLATFORM_ADMIN_TOKEN`). `<ambiente>/external` é criado vazio e preenchido à mão.
 - **KMS:** uma chave por ambiente para dados de tenant (`KMS_KEY_ID` e SSE-KMS do bucket). RDS e Secrets Manager usam as chaves gerenciadas da AWS.
 - **S3:** a task role só alcança `tenants/*`; versões antigas expiram em 30 dias (assim a exclusão de tenant se completa em até 30 dias).
-- **HTTPS só com hosted zone:** o domínio provisório `issue-pilot.example` não recebe certificado. Com `route53_zone_id = null` o ambiente fica em HTTP no DNS do ALB (`APP_URL` = `http://<alb>`).
+- **HTTPS só com hosted zone:** com `route53_zone_id` preenchido, o Terraform emite o certificado no ACM, liga o HTTPS e cria o registro `app.`/`staging.`. Com `route53_zone_id = null` o ambiente fica em HTTP no DNS do ALB (`APP_URL` = `http://<alb>`).
 - **Staging** em FARGATE_SPOT; **produção** em FARGATE, RDS com deletion protection e snapshot final.
 
 Custo estimado (on-demand em sa-east-1, conferir na AWS Pricing Calculator antes de aplicar):
@@ -131,6 +131,13 @@ Sem a variável `DEPLOY_STAGING_ENABLED`, o merge na `main` roda só o CI: nada 
 
 ### Fase 2 — perto do lançamento (começa a cobrar: ~US$ 105/mês staging, ~US$ 160/mês produção)
 
+**Domínio** (antes do Terraform dos ambientes; a hosted zone custa US$ 0,50/mês)
+
+1. Route 53 → Hosted zones → **Create hosted zone** → `issuepilot.com.br`, tipo **Public**. Anote o **Hosted zone ID** e os 4 servidores do registro `NS`.
+2. Se o domínio já tiver registros no Registro.br (e-mail, site), recrie-os na hosted zone **antes** do passo 3.
+3. Registro.br → domínio → **DNS → Alterar servidores DNS** → cole os 4 servidores `NS` da AWS. A propagação leva de minutos a algumas horas (`nslookup -type=NS issuepilot.com.br` mostra quando terminou).
+4. Preencha `route53_zone_id` em `envs/staging/terraform.tfvars` e `envs/production/terraform.tfvars` com o Hosted zone ID.
+
 **AWS**
 
 1. Para cada ambiente (`envs/staging`, depois `envs/production`):
@@ -173,7 +180,6 @@ Staging sem uso pode ser destruído (`terraform destroy` em `envs/staging`; o ba
 ## Perguntas em aberto
 
 - **Papéis do banco no RDS:** `packages/db/bootstrap/roles.sql` roda `ALTER SCHEMA public OWNER TO migrator` e `ALTER DEFAULT PRIVILEGES FOR ROLE migrator`. No RDS o usuário master não é superusuário e, no Postgres 16, pode precisar ser membro de `migrator` para isso. Ainda não foi testado contra RDS. Se falhar, a task `db-bootstrap` do primeiro deploy de staging falha antes de qualquer serviço ser trocado (o log fica em `/ecs/issue-pilot-staging/migrate`). A correção provável é um `GRANT migrator TO CURRENT_USER` no `roles.sql`, mas isso fica para quando o erro aparecer.
-- **Domínio para staging:** sem domínio real não há HTTPS e o WorkOS de produção não aceita redirect HTTP. Staging fica em HTTP no DNS do ALB até o domínio definitivo, ou compramos/delegamos um domínio já?
 - **Lock do estado:** o README pede DynamoDB, que o Terraform marcou como obsoleto (≥ 1.11) em favor do lock nativo do S3 (`use_lockfile = true`). Manter DynamoDB ou trocar?
 - **Alarmes da aplicação:** fila de sync parada, ingestão falhando, webhooks rejeitados e consumo anormal de IA precisam de métricas publicadas pelo worker/api (CloudWatch EMF). Entram em qual feature?
 

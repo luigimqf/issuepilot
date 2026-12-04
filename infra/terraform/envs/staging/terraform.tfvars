@@ -1,8 +1,8 @@
 github_repository = "luigimqf/issuepilot"
 
-# Domínio provisório (ADR-0006). Troque aqui e no .env antes do lançamento.
-public_hostname = "staging.issue-pilot.example"
+# Domínio (ADR-0006).
+public_hostname = "staging.issuepilot.com.br"
 
-# Sem hosted zone, o ambiente fica em HTTP no DNS do ALB: issue-pilot.example não recebe certificado.
-# Com o domínio definitivo no Route 53, preencha o id da zona para ativar HTTPS e o registro DNS.
+# Sem hosted zone, o ambiente fica em HTTP no DNS do ALB. Na fase B do plano de custo
+# (infra/README.md), crie a zona issuepilot.com.br no Route 53 e preencha o id para ativar HTTPS e o DNS.
 route53_zone_id = null

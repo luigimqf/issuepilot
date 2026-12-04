@@ -12,10 +12,10 @@ info:
 servers:
   - url: http://localhost:3000/api
     description: local
-  - url: https://staging.issue-pilot.example/api
-    description: staging (domínio provisório — ADR-0006)
-  - url: https://app.issue-pilot.example/api
-    description: produção (domínio provisório — ADR-0006)
+  - url: https://staging.issuepilot.com.br/api
+    description: staging (ADR-0006)
+  - url: https://app.issuepilot.com.br/api
+    description: produção (ADR-0006)
 
 security:
   - bearerAuth: []

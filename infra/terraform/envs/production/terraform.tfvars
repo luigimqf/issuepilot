@@ -1,7 +1,7 @@
 github_repository = "luigimqf/issuepilot"
 
-# Domínio provisório (ADR-0006). Troque aqui e no .env antes do lançamento.
-public_hostname = "app.issue-pilot.example"
+# Domínio (ADR-0006).
+public_hostname = "app.issuepilot.com.br"
 
-# Produção não deve ir ao ar sem HTTPS: preencha com a hosted zone do domínio definitivo.
+# Produção não deve ir ao ar sem HTTPS: preencha com o id da hosted zone issuepilot.com.br no Route 53.
 route53_zone_id = null

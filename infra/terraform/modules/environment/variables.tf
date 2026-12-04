@@ -21,15 +21,14 @@ variable "github_repository" {
 # --- Domínio -----------------------------------------------------------------------------
 
 variable "public_hostname" {
-  description = "Host público do ambiente (ex.: staging.issue-pilot.example)."
+  description = "Host público do ambiente (ex.: staging.issuepilot.com.br)."
   type        = string
 }
 
 variable "route53_zone_id" {
   description = <<-EOT
     Hosted zone do Route 53 que responde por public_hostname. Com ela: certificado ACM, HTTPS e
-    registro DNS. Sem ela (null), o ambiente fica em HTTP no DNS do ALB: o domínio provisório
-    issue-pilot.example não pode receber certificado.
+    registro DNS. Sem ela (null), o ambiente fica em HTTP no DNS do ALB, sem certificado.
   EOT
   type        = string
   default     = null
