@@ -1,10 +1,10 @@
 # CI do issue-pilot. Os comandos são os da tabela "Comandos" do AGENTS.md.
+# Na `main`, roda como primeiro passo do deploy de staging (deploy-staging.yml chama este workflow).
 name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_call:
 
 concurrency:
   group: ci-${{ github.ref }}

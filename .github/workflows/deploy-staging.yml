@@ -1,0 +1,79 @@
+# Deploy em staging (infra/README.md, Pipeline): a cada merge na `main`, CI completo → imagens no
+# ECR (tag = SHA) → db:bootstrap no primeiro deploy → migrações → api, worker e web no ECS.
+# Migração destrutiva para o deploy; rode à mão com a confirmação depois de revisar.
+# Desligado até existir infraestrutura (custo só perto do lançamento): sem a variável de repositório
+# DEPLOY_STAGING_ENABLED=true, o merge na `main` roda só o CI, sem tocar na AWS.
+name: Deploy staging
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      confirmar_migracao_destrutiva:
+        description: Revisei as migrações destrutivas deste deploy e aprovo rodá-las em staging
+        type: boolean
+        default: false
+      rodar_db_bootstrap:
+        description: Rodar pnpm db:bootstrap (papéis e extensões) antes das migrações
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: sa-east-1
+
+jobs:
+  ci:
+    name: CI
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: Imagens no ECR
+    needs: ci
+    if: vars.DEPLOY_STAGING_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_BUILD_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - name: Build e push (migrate, api, worker, web)
+        run: bash infra/scripts/build-images.sh "${{ steps.ecr.outputs.registry }}" "$GITHUB_SHA"
+
+  deploy:
+    name: Migrações e deploy em staging
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: ${{ vars.APP_URL }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Deploy
+        env:
+          CONFIRM_DESTRUCTIVE: ${{ inputs.confirmar_migracao_destrutiva && 'yes' || 'no' }}
+          RUN_DB_BOOTSTRAP: ${{ inputs.rodar_db_bootstrap && 'yes' || 'no' }}
+        run: bash infra/scripts/deploy-ecs.sh staging "$GITHUB_SHA"
