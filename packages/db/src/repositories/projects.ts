@@ -4,7 +4,13 @@ import { projects } from "../schema/identity.js";
 
 export async function insertProject(
   tx: Tx,
-  values: { id: string; tenantId: string; name: string },
+  values: {
+    id: string;
+    tenantId: string;
+    name: string;
+    issueTrackerProjectKey?: string | null;
+    createdAt?: Date;
+  },
 ): Promise<void> {
   await tx.insert(projects).values(values);
 }

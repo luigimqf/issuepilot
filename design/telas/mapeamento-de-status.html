@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mockup · Mapeamento de status — issue-pilot</title>
+    <!--
+      Mockup da feature 002 (RF-006): tela Mapeamento de status (padrão da empresa) e, como prévia da feature 003,
+      a visão por projeto (herdado × sobreposto). Na 002 a tela implementa só o padrão; o seletor de projeto
+      chega com a 003 (decisão registrada na spec).
+      Textos da tabela "Textos da interface" de specs/features/002-integracoes/spec.md.
+      Textos marcados com o selo "proposto" NÃO estão na spec e precisam de aprovação.
+      Cores, fontes e raios de design/tokens.json (claro e escuro). CSS base igual ao de usuarios-e-papeis.html.
+    -->
+    <style>
+      :root {
+        --primary: #2563eb;
+        --primary-foreground: #ffffff;
+        --background: #ffffff;
+        --foreground: #0f172a;
+        --muted: #f1f5f9;
+        --muted-foreground: #64748b;
+        --border: #e2e8f0;
+        --success: #16a34a;
+        --warning: #d97706;
+        --danger: #dc2626;
+        --radius-sm: 0.25rem;
+        --radius-md: 0.5rem;
+        --radius-lg: 0.75rem;
+        --font-sans: Inter, system-ui, sans-serif;
+        --font-mono: "JetBrains Mono", ui-monospace, monospace;
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        --primary: #60a5fa;
+        --primary-foreground: #0b1120;
+        --background: #0b1120;
+        --foreground: #e2e8f0;
+        --muted: #1e293b;
+        --muted-foreground: #94a3b8;
+        --border: #334155;
+        --success: #22c55e;
+        --warning: #f59e0b;
+        --danger: #f87171;
+        color-scheme: dark;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: var(--font-sans);
+        font-size: 14px;
+        line-height: 1.5;
+        color: var(--foreground);
+        background: var(--background);
+      }
+      button, input, select { font: inherit; color: inherit; }
+
+      /* Barra do mockup (não faz parte da tela) */
+      .mock-bar {
+        position: sticky; top: 0; z-index: 50;
+        display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;
+        padding: 0.5rem 1rem; border-bottom: 1px dashed var(--border);
+        background: var(--muted); font-size: 12px;
+      }
+      .mock-bar strong { margin-right: 0.5rem; }
+      .mock-bar button {
+        border: 1px solid var(--border); background: var(--background);
+        border-radius: var(--radius-sm); padding: 0.125rem 0.5rem; cursor: pointer;
+      }
+      .mock-bar button[aria-pressed="true"] { border-color: var(--primary); color: var(--primary); }
+      .proposed {
+        display: inline-block; margin-left: 0.25rem; padding: 0 0.25rem;
+        border: 1px dashed var(--warning); border-radius: var(--radius-sm);
+        font-size: 10px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase;
+        color: var(--muted-foreground); vertical-align: middle;
+      }
+      body.hide-proposed .proposed { display: none; }
+
+      /* Shell */
+      .shell { display: grid; grid-template-columns: 232px 1fr; min-height: calc(100vh - 41px); }
+      .sidebar {
+        border-right: 1px solid var(--border); padding: 1rem 0.75rem;
+        display: flex; flex-direction: column; gap: 1rem;
+      }
+      .brand { font-weight: 600; padding: 0 0.5rem; }
+      .tenant { font-size: 12px; color: var(--muted-foreground); padding: 0 0.5rem; }
+      .nav { display: flex; flex-direction: column; gap: 2px; }
+      .nav a {
+        display: flex; align-items: center; gap: 0.5rem; padding: 0.375rem 0.5rem;
+        border-radius: var(--radius-md); color: var(--muted-foreground); text-decoration: none;
+      }
+      .nav a[aria-current="page"] { background: var(--muted); color: var(--foreground); font-weight: 500; }
+      .nav svg, .icon { width: 16px; height: 16px; flex: none; }
+      .user-menu {
+        margin-top: auto; display: flex; gap: 0.5rem; align-items: center;
+        padding: 0.5rem; border-top: 1px solid var(--border); font-size: 12px;
+      }
+      .avatar {
+        width: 28px; height: 28px; border-radius: 999px; background: var(--muted);
+        display: grid; place-items: center; font-weight: 600; font-size: 11px;
+      }
+      main { padding: 1.5rem 2rem 3rem; max-width: 1120px; width: 100%; min-width: 0; }
+
+      /* Cabeçalho */
+      .page-header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1.25rem; }
+      h1 { font-size: 20px; font-weight: 600; margin: 0; }
+      h2 { font-size: 15px; font-weight: 600; margin: 0; }
+      .subtle { color: var(--muted-foreground); }
+
+      /* Botões */
+      .btn {
+        display: inline-flex; align-items: center; gap: 0.375rem; justify-content: center;
+        height: 34px; padding: 0 0.875rem; border-radius: var(--radius-md);
+        border: 1px solid var(--border); background: var(--background); cursor: pointer; font-weight: 500;
+      }
+      .btn-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
+      .btn-ghost { border-color: transparent; background: transparent; }
+      .btn-sm { height: 28px; padding: 0 0.5rem; font-size: 13px; }
+      .btn:focus-visible, input:focus-visible, select:focus-visible, .nav a:focus-visible {
+        outline: 2px solid var(--primary); outline-offset: 2px;
+      }
+
+      /* Cartões e tabelas */
+      .card { border: 1px solid var(--border); border-radius: var(--radius-lg); margin-bottom: 1.5rem; }
+      .card-header { display: flex; justify-content: space-between; align-items: center; padding: 0.875rem 1rem; border-bottom: 1px solid var(--border); }
+      .card-body { padding: 1rem; }
+      .table-wrap { overflow-x: auto; }
+      table { width: 100%; border-collapse: collapse; }
+      th, td { text-align: left; padding: 0.625rem 1rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
+      th { font-size: 12px; font-weight: 500; color: var(--muted-foreground); white-space: nowrap; }
+      tr:last-child td { border-bottom: 0; }
+      .person { display: flex; flex-direction: column; }
+      .person small { color: var(--muted-foreground); }
+      .badges { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+      .badge {
+        display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.0625rem 0.5rem;
+        border-radius: 999px; border: 1px solid var(--border); font-size: 12px; white-space: nowrap;
+      }
+      .badge .scope { color: var(--muted-foreground); }
+      .badge button { border: 0; background: none; padding: 0; cursor: pointer; color: var(--muted-foreground); line-height: 1; }
+      .status { display: inline-flex; align-items: center; gap: 0.375rem; font-size: 13px; }
+      .dot { width: 8px; height: 8px; border-radius: 999px; background: var(--success); }
+      .dot.off { background: var(--muted-foreground); }
+      .dot.warn { background: var(--warning); }
+      .mono { font-family: var(--font-mono); font-size: 12px; }
+      .actions { display: flex; gap: 0.25rem; justify-content: flex-end; }
+
+      /* Formulários */
+      .field { display: flex; flex-direction: column; gap: 0.375rem; margin-bottom: 1rem; }
+      label, .label { font-weight: 500; }
+      .help { font-size: 12px; color: var(--muted-foreground); }
+      input[type="email"], input[type="text"], input[type="number"], select {
+        height: 36px; padding: 0 0.625rem; border: 1px solid var(--border);
+        border-radius: var(--radius-md); background: var(--background); width: 100%;
+      }
+      input[type="number"] { width: 96px; }
+      .invalid { border-color: var(--danger) !important; }
+      .error-text { font-size: 12px; color: var(--danger); display: flex; gap: 0.25rem; align-items: center; }
+      .radios { display: flex; gap: 1rem; flex-wrap: wrap; }
+      .radios label { font-weight: 400; display: flex; gap: 0.375rem; align-items: center; }
+      .row { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+
+      /* Alertas e toasts */
+      .alert {
+        display: flex; gap: 0.5rem; align-items: flex-start; padding: 0.75rem 1rem;
+        border: 1px solid var(--border); border-left: 4px solid var(--danger);
+        border-radius: var(--radius-md); margin-bottom: 1rem;
+      }
+      .toast {
+        position: fixed; right: 1.5rem; bottom: 1.5rem; z-index: 40;
+        display: flex; gap: 0.5rem; align-items: center; padding: 0.75rem 1rem;
+        border: 1px solid var(--border); border-left: 4px solid var(--success);
+        border-radius: var(--radius-md); background: var(--background); box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+      }
+
+      /* Diálogo */
+      .overlay { position: fixed; inset: 0; z-index: 45; background: rgb(15 23 42 / 0.45); display: grid; place-items: center; padding: 1rem; }
+      .dialog {
+        width: min(480px, 100%); background: var(--background); border: 1px solid var(--border);
+        border-radius: var(--radius-lg); box-shadow: 0 16px 48px rgb(0 0 0 / 0.2);
+      }
+      .dialog header { padding: 1rem 1.25rem 0; }
+      .dialog .body { padding: 1rem 1.25rem; }
+      .dialog footer { display: flex; justify-content: flex-end; gap: 0.5rem; padding: 0 1.25rem 1.25rem; }
+
+      /* Estado vazio e página sem tenant */
+      .empty { text-align: center; padding: 2rem 1rem; color: var(--muted-foreground); }
+      .empty svg { width: 28px; height: 28px; margin-bottom: 0.5rem; }
+      .no-tenant { min-height: calc(100vh - 41px); display: grid; place-items: center; padding: 2rem; text-align: center; }
+      .no-tenant .box { max-width: 420px; }
+
+      [hidden] { display: none !important; }
+
+      @media (max-width: 760px) {
+        .shell { grid-template-columns: 1fr; }
+        .sidebar { flex-direction: row; flex-wrap: wrap; align-items: center; border-right: 0; border-bottom: 1px solid var(--border); }
+        .nav { flex-direction: row; }
+        .user-menu { margin-top: 0; border-top: 0; margin-left: auto; }
+        main { padding: 1rem; }
+        .page-header { flex-direction: column; align-items: stretch; }
+        .row { grid-template-columns: 1fr; }
+        .hide-sm { display: none; }
+      }
+      /* Específico desta tela */
+      .state-name { display: flex; flex-direction: column; }
+      .state-name .mono { color: var(--muted-foreground); }
+      td select { min-width: 180px; }
+      .labels-input {
+        display: flex; flex-wrap: wrap; gap: 0.25rem; align-items: center; min-height: 36px;
+        padding: 0.25rem 0.375rem; border: 1px solid var(--border); border-radius: var(--radius-md); min-width: 220px;
+      }
+      .labels-input input { border: 0; outline: none; background: transparent; min-width: 80px; flex: 1; height: 26px; padding: 0 0.25rem; }
+      .labels-input .badge { font-family: var(--font-mono); font-size: 11px; }
+      tr.row-error td { background: color-mix(in srgb, var(--danger) 6%, transparent); }
+      .source { font-size: 12px; }
+      .source.own { color: var(--primary); font-weight: 500; }
+      .inherited select, .inherited .labels-input { opacity: 0.65; }
+      .toolbar { display: flex; gap: 0.75rem; align-items: end; flex-wrap: wrap; margin-bottom: 1rem; }
+      .toolbar .field { margin: 0; min-width: 240px; }
+      .sticky-actions { display: flex; justify-content: flex-end; gap: 0.5rem; padding: 0.875rem 1rem; border-top: 1px solid var(--border); }
+      .alert.warn { border-left-color: var(--warning); }
+      .tag-preview { display: inline-block; margin-left: 0.5rem; padding: 0 0.375rem; border-radius: var(--radius-sm); background: var(--muted); font-size: 11px; color: var(--muted-foreground); }
+    </style>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <!-- Ícones Lucide (home, users, plug, git-compare-arrows, check, alert-circle, x, undo-2) -->
+      <symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10a2 2 0 0 1 .7-1.5l7-6a2 2 0 0 1 2.6 0l7 6a2 2 0 0 1 .7 1.5v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-8h6v8"/></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+      <symbol id="i-plug" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></symbol>
+      <symbol id="i-map" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="6" r="3"/><path d="M12 6h5a2 2 0 0 1 2 2v7"/><path d="m15 9-3-3 3-3"/><circle cx="19" cy="18" r="3"/><path d="M12 18H7a2 2 0 0 1-2-2V9"/><path d="m9 15 3 3-3 3"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+      <symbol id="i-undo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+    </svg>
+
+    <div class="mock-bar" role="toolbar" aria-label="Controles do mockup (não fazem parte da tela)">
+      <strong>Mockup</strong>
+      <span>Estado:</span>
+      <button data-state="padrao" aria-pressed="true">Padrão da empresa</button>
+      <button data-state="novo">Tenant novo (só labels)</button>
+      <button data-state="invalido">Erro de validação</button>
+      <button data-state="salvo">Salvo</button>
+      <button data-state="sem-jira">Jira desconectado</button>
+      <button data-state="jira-fora">Jira inacessível</button>
+      <button data-state="projeto">Por projeto (prévia 003)</button>
+      <button data-state="po">Visão do PO</button>
+      <span style="margin-left: 1rem">Tema:</span>
+      <button data-theme-choice="light" aria-pressed="true">Claro</button>
+      <button data-theme-choice="dark">Escuro</button>
+      <span style="margin-left: 1rem"></span>
+      <button id="toggle-proposed" aria-pressed="true">Mostrar selos "proposto"</button>
+    </div>
+
+    <div class="shell" id="console">
+      <aside class="sidebar">
+        <div>
+          <div class="brand">issue-pilot</div>
+          <div class="tenant">Acme</div>
+        </div>
+        <nav class="nav" aria-label="Menu principal">
+          <a href="#"><svg><use href="#i-home" /></svg>Início<span class="proposed">proposto</span></a>
+          <a href="#" data-admin-only><svg><use href="#i-users" /></svg>Usuários e papéis</a>
+          <a href="integracoes.html" data-admin-only><svg><use href="#i-plug" /></svg>Integrações</a>
+          <a href="#" aria-current="page"><svg><use href="#i-map" /></svg>Mapeamento de status</a>
+        </nav>
+        <div class="user-menu">
+          <div class="avatar" aria-hidden="true" id="avatar">LS</div>
+          <div class="hide-sm">
+            <div id="user-name">Luigi Souza</div>
+            <div class="subtle" id="user-role">Tenant Admin</div>
+          </div>
+        </div>
+      </aside>
+
+      <main>
+        <div class="page-header">
+          <div>
+            <h1>Mapeamento de status</h1>
+            <p class="subtle" style="margin: 0.25rem 0 0">
+              Para cada estado da pipeline, escolha o status do Jira e as labels que o issue-pilot coloca na tarefa. Cada estado precisa de um status ou de ao menos uma label.<span class="proposed">proposto</span>
+            </p>
+          </div>
+        </div>
+
+        <!-- Escopo: na 002 só o padrão; o seletor de projeto chega com a 003. -->
+        <div class="toolbar" data-show="projeto">
+          <div class="field">
+            <label for="escopo">Escopo<span class="proposed">proposto (003)</span></label>
+            <select id="escopo">
+              <option>Padrão da empresa</option>
+              <option selected>Projeto: Pagamentos (PAG)</option>
+              <option>Projeto: CRM (CRM)</option>
+            </select>
+          </div>
+          <p class="help" style="margin: 0 0 0.5rem">Estados sem configuração própria seguem o padrão da empresa.<span class="proposed">proposto (003)</span></p>
+        </div>
+
+        <div class="alert warn" role="status" data-show="sem-jira">
+          <svg class="icon" style="color: var(--warning)"><use href="#i-alert" /></svg>
+          <div>Conecte o Jira para escolher os status.<span class="proposed">proposto (já na API)</span> Enquanto isso, a pipeline usa só as labels. <a href="integracoes.html">Ir para Integrações</a><span class="proposed">proposto</span></div>
+        </div>
+        <div class="alert" role="alert" data-show="jira-fora">
+          <svg class="icon" style="color: var(--danger)"><use href="#i-alert" /></svg>
+          <div>Não foi possível acessar o Jira. Reconecte a integração.</div>
+        </div>
+        <div class="alert" role="alert" data-show="invalido">
+          <svg class="icon" style="color: var(--danger)"><use href="#i-alert" /></svg>
+          <div>Escolha um status ou informe ao menos uma label.</div>
+        </div>
+
+        <section class="card" aria-labelledby="map-titulo">
+          <div class="card-header">
+            <h2 id="map-titulo">Estados da pipeline<span class="proposed">proposto</span></h2>
+            <span class="subtle" id="count">12 estados</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Estado<span class="proposed">proposto</span></th>
+                  <th>Status do Jira<span class="proposed">proposto</span></th>
+                  <th>Labels<span class="proposed">proposto</span></th>
+                  <th data-show="projeto">Origem<span class="proposed">proposto (003)</span></th>
+                </tr>
+              </thead>
+              <tbody id="rows"></tbody>
+            </table>
+          </div>
+          <p class="help" style="padding: 0.5rem 1rem 0; margin: 0">
+            Labels: sem espaços, até 100 caracteres; Enter adiciona. Repetidas são ignoradas.<span class="proposed">proposto</span>
+          </p>
+          <div class="sticky-actions">
+            <button class="btn">Descartar alterações<span class="proposed">proposto</span></button>
+            <button class="btn btn-primary">Salvar<span class="proposed">proposto</span></button>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <div class="toast" role="status" data-show="salvo">
+      <svg class="icon" style="color: var(--success)"><use href="#i-check" /></svg>Mapeamento salvo.
+    </div>
+
+    <script>
+      // Só controla o mockup: monta as 12 linhas, estado mostrado e tema.
+      const STATES = [
+        ["needs_info", "Aguardando PO"], ["ready", "Pronta"], ["spec_generating", "Gerando spec"],
+        ["spec_review", "Revisão do plano"], ["spec_approved", "Plano aprovado"], ["implementing", "Implementando"],
+        ["quality_check", "Verificando qualidade"], ["impl_review", "Revisão da implementação"],
+        ["pr_draft", "PR em rascunho"], ["in_code_review", "Em code review"], ["done", "Concluída"], ["escalated", "Escalada"],
+      ];
+      const JIRA = ["Backlog", "A fazer", "Em análise", "Revisão técnica", "Em andamento", "Em revisão", "Concluído"];
+      const CONFIGURED = {
+        needs_info: ["A fazer", ["ip:needs_info"]], ready: ["A fazer", ["ip:ready"]],
+        spec_review: ["Em análise", ["ip:spec-review"]], implementing: ["Em andamento", ["ip:implementing"]],
+        in_code_review: ["Em revisão", ["ip:in_code_review"]], done: ["Concluído", []],
+      };
+      // Prévia 003: Pagamentos sobrepõe spec_review e done.
+      const PROJECT = { spec_review: ["Revisão técnica", []], done: ["Concluído", ["pag:entregue"]] };
+
+      const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+      function render(state) {
+        const rows = STATES.map(([key, label]) => {
+          let [status, labels] = state === "novo" ? ["", [`ip:${key}`]] : CONFIGURED[key] ?? ["", [`ip:${key}`]];
+          let source = "tenant";
+          if (state === "projeto" && PROJECT[key]) { [status, labels] = PROJECT[key]; source = "project"; }
+          if (state === "sem-jira" || state === "jira-fora") status = "";
+          const error = state === "invalido" && key === "quality_check";
+          if (error) labels = [];
+          const disabled = state === "sem-jira" || state === "jira-fora" ? "disabled" : "";
+          const options = ['<option value="">Nenhum (só labels)</option>']
+            .concat(JIRA.map((s) => `<option ${s === status ? "selected" : ""}>${esc(s)}</option>`)).join("");
+          const chips = labels.map((l) => `<span class="badge">${esc(l)} <button aria-label="Remover label ${esc(l)}"><svg class="icon" style="width:12px;height:12px"><use href="#i-x" /></svg></button></span>`).join("");
+          const origin = state !== "projeto" ? "" : source === "project"
+            ? `<td><span class="source own">Definido no projeto</span> <button class="btn btn-ghost btn-sm" aria-label="Voltar ao padrão em ${esc(label)}"><svg class="icon"><use href="#i-undo" /></svg>Usar o padrão</button></td>`
+            : `<td><span class="source subtle">Padrão da empresa</span> <button class="btn btn-ghost btn-sm">Personalizar</button></td>`;
+          return `<tr class="${error ? "row-error" : ""} ${state === "projeto" && source === "tenant" ? "inherited" : ""}">
+            <td><div class="state-name"><span>${esc(label)}</span><span class="mono">(${key})</span></div></td>
+            <td><select aria-label="Status do Jira para ${esc(label)}" ${disabled} ${state === "projeto" && source === "tenant" ? "disabled" : ""}>${options}</select></td>
+            <td>
+              <div class="labels-input ${error ? "invalid" : ""}">${chips}<input type="text" aria-label="Adicionar label para ${esc(label)}" placeholder="${labels.length ? "" : "ip:" + key}" ${state === "projeto" && source === "tenant" ? "disabled" : ""} /></div>
+              ${error ? '<span class="error-text"><svg class="icon" style="width:12px;height:12px"><use href="#i-alert" /></svg>Escolha um status ou informe ao menos uma label.</span>' : ""}
+            </td>
+            ${origin}
+          </tr>`;
+        });
+        document.getElementById("rows").innerHTML = rows.join("");
+      }
+
+      function setState(state) {
+        document.querySelectorAll("[data-state]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.state === state)));
+        document.querySelectorAll("[data-show]").forEach((el) => (el.hidden = el.dataset.show !== state));
+        // PO: mesma tela, sem "Usuários e papéis" e "Integrações" no menu.
+        const po = state === "po";
+        document.querySelectorAll("[data-admin-only]").forEach((el) => (el.hidden = po));
+        document.getElementById("avatar").textContent = po ? "PA" : "LS";
+        document.getElementById("user-name").textContent = po ? "Pedro Alves" : "Luigi Souza";
+        document.getElementById("user-role").textContent = po ? "PO / PM" : "Tenant Admin";
+        render(state === "po" ? "padrao" : state);
+      }
+
+      function setTheme(theme) {
+        document.documentElement.dataset.theme = theme;
+        document.querySelectorAll("[data-theme-choice]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.themeChoice === theme)));
+      }
+
+      document.querySelectorAll("[data-state]").forEach((b) => b.addEventListener("click", () => setState(b.dataset.state)));
+      document.querySelectorAll("[data-theme-choice]").forEach((b) => b.addEventListener("click", () => setTheme(b.dataset.themeChoice)));
+      document.getElementById("toggle-proposed").addEventListener("click", (e) => {
+        const show = document.body.classList.toggle("hide-proposed") === false;
+        e.currentTarget.setAttribute("aria-pressed", String(show));
+      });
+
+      setTheme(matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      setState("padrao");
+    </script>
+  </body>
+</html>

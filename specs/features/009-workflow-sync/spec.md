@@ -17,6 +17,7 @@ Implementar em `packages/domain` a máquina com os 12 estados e transições do 
 - Fila de comentários (`add_issue_comment`) com o mesmo mecanismo.
 - Job de timeout de `spec_generating` (2 h).
 - Endpoint de webhooks: verificação de assinatura, idempotência (`webhook_deliveries`), conversão via `WebhookHandler` em eventos de domínio e enfileiramento.
+- Site da entrega do Jira (pendência da 002, decidida em 2026-12-05): o `JiraWebhookHandler.verify` da 002 já exige `iss` e `context.cloudId` e devolve o `cloudId`; a 009 ignora (200, sem gravar) a entrega cujo `cloudId` difere do `external_account_id` da integração da rota — webhook órfão de um site anterior, que o desconectar não conseguiu apagar (contrato de `POST /webhooks/jira/{integrationId}`).
 - Ferramentas MCP `transition_issue` e `add_issue_comment`.
 
 **Não inclui**
@@ -95,7 +96,7 @@ Funcionalidade: Máquina de estados e sincronização
 ## Interface
 
 - **Telas/mockups:** nenhuma
-- **Endpoints (do contrato):** `POST /issues/{issueKey}/transitions`, `POST /issues/{issueKey}/comments`, `POST /webhooks/{provider}/{integrationId}`
+- **Endpoints (do contrato):** `POST /issues/{issueKey}/transitions`, `POST /issues/{issueKey}/comments`, `POST /webhooks/jira/{integrationId}`, `POST /webhooks/github`
 - **Entidades afetadas:** `Issue`, `DomainEvent`, `StatusMapping` (leitura), `WebhookDelivery`
 
 ## Textos da interface

@@ -9,12 +9,13 @@ const ci = Boolean(process.env.CI);
 // Banco e credenciais locais vêm do .env (no CI, das variáveis do job).
 const rootEnv = resolve(import.meta.dirname, ".env");
 if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
-// O e2e usa o adapter fake de identidade: a API só o aceita com NODE_ENV=test.
+// O e2e usa os adapters fake de identidade e de integrações: a API só os aceita com NODE_ENV=test.
 process.env.PLATFORM_ADMIN_TOKEN ||= "e2e-only-platform-token";
 
 const testEnv = {
   NODE_ENV: "test",
   IDENTITY_PROVIDER: "fake",
+  INTEGRATIONS_PROVIDER: "fake",
   PLATFORM_ADMIN_TOKEN: process.env.PLATFORM_ADMIN_TOKEN,
 };
 
@@ -47,13 +48,21 @@ export default defineConfig({
         {
           command: "pnpm --filter @issue-pilot/api start",
           url: `${apiUrl}/health`,
-          env: { ...testEnv, API_PORT: new URL(apiUrl).port },
+          // Sem o proxy do compose: as URLs públicas apontam direto para api e console (callbacks OAuth).
+          env: {
+            ...testEnv,
+            API_PORT: new URL(apiUrl).port,
+            API_URL: apiUrl,
+            APP_URL: appUrl,
+            JIRA_OAUTH_REDIRECT_URI: `${apiUrl}/integrations/jira/oauth/callback`,
+          },
           reuseExistingServer: !ci,
         },
         {
-          command: "pnpm --filter @issue-pilot/web start",
+          command: `pnpm --filter @issue-pilot/web exec next start --port ${new URL(appUrl).port}`,
           url: `${appUrl}/login`,
-          env: { ...testEnv, API_INTERNAL_URL: apiUrl },
+          // API_URL/APP_URL públicos: o console grava o cookie do state no Path do callback da API.
+          env: { ...testEnv, API_INTERNAL_URL: apiUrl, API_URL: apiUrl, APP_URL: appUrl },
           reuseExistingServer: !ci,
         },
       ],

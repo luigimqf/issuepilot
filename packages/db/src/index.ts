@@ -3,6 +3,7 @@ export {
   enterTenant,
   type Database,
   type DbClient,
+  type IntegrationRef,
   type LoginUserLookup,
   type TenantLookup,
   type Tx,
@@ -22,3 +23,20 @@ export type {
 export * as eventsRepo from "./repositories/events.js";
 export type { DomainEventRow } from "./repositories/events.js";
 export * as projectsRepo from "./repositories/projects.js";
+export * as integrationsRepo from "./repositories/integrations.js";
+export type {
+  IntegrationConnectValues,
+  IntegrationKind as DbIntegrationKind,
+  IntegrationPatch,
+  IntegrationProvider as DbIntegrationProvider,
+  IntegrationRow,
+  IntegrationStatus as DbIntegrationStatus,
+  IntegrationView,
+  TenantDataKeyRow,
+} from "./repositories/integrations.js";
+export * as statusMappingsRepo from "./repositories/status-mappings.js";
+export type {
+  IssueStateValue,
+  StatusMappingRow,
+  StatusMappingValues,
+} from "./repositories/status-mappings.js";

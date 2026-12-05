@@ -1,0 +1,381 @@
+import { describe, expect, it } from "vitest";
+import {
+  createIntegrationProviders,
+  FAKE_JIRA_SECOND_SITE,
+  FAKE_JIRA_SITE,
+  FakeIntegrations,
+  GITHUB_REQUIRED_PERMISSIONS,
+  isIntegrationError,
+  JiraAuthProvider,
+  JiraIssueTrackerFactory,
+  JIRA_REQUIRED_SCOPES,
+  missingMarkdownSections,
+  type GitAuthProvider,
+  type GitProvider,
+  type IssueTrackerAuthProvider,
+  type IssueTrackerProvider,
+  type TrackerIssue,
+} from "../src/index.js";
+
+const JIRA_CALLBACK = "http://localhost:3000/api/integrations/jira/oauth/callback";
+const GITHUB_CALLBACK = "http://localhost:3000/api/integrations/github/oauth/callback";
+
+const newFake = (now?: () => Date) =>
+  new FakeIntegrations({ jiraRedirectUri: JIRA_CALLBACK, githubRedirectUri: GITHUB_CALLBACK, now });
+
+const issue = (overrides: Partial<TrackerIssue> = {}): TrackerIssue => ({
+  id: "1",
+  key: "PAG-1",
+  projectKey: "PAG",
+  issueType: "Story",
+  summary: "Pagar com Pix",
+  description: "## Critérios de aceite\nPaga.",
+  status: { id: "10000", name: "A fazer" },
+  labels: ["issue-pilot"],
+  assignee: { accountId: "acc-1", displayName: "Dev", email: null },
+  updatedAt: new Date("2026-12-01T00:00:00Z"),
+  ...overrides,
+});
+
+const rejectsWith = async (promise: Promise<unknown>, code: string) => {
+  const error = await promise.then(
+    () => null,
+    (e: unknown) => e,
+  );
+  expect(isIntegrationError(error) && error.code).toBe(code);
+};
+
+/**
+ * Contrato de IssueTrackerProvider: todo adapter precisa passar. No CI roda contra o fake; o adapter Jira
+ * roda com `fetch` falso e respostas gravadas (nenhum teste chama o Jira real — constitution §4).
+ */
+function describeIssueTrackerContract(
+  name: string,
+  setup: () => { provider: IssueTrackerProvider; seed: (issue: TrackerIssue) => void },
+) {
+  describe(`contrato IssueTrackerProvider: ${name}`, () => {
+    it("testa a conexão", async () => {
+      const { provider } = setup();
+      expect((await provider.testConnection()).accountId).toEqual(expect.any(String));
+    });
+
+    it("lista status do site e de um projeto", async () => {
+      const { provider } = setup();
+      const site = await provider.listStatuses();
+      expect(site.length).toBeGreaterThan(0);
+      expect(site[0]).toEqual({
+        id: expect.any(String),
+        name: expect.any(String),
+        category: expect.stringMatching(/^(todo|in_progress|done|unknown)$/),
+      });
+      expect((await provider.listStatuses("PAG")).length).toBeGreaterThan(0);
+    });
+
+    it("lê, comenta, muda labels e transiciona uma tarefa", async () => {
+      const { provider, seed } = setup();
+      seed(issue());
+      expect((await provider.getIssue("PAG-1")).summary).toBe("Pagar com Pix");
+      expect((await provider.addComment("PAG-1", "Spec gerada.")).id).toEqual(expect.any(String));
+      await provider.setLabels("PAG-1", ["issue-pilot", "ip:ready"]);
+      const [target] = (await provider.listStatuses("PAG")).filter((s) => s.id !== "10000");
+      await provider.transition("PAG-1", target!.id);
+      const after = await provider.getIssue("PAG-1");
+      expect(after.labels).toEqual(["issue-pilot", "ip:ready"]);
+      expect(after.status.id).toBe(target!.id);
+    });
+
+    it("tarefa inexistente e transição impossível têm erro próprio", async () => {
+      const { provider, seed } = setup();
+      await rejectsWith(provider.getIssue("NAO-1"), "not_found");
+      seed(issue());
+      await rejectsWith(
+        provider.transition("PAG-1", "status-que-nao-existe"),
+        "transition_unavailable",
+      );
+    });
+
+    it("lista tarefas atribuídas com filtros", async () => {
+      const { provider, seed } = setup();
+      seed(issue());
+      seed(issue({ id: "2", key: "CRM-1", projectKey: "CRM" }));
+      seed(issue({ id: "3", key: "PAG-2", assignee: null }));
+      const all = await provider.listAssignedIssues({ accountId: "acc-1" });
+      expect(all.map((i) => i.key).sort()).toEqual(["CRM-1", "PAG-1"]);
+      const pag = await provider.listAssignedIssues(
+        { accountId: "acc-1" },
+        { projectKeys: ["PAG"] },
+      );
+      expect(pag.map((i) => i.key)).toEqual(["PAG-1"]);
+    });
+
+    it("confere as seções do template", () => {
+      const { provider } = setup();
+      expect(
+        provider.validateTemplate(issue(), ["Critérios de aceite", "Passos para reproduzir"]),
+      ).toEqual({ missingSections: ["Passos para reproduzir"] });
+    });
+
+    it("registra, renova e apaga webhooks", async () => {
+      const { provider } = setup();
+      const registered = await provider.registerWebhook({
+        url: "https://exemplo.test/api/webhooks/jira/abc",
+        filter: "project IN (PAG, CRM)",
+      });
+      expect(registered.ids.length).toBeGreaterThan(0);
+      expect(registered.expiresAt.getTime()).toBeGreaterThan(Date.now());
+      const refreshed = await provider.refreshWebhooks(registered.ids);
+      expect(refreshed.expiresAt.getTime()).toBeGreaterThanOrEqual(registered.expiresAt.getTime());
+      await expect(provider.deleteWebhooks(registered.ids)).resolves.toBeUndefined();
+    });
+  });
+}
+
+/** Contrato de GitProvider (mesma regra: no CI, fake ou `fetch` falso). */
+function describeGitProviderContract(
+  name: string,
+  setup: () => { provider: GitProvider; repo: string },
+) {
+  describe(`contrato GitProvider: ${name}`, () => {
+    it("lista repositórios da instalação", async () => {
+      const { provider, repo } = setup();
+      expect((await provider.listRepositories()).map((r) => r.fullName)).toContain(repo);
+    });
+
+    it("arquivo ausente é null", async () => {
+      const { provider, repo } = setup();
+      expect(await provider.getFile(repo, "nao-existe.md", "main")).toBeNull();
+    });
+
+    it("cria branch, abre PR em rascunho e marca pronto para revisão", async () => {
+      const { provider, repo } = setup();
+      await provider.createBranch(repo, { name: "ip/PAG-1", fromRef: "main" });
+      const pr = await provider.openPullRequest(repo, {
+        title: "PAG-1",
+        body: "Spec",
+        head: "ip/PAG-1",
+        base: "main",
+        draft: true,
+      });
+      expect(pr).toMatchObject({ draft: true, state: "open", head: "ip/PAG-1", base: "main" });
+      await provider.markReadyForReview(repo, pr.number);
+      expect(await provider.getReviewStatus(repo, pr.number)).toBe("pending");
+      expect(await provider.listReviewComments(repo, pr.number)).toEqual([]);
+    });
+  });
+}
+
+describeIssueTrackerContract("fake", () => {
+  const fake = newFake();
+  return {
+    provider: fake.issueTracker.create({
+      siteId: FAKE_JIRA_SITE.id,
+      accessToken: "fake-access:ok:1",
+    }),
+    seed: (i) => fake.state.seedIssue(FAKE_JIRA_SITE.id, i),
+  };
+});
+
+describeGitProviderContract("fake", () => {
+  const fake = newFake();
+  fake.state.installations.set("123", { accountLogin: "acme", uninstalled: false });
+  fake.state.repositories.set("123", [
+    { id: "1", fullName: "acme/pagamentos", defaultBranch: "main", private: true },
+  ]);
+  return { provider: fake.git.create({ installationId: "123" }), repo: "acme/pagamentos" };
+});
+
+describe("fake do Jira: cenários de conexão", () => {
+  const auth = (fake = newFake()): IssueTrackerAuthProvider => fake.issueTrackerAuth;
+
+  it("URL de autorização volta direto ao callback com code e state", () => {
+    const url = new URL(auth().authorizationUrl("st-1"));
+    expect(`${url.origin}${url.pathname}`).toBe(JIRA_CALLBACK);
+    expect(url.searchParams.get("code")).toBe("fake-ok");
+    expect(url.searchParams.get("state")).toBe("st-1");
+  });
+
+  it("ok: todos os escopos e o site", async () => {
+    const { tokens, sites } = await auth().exchangeCode("fake-ok");
+    expect(tokens.scopes).toEqual([...JIRA_REQUIRED_SCOPES]);
+    expect(sites).toEqual([FAKE_JIRA_SITE]);
+  });
+
+  it("multiple-sites: a conta autorizou dois sites", async () => {
+    const { sites } = await auth().exchangeCode("fake-multiple-sites");
+    expect(sites).toEqual([FAKE_JIRA_SITE, FAKE_JIRA_SECOND_SITE]);
+  });
+
+  it("other-site: a conta autorizou só o site beta (sem acesso ao acme)", async () => {
+    const { sites, tokens } = await auth().exchangeCode("fake-other-site");
+    expect(sites).toEqual([FAKE_JIRA_SECOND_SITE]);
+    expect(tokens.scopes).toEqual([...JIRA_REQUIRED_SCOPES]);
+  });
+
+  it("missing-scopes: sem manage:jira-webhook", async () => {
+    const { tokens } = await auth().exchangeCode("fake-missing-scopes");
+    expect(tokens.scopes).not.toContain("manage:jira-webhook");
+  });
+
+  it("error: fornecedor fora do ar", async () => {
+    await rejectsWith(auth().exchangeCode("fake-error"), "unavailable");
+  });
+
+  it("refresh rotaciona o token; revogado é recusado", async () => {
+    const fake = newFake();
+    const { tokens } = await fake.issueTrackerAuth.exchangeCode("fake-ok");
+    const next = await fake.issueTrackerAuth.refresh(tokens.refreshToken);
+    expect(next.refreshToken).not.toBe(tokens.refreshToken);
+    expect(fake.state.refreshes).toEqual([tokens.refreshToken]);
+    const revoked = await fake.issueTrackerAuth.exchangeCode("fake-revoked");
+    await rejectsWith(fake.issueTrackerAuth.refresh(revoked.tokens.refreshToken), "revoked");
+  });
+
+  it("revoked: conecta, mas o teste de conexão falha (token ou site revogado)", async () => {
+    const fake = newFake();
+    const { tokens, sites } = await fake.issueTrackerAuth.exchangeCode("fake-revoked");
+    const site = sites[0]!;
+    const tracker = fake.issueTracker.create({ siteId: site.id, accessToken: tokens.accessToken });
+    await rejectsWith(tracker.testConnection(), "revoked");
+
+    const ok = await fake.issueTrackerAuth.exchangeCode("fake-ok");
+    const healthy = fake.issueTracker.create({
+      siteId: site.id,
+      accessToken: ok.tokens.accessToken,
+    });
+    await expect(healthy.testConnection()).resolves.toBeDefined();
+    fake.state.revokedSites.add(site.id);
+    await rejectsWith(healthy.testConnection(), "revoked");
+  });
+
+  it("registra o filtro do webhook e a validade de 30 dias", async () => {
+    const now = new Date("2026-12-04T12:00:00Z");
+    const fake = newFake(() => now);
+    const tracker = fake.issueTracker.create({ siteId: "site-1", accessToken: "fake-access:ok:1" });
+    const { ids } = await tracker.registerWebhook({
+      url: "https://x.test/w",
+      filter: "project IN (PAG, CRM)",
+    });
+    expect(fake.state.webhooksFor("site-1")).toEqual([
+      {
+        id: ids[0],
+        siteId: "site-1",
+        url: "https://x.test/w",
+        filter: "project IN (PAG, CRM)",
+        expiresAt: new Date("2027-01-03T12:00:00Z"),
+      },
+    ]);
+    await tracker.deleteWebhooks(ids);
+    expect(fake.state.webhooksFor("site-1")).toEqual([]);
+  });
+});
+
+describe("fake do GitHub: cenários de instalação", () => {
+  const auth = (fake = newFake()): GitAuthProvider => fake.gitAuth;
+
+  it("URL de instalação volta ao callback com code, installation_id único e setup_action", () => {
+    const a = new URL(auth().installUrl("st-1"));
+    const b = new URL(auth().installUrl("st-2"));
+    expect(`${a.origin}${a.pathname}`).toBe(GITHUB_CALLBACK);
+    expect(a.searchParams.get("setup_action")).toBe("install");
+    expect(a.searchParams.get("state")).toBe("st-1");
+    expect(a.searchParams.get("installation_id")).toMatch(/^\d+$/);
+    expect(a.searchParams.get("installation_id")).not.toBe(b.searchParams.get("installation_id"));
+  });
+
+  it("ok: confere a posse e lê conta e permissões", async () => {
+    const gitAuth = auth();
+    await gitAuth.verifyInstallationOwner("fake-ok", "42");
+    const installation = await gitAuth.getInstallation("42");
+    expect(installation.accountLogin).toBe("acme");
+    for (const permission of GITHUB_REQUIRED_PERMISSIONS) {
+      expect(installation.grantedPermissions).toContain(permission);
+    }
+  });
+
+  it("not-owner e error", async () => {
+    await rejectsWith(
+      auth().verifyInstallationOwner("fake-not-owner", "42"),
+      "not_installation_owner",
+    );
+    await rejectsWith(auth().verifyInstallationOwner("fake-error", "42"), "unavailable");
+  });
+
+  it("desinstalar registra no estado e corta o acesso ao repositório", async () => {
+    const fake = newFake();
+    await fake.gitAuth.verifyInstallationOwner("fake-ok", "42");
+    await fake.gitAuth.uninstall("42");
+    expect(fake.state.installations.get("42")?.uninstalled).toBe(true);
+    await rejectsWith(fake.gitAuth.getInstallation("42"), "not_found");
+    await rejectsWith(fake.git.create({ installationId: "42" }).listRepositories(), "revoked");
+  });
+});
+
+describe("fake do GitHub: repositório fora da instalação", () => {
+  it("é not_found", async () => {
+    const fake = newFake();
+    fake.state.installations.set("123", { accountLogin: "acme", uninstalled: false });
+    await rejectsWith(
+      fake.git.create({ installationId: "123" }).getFile("outra/coisa", "README.md", "main"),
+      "not_found",
+    );
+  });
+});
+
+describe("missingMarkdownSections", () => {
+  it("seção sem conteúdo conta como ausente; título sem diferenciar maiúsculas", () => {
+    const text = "# Contexto\nAlgo\n## critérios de aceite\n\n## Passos\n";
+    expect(missingMarkdownSections(text, ["Contexto", "Critérios de aceite", "Passos"])).toEqual([
+      "Critérios de aceite",
+      "Passos",
+    ]);
+  });
+});
+
+describe("createIntegrationProviders", () => {
+  it("fake só com NODE_ENV=test", () => {
+    for (const NODE_ENV of ["development", "production", undefined]) {
+      expect(() => createIntegrationProviders({ INTEGRATIONS_PROVIDER: "fake", NODE_ENV })).toThrow(
+        /NODE_ENV=test/,
+      );
+    }
+    const providers = createIntegrationProviders({
+      INTEGRATIONS_PROVIDER: "fake",
+      NODE_ENV: "test",
+      API_URL: "http://localhost:3101/api/",
+    });
+    expect(providers.fake).toBeInstanceOf(FakeIntegrations);
+    expect(providers.gitAuth.installUrl("s")).toMatch(
+      /^http:\/\/localhost:3101\/api\/integrations\/github\/oauth\/callback\?/,
+    );
+    expect(providers.issueTrackerAuth.authorizationUrl("s")).toMatch(
+      /^http:\/\/localhost:3101\/api\/integrations\/jira\/oauth\/callback\?/,
+    );
+  });
+
+  it("real: sobe sem configuração e só falha ao usar o fornecedor, citando a variável", () => {
+    const providers = createIntegrationProviders({});
+    expect(providers.fake).toBeUndefined();
+    expect(() => providers.gitAuth).toThrow(/GITHUB_APP_ID/);
+    expect(() => providers.issueTrackerAuth).toThrow(/JIRA_OAUTH_CLIENT_ID/);
+    expect(() => providers.githubWebhooks).toThrow(/GITHUB_APP_WEBHOOK_SECRET/);
+    expect(providers.issueTracker).toBeInstanceOf(JiraIssueTrackerFactory);
+  });
+
+  it("real: com as variáveis do Jira, monta a URL da Atlassian", () => {
+    const providers = createIntegrationProviders({
+      JIRA_OAUTH_CLIENT_ID: "id",
+      JIRA_OAUTH_CLIENT_SECRET: "secret",
+      JIRA_OAUTH_REDIRECT_URI: "https://exemplo.test/api/integrations/jira/oauth/callback",
+    });
+    expect(providers.issueTrackerAuth).toBeInstanceOf(JiraAuthProvider);
+    expect(providers.issueTrackerAuth.authorizationUrl("s")).toMatch(
+      /^https:\/\/auth\.atlassian\.com\/authorize\?/,
+    );
+  });
+
+  it("valor desconhecido é recusado", () => {
+    expect(() => createIntegrationProviders({ INTEGRATIONS_PROVIDER: "outro" })).toThrow(
+      /desconhecido/,
+    );
+  });
+});

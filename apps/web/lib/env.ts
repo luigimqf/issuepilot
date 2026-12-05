@@ -30,4 +30,14 @@ export function apiBaseUrl(): string {
   ).replace(/\/$/, "");
 }
 
+/** URL pública da API (a que o navegador usa; os padrões são os mesmos da API). */
+export function publicApiUrl(): string {
+  return (process.env.API_URL || "http://localhost:3000/api").replace(/\/$/, "");
+}
+
+/** URL pública do console. */
+export function appUrl(): string {
+  return (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
+}
+
 export const FAKE_SESSION_COOKIE = "ip_fake_session";

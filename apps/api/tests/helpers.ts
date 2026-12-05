@@ -8,14 +8,19 @@ import {
   eventsRepo,
   identityRepo,
   projectsRepo,
+  statusMappingsRepo,
   type DbClient,
 } from "@issue-pilot/db";
 import { BASE_ROLES, ROLE_KEYS, type RoleKey } from "@issue-pilot/domain";
 import {
+  createIntegrationProviders,
   encodeFakeSessionToken,
   FakeIdentityProvider,
   fakeOrganizationId,
+  type FakeIntegrations,
+  type IntegrationProviders,
 } from "@issue-pilot/integrations";
+import { OAUTH_BINDING_COOKIE } from "@issue-pilot/contracts";
 import { uuidv7 } from "uuidv7";
 import { AppModule } from "../src/app.module.js";
 import { configureApp } from "../src/app.js";
@@ -26,6 +31,8 @@ export interface TestApp {
   app: INestApplication;
   baseUrl: string;
   fake: FakeIdentityProvider;
+  /** Estado dos adapters fake de Jira/GitHub (webhooks registrados, apps desinstalados...). */
+  integrations: FakeIntegrations;
   db: DbClient;
   close(): Promise<void>;
 }
@@ -34,9 +41,14 @@ export async function createTestApp(
   options: { controllers?: Type[]; fake?: FakeIdentityProvider } = {},
 ): Promise<TestApp> {
   const fake = options.fake ?? new FakeIdentityProvider();
+  const integrations: IntegrationProviders = createIntegrationProviders({
+    INTEGRATIONS_PROVIDER: "fake",
+    NODE_ENV: "test",
+    API_URL: process.env.API_URL,
+  });
   const db = createDbClient(process.env.DATABASE_URL!, { max: 4 });
   const moduleRef = await Test.createTestingModule({
-    imports: [AppModule.register({ identityProvider: fake, db })],
+    imports: [AppModule.register({ identityProvider: fake, integrations, db })],
     controllers: options.controllers ?? [],
   }).compile();
   const app = configureApp(moduleRef.createNestApplication({ logger: false }));
@@ -46,6 +58,7 @@ export async function createTestApp(
     app,
     baseUrl,
     fake,
+    integrations: integrations.fake!,
     db,
     close: async () => {
       await app.close();
@@ -103,6 +116,7 @@ export async function seedTenant(db: DbClient, spec: SeedSpec): Promise<SeededTe
       tx,
       ROLE_KEYS.map((key) => ({ id: roleIds[key], tenantId: id, key, ...BASE_ROLES[key] })),
     );
+    await statusMappingsRepo.seedDefaultStatusMappings(tx, id, uuidv7);
   });
 
   await db.withTenant(id, async (tx) => {
@@ -190,6 +204,52 @@ export async function call<T = Record<string, unknown>>(
   });
   const text = await response.text();
   return { status: response.status, body: (text ? JSON.parse(text) : null) as T };
+}
+
+/** Início do fluxo OAuth/instalação como o console faz (T37): a URL do fornecedor e o cookie do state. */
+export interface OAuthStart {
+  url: URL;
+  state: string;
+  stateBinding: string;
+  /** Header `Cookie` que o navegador de quem iniciou manda no callback. */
+  cookie: string;
+}
+
+export async function startOAuth(
+  baseUrl: string,
+  token: string,
+  provider: "jira" | "github",
+): Promise<OAuthStart> {
+  const res = await call<{ authorizeUrl: string; stateBinding: string }>(
+    baseUrl,
+    "POST",
+    `/integrations/${provider}/oauth/start`,
+    { token },
+  );
+  if (res.status !== 200) throw new Error(`start falhou: ${JSON.stringify(res.body)}`);
+  const url = new URL(res.body.authorizeUrl);
+  return {
+    url,
+    state: url.searchParams.get("state")!,
+    stateBinding: res.body.stateBinding,
+    cookie: `${OAUTH_BINDING_COOKIE}=${res.body.stateBinding}`,
+  };
+}
+
+/** GET no callback da API (sem seguir o redirect), com o cookie do state quando dado. */
+export function oauthCallback(
+  baseUrl: string,
+  provider: string,
+  params: Record<string, string>,
+  cookie?: string,
+): Promise<Response> {
+  return fetch(
+    `${baseUrl}/integrations/${provider}/oauth/callback?${new URLSearchParams(params)}`,
+    {
+      redirect: "manual",
+      headers: cookie ? { cookie } : {},
+    },
+  );
 }
 
 /** Eventos de domínio do tenant (para conferir auditoria nos testes). */

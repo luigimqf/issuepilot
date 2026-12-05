@@ -5,3 +5,9 @@ export const APP_CONFIG = Symbol("APP_CONFIG");
 export const DB_CLIENT = Symbol("DB_CLIENT");
 /** `IdentityProvider` de @issue-pilot/integrations (WorkOS ou fake). */
 export const IDENTITY_PROVIDER = Symbol("IDENTITY_PROVIDER");
+/** `IntegrationProviders` de @issue-pilot/integrations (Jira/GitHub ou fakes). */
+export const INTEGRATION_PROVIDERS = Symbol("INTEGRATION_PROVIDERS");
+/** `CredentialVault` (envelope encryption das credenciais de integração). */
+export const CREDENTIAL_VAULT = Symbol("CREDENTIAL_VAULT");
+/** Cliente Redis (ioredis), conexão sob demanda. */
+export const REDIS = Symbol("REDIS");

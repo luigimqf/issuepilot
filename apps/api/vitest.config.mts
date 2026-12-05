@@ -17,6 +17,11 @@ export default defineConfig({
       NODE_ENV: "test",
       IDENTITY_PROVIDER: "fake",
       PLATFORM_ADMIN_TOKEN: process.env.PLATFORM_ADMIN_TOKEN || "test-only-platform-token",
+      // Chave-mestra local só para os testes (32 bytes em base64; não é segredo).
+      KMS_PROVIDER: "local",
+      LOCAL_MASTER_KEY:
+        process.env.LOCAL_MASTER_KEY ||
+        Buffer.from("test-only-master-key-0123456789a").toString("base64"),
     },
   },
 });

@@ -3,6 +3,7 @@
 // Só projetos (API na feature 003) são semeados no banco.
 import { randomUUID } from "node:crypto";
 import type { APIRequestContext, Page } from "@playwright/test";
+import { OAUTH_BINDING_COOKIE } from "@issue-pilot/contracts";
 import { projectsRepo, type DbClient } from "@issue-pilot/db";
 import type { RoleKey } from "@issue-pilot/domain";
 import { encodeFakeSessionToken, fakeOrganizationId } from "@issue-pilot/integrations";
@@ -153,6 +154,40 @@ export class World {
     const person = await this.login(this.person(email, tenant.orgId));
     tenant.people[label] = person;
     return person;
+  }
+
+  /**
+   * Conecta uma integração pela API, como o navegador faria: POST .../oauth/start e GET na URL de
+   * autorização do adapter fake (que aponta direto para o callback), com o cookie `ip_oauth_binding` que o
+   * console grava ao iniciar. `query` troca parâmetros da volta (ex. `code: "fake-revoked"`,
+   * `installation_id`). Devolve o `resultado` e a query usada.
+   */
+  async connectIntegration(
+    tenant: TenantFixture,
+    provider: "jira" | "github",
+    query: Record<string, string | null> = {},
+  ): Promise<{ resultado: string | null; params: URLSearchParams }> {
+    const started = await this.call<{ authorizeUrl: string; stateBinding: string }>(
+      "POST",
+      `/integrations/${provider}/oauth/start`,
+      { token: tenant.people.admin!.token },
+    );
+    if (started.status !== 200) {
+      throw new Error(`Início da conexão falhou: ${JSON.stringify(started.body)}`);
+    }
+    const url = new URL(started.body.authorizeUrl);
+    for (const [key, value] of Object.entries(query)) {
+      if (value === null) url.searchParams.delete(key);
+      else url.searchParams.set(key, value);
+    }
+    const back = await this.request.fetch(url.toString(), {
+      maxRedirects: 0,
+      failOnStatusCode: false,
+      headers: { cookie: `${OAUTH_BINDING_COOKIE}=${started.body.stateBinding}` },
+    });
+    const location = back.headers()["location"];
+    const resultado = location ? new URL(location).searchParams.get("resultado") : null;
+    return { resultado, params: url.searchParams };
   }
 
   /** Abre o console com a sessão (fake) da pessoa. */

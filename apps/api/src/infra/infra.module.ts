@@ -6,24 +6,43 @@ import {
   type OnApplicationShutdown,
 } from "@nestjs/common";
 import { createDbClient, type DbClient } from "@issue-pilot/db";
-import { createIdentityProvider, type IdentityProvider } from "@issue-pilot/integrations";
+import {
+  createIdentityProvider,
+  createIntegrationProviders,
+  CredentialVault,
+  LazyMasterKeyProvider,
+  type IdentityProvider,
+  type IntegrationProviders,
+} from "@issue-pilot/integrations";
+import { Redis } from "ioredis";
 import { loadConfig, type AppConfig } from "../config.js";
-import { APP_CONFIG, DB_CLIENT, IDENTITY_PROVIDER } from "./tokens.js";
+import {
+  APP_CONFIG,
+  CREDENTIAL_VAULT,
+  DB_CLIENT,
+  IDENTITY_PROVIDER,
+  INTEGRATION_PROVIDERS,
+  REDIS,
+} from "./tokens.js";
 
-/** Dependências substituíveis (testes injetam o fake de identidade e o próprio DbClient). */
+/** Dependências substituíveis (testes injetam os fakes, o próprio DbClient e o Redis). */
 export interface InfraOverrides {
   identityProvider?: IdentityProvider;
+  integrations?: IntegrationProviders;
   db?: DbClient;
+  redis?: Redis;
 }
 
-class DbLifecycle implements OnApplicationShutdown {
+class InfraLifecycle implements OnApplicationShutdown {
   constructor(
     @Inject(DB_CLIENT) private readonly db: DbClient,
-    private readonly owned: boolean,
+    @Inject(REDIS) private readonly redis: Redis,
+    private readonly owned: { db: boolean; redis: boolean },
   ) {}
 
   async onApplicationShutdown(): Promise<void> {
-    if (this.owned) await this.db.close();
+    if (this.owned.db) await this.db.close();
+    if (this.owned.redis) this.redis.disconnect();
   }
 }
 
@@ -42,18 +61,46 @@ export class InfraModule {
             overrides.db ?? createDbClient(config.databaseUrl),
         },
         {
+          // Conecta só no primeiro comando: a API sobe sem Redis e só o fluxo OAuth falha.
+          provide: REDIS,
+          inject: [APP_CONFIG],
+          useFactory: (config: AppConfig): Redis =>
+            overrides.redis ??
+            new Redis(config.redisUrl, { lazyConnect: true, maxRetriesPerRequest: 2 }),
+        },
+        {
           // Recusa IDENTITY_PROVIDER=fake fora de NODE_ENV=test: a API não sobe.
           provide: IDENTITY_PROVIDER,
           useFactory: (): IdentityProvider =>
             overrides.identityProvider ?? createIdentityProvider(process.env),
         },
         {
-          provide: DbLifecycle,
-          inject: [DB_CLIENT],
-          useFactory: (db: DbClient) => new DbLifecycle(db, !overrides.db),
+          // Recusa INTEGRATIONS_PROVIDER=fake fora de NODE_ENV=test: a API não sobe.
+          provide: INTEGRATION_PROVIDERS,
+          useFactory: (): IntegrationProviders =>
+            overrides.integrations ?? createIntegrationProviders(process.env),
+        },
+        {
+          provide: CREDENTIAL_VAULT,
+          inject: [APP_CONFIG],
+          useFactory: (config: AppConfig) =>
+            new CredentialVault(new LazyMasterKeyProvider(config.masterKey)),
+        },
+        {
+          provide: InfraLifecycle,
+          inject: [DB_CLIENT, REDIS],
+          useFactory: (db: DbClient, redis: Redis) =>
+            new InfraLifecycle(db, redis, { db: !overrides.db, redis: !overrides.redis }),
         },
       ],
-      exports: [APP_CONFIG, DB_CLIENT, IDENTITY_PROVIDER],
+      exports: [
+        APP_CONFIG,
+        DB_CLIENT,
+        REDIS,
+        IDENTITY_PROVIDER,
+        INTEGRATION_PROVIDERS,
+        CREDENTIAL_VAULT,
+      ],
     };
   }
 }

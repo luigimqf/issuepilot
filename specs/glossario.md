@@ -23,6 +23,7 @@
 |---|---|---|---|
 | Integração | `Integration` | Conexão com um fornecedor externo (Jira, GitHub), com credenciais criptografadas. | "Adapter" (implementação no código) |
 | Adapter | `IssueTrackerProvider`, `GitProvider`, `WebhookHandler` | Interface do domínio que isola um fornecedor. O domínio nunca importa um fornecedor diretamente. | "Integração" (configuração salva) |
+| Chave de dados do tenant | `TenantDataKey` | Chave AES-256 de um tenant, guardada cifrada pela chave-mestra (KMS), que cifra as credenciais das integrações dele (envelope encryption). | "Chave-mestra" (a do KMS, uma por ambiente) |
 | Mapeamento de status | `StatusMapping` | Liga cada estado interno a um status e/ou labels da ferramenta de tarefas. | "Estado da tarefa" |
 | Perfil da empresa | `CompanyProfile` | Dados da empresa, glossário de domínio, Definition of Ready e de Done, padrão de PR. | "Perfil do projeto" |
 | Perfil do projeto | `ProjectProfile` | Stack, comandos de teste/lint/typecheck/build e convenções de branch, commit e PR de um projeto. | "Perfil da empresa" |

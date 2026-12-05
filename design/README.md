@@ -14,8 +14,8 @@ Console web (o dev usa só o CLI). Princípios de UX: nenhuma configuração exi
 | Onboarding guiado | `design/telas/onboarding.html` | RF-013 | a fazer |
 | Perfil da empresa | `design/telas/perfil-da-empresa.html` | RF-007 | a fazer |
 | Usuários e papéis (com Configurações da pipeline) | `design/telas/usuarios-e-papeis.html` | RF-003 | aprovado e implementado (feature 001) |
-| Integrações | `design/telas/integracoes.html` | RF-005 | a fazer |
-| Mapeamento de status | `design/telas/mapeamento-de-status.html` | RF-006 | a fazer |
+| Integrações | `design/telas/integracoes.html` | RF-005 | aprovado (feature 002) |
+| Mapeamento de status | `design/telas/mapeamento-de-status.html` | RF-006 | aprovado (feature 002) |
 | Templates de tarefa | `design/telas/templates-de-tarefa.html` | RF-008 | a fazer |
 | Regras | `design/telas/regras.html` | RF-009 | a fazer |
 | Base de conhecimento | `design/telas/base-de-conhecimento.html` | RF-010 | a fazer |

@@ -18,3 +18,8 @@ test-results/
 next-env.d.ts
 .features-gen/
 apps/web/app/theme.css
+
+# Terraform local (ignorado pelo git em infra/terraform/.gitignore)
+**/.terraform/
+*.tfstate
+*.tfstate.*

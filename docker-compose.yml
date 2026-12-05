@@ -107,7 +107,7 @@ services:
       # O servidor do console fala com a api pela rede do compose (o navegador usa o proxy em :3000).
       API_INTERNAL_URL: http://api:3001/api
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/healthz"]
       interval: 3s
       timeout: 3s
       retries: 20
