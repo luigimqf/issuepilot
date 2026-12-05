@@ -134,7 +134,7 @@ describe("POST /webhooks/github", () => {
     });
     const events = await eventsOf(t.db, s.tenant.id, "repository.claude_md_checked");
     expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({ actorType: "webhook" });
+    expect(events[0]).toMatchObject({ actorType: "webhook", actorId: "github" });
   });
 
   it("entrega repetida → 200 sem reprocessar", async () => {
@@ -231,5 +231,30 @@ describe("POST /webhooks/github", () => {
       spy.mockRestore();
     }
     expect((await repoState(s)).claudeMd.status).toBe("missing");
+  });
+
+  it("reentrega de entrega que falhou → 202: processa de novo e conserta o selo", async () => {
+    const s = await setup();
+    const spy = vi.spyOn(t.integrations.git, "create").mockImplementation(() => {
+      throw new IntegrationError("unavailable", "fora do ar");
+    });
+    let first: Awaited<ReturnType<typeof deliver>>;
+    try {
+      first = await deliver(pushPayload(s));
+      expect(first.status).toBe(202);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await delivery(s, first.deliveryId)).toMatchObject({ status: "failed" });
+
+    // "Redeliver" no GitHub: mesmo X-GitHub-Delivery.
+    const again = await deliver(pushPayload(s), { deliveryId: first.deliveryId });
+    expect(again.status).toBe(202);
+    expect(await delivery(s, first.deliveryId)).toMatchObject({ status: "processed", error: null });
+    expect((await repoState(s)).claudeMd.status).toBe("valid");
+
+    // Já processada: a próxima reentrega é ignorada.
+    expect((await deliver(pushPayload(s), { deliveryId: first.deliveryId })).status).toBe(200);
+    expect(await eventsOf(t.db, s.tenant.id, "repository.claude_md_checked")).toHaveLength(1);
   });
 });

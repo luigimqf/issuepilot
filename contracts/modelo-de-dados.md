@@ -682,6 +682,7 @@ Avisos de consistência calculados no worker (ADR-0007) e exibidos na saúde da 
 
 **Retenção:** 30 dias (job diário apaga entregas mais antigas; chega com a feature 009).
 **Feature 003:** a tabela nasce aqui e grava só as entregas processadas (push no branch padrão de repositório vinculado); a 009 passa a gravar os demais eventos.
+**Reentrega:** o único `(tenant_id, provider, delivery_id)` barra a repetição de entrega `processed`. Entrega `failed`, ou `received` há mais de 5 minutos (processo interrompido), é retomada pela reentrega do fornecedor (mesmo `delivery_id`): a linha volta a `received` (com `received_at` da reentrega) e é processada de novo.
 
 ## Regras de integridade entre entidades
 

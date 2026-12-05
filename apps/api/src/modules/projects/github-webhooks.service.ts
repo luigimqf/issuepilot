@@ -1,6 +1,7 @@
 // Recebimento mínimo do webhook do GitHub (feature 003; a 009 estende com PR, instalação e fila). O tenant vem
 // da instalação (`integration_by_github_installation`). Só `push` ao branch padrão de um repositório vinculado é
-// processado: revalida o CLAUDE.md no commit `after`, antes da resposta. Idempotente por `X-GitHub-Delivery`.
+// processado: revalida o CLAUDE.md no commit `after`, antes da resposta. Idempotente por `X-GitHub-Delivery`; a
+// reentrega de uma entrega que falhou (ou ficou presa em `received`) processa de novo.
 // O payload é dado, nunca instrução; só os campos abaixo são lidos.
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { repositoriesRepo, webhookDeliveriesRepo, type DbClient } from "@issue-pilot/db";
@@ -23,6 +24,9 @@ const pushSchema = z.object({
 });
 
 const DELETED_BRANCH = /^0{40}$/;
+
+/** Entrega em `received` há mais tempo que isto foi interrompida e pode ser retomada pela reentrega. */
+const STUCK_DELIVERY_MS = 5 * 60_000;
 
 export type GithubWebhookOutcome = "processed" | "failed" | "ignored";
 
@@ -55,13 +59,21 @@ export class GithubWebhooksService {
     const accepted = await this.db.withTenant(tenantId, async (tx) => {
       const repo = await repositoriesRepo.findByExternalId(tx, "github", push.repository.id);
       if (!repo || push.ref !== `refs/heads/${push.repository.default_branch}`) return null;
-      const id = await webhookDeliveriesRepo.insertDelivery(tx, {
-        id: uuidv7(),
-        tenantId,
-        provider: "github",
-        deliveryId: delivery.deliveryId,
-        eventType: "push",
-      });
+      const id =
+        (await webhookDeliveriesRepo.insertDelivery(tx, {
+          id: uuidv7(),
+          tenantId,
+          provider: "github",
+          deliveryId: delivery.deliveryId,
+          eventType: "push",
+        })) ??
+        // Reentrega de uma entrega que falhou ou ficou presa (processo interrompido): processa de novo.
+        (await webhookDeliveriesRepo.claimDeliveryForRetry(
+          tx,
+          "github",
+          delivery.deliveryId,
+          new Date(Date.now() - STUCK_DELIVERY_MS),
+        ));
       return id ? { deliveryRowId: id, repositoryId: repo.id } : null;
     });
     if (!accepted) return "ignored";
@@ -79,7 +91,7 @@ export class GithubWebhooksService {
             tx,
             current,
             reading,
-            { type: "webhook", id: null },
+            { type: "webhook", id: "github" },
             { defaultBranch, fullName },
           );
         }

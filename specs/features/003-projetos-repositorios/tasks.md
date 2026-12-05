@@ -324,3 +324,9 @@
   3. criar e arquivar um projeto com chave do Jira atualizou o filtro do webhook, conferido no `webhook_jql` da integração.
 
   Os códigos de resposta e os valores do filtro não foram anotados.
+- 2026-12-05 — Revisão independente (rubrica de `docs/rubricas-revisao.md`; nenhum item com nota 1). Correções:
+  - **Push que falhou não era reprocessado:** a reentrega do GitHub usa o mesmo `X-GitHub-Delivery` e caía no único de `webhook_deliveries`. Agora a reentrega de uma entrega `failed`, ou presa em `received` há mais de 5 minutos (processo interrompido), é retomada por `webhookDeliveriesRepo.claimDeliveryForRetry` (UPDATE condicional: duas reentregas simultâneas não processam a mesma entrega). Contrato (`openapi.yaml` › `receiveGithubWebhook`, `modelo-de-dados.md` › WebhookDelivery) atualizado antes do código. Testes novos em `packages/db/tests/projects-repo.test.ts` e `apps/api/tests/github-webhooks.test.ts`.
+  - **Worker sem URL base dos webhooks:** sem `WEBHOOK_BASE_URL` nem `API_URL`, a reconciliação apagaria o webhook do Jira e registraria uma URL relativa. O worker agora recusa subir, como faz com `REDIS_URL` e `DATABASE_URL`.
+  - `repository.claude_md_checked` vindo do push grava `actor_id = "github"` (nome do provedor, como pede o modelo), e não nulo.
+  - A tela usa `formatMissingSections` do domínio no selo "CLAUDE.md incompleto".
+  - Mantidos de propósito: o `linkedProjectId` de projeto que o usuário não enxerga (o 409 da spec já cita o nome do projeto, então esconder o id não protege nada e faria a tela oferecer um vínculo que dá 409) e a falta de "Desvincular" em projeto arquivado (igual ao mockup aprovado).

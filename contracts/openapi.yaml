@@ -1984,7 +1984,9 @@ paths:
         Idempotente por `X-GitHub-Delivery`. Instalação sem integração ativa: entrega ignorada (200), sem gravar nada.
         Feature 003 (recebimento mínimo): só `push` ao branch padrão de um repositório vinculado é processado, antes
         da resposta (202): o `CLAUDE.md` é revalidado no commit `after`. Outros eventos, push em outro branch ou em
-        repositório não vinculado: 200, sem gravar nada. A feature 009 estende o endpoint (PR, instalação, fila).
+        repositório não vinculado: 200, sem gravar nada. Reentrega (mesmo `X-GitHub-Delivery`) de entrega já
+        processada: 200. Reentrega de entrega que falhou (`failed`) ou que ficou presa em `received` por mais de 5
+        minutos (processo interrompido): processada de novo (202). A feature 009 estende o endpoint (PR, instalação, fila).
       operationId: receiveGithubWebhook
       security: []
       x-feature: 003-projetos-repositorios
@@ -1999,7 +2001,7 @@ paths:
             schema: { type: object, additionalProperties: true }
       responses:
         "202": { description: Aceito (na 003, processado antes da resposta; a 009 passa a enfileirar) }
-        "200": { description: Entrega repetida, evento não tratado ou sem integração ativa; ignorada }
+        "200": { description: Entrega repetida (já processada ou em andamento), evento não tratado ou sem integração ativa; ignorada }
         "401": { $ref: "#/components/responses/Unauthorized" }
   /webhooks/jira/{integrationId}:
     post:

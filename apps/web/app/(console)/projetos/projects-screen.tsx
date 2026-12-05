@@ -6,6 +6,7 @@ import {
   type Project,
   type Repository,
 } from "@issue-pilot/contracts";
+import { formatMissingSections } from "@issue-pilot/domain";
 import { AlertCircle, Check, FolderGit2, Plug, Plus } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, useTransition, type FormEvent, type ReactNode } from "react";
@@ -339,7 +340,7 @@ function ClaudeMdSeal({ repository }: { repository: Repository }) {
     return (
       <span className={cn(sealClass, "border-warning")}>
         <AlertCircle className="size-3 shrink-0 text-warning" aria-hidden />
-        {`CLAUDE.md incompleto: faltam ${missingSections.join(", ")}`}
+        {`CLAUDE.md incompleto: faltam ${formatMissingSections(missingSections)}`}
       </span>
     );
   }

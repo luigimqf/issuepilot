@@ -273,6 +273,68 @@ describe("webhookDeliveriesRepo", () => {
   });
 });
 
+describe("webhookDeliveriesRepo: reentrega", () => {
+  async function delivered(t: Tenant, status: "received" | "processed" | "failed", ageMs = 0) {
+    const deliveryId = randomUUID();
+    const id = await client.withTenant(t.tenantId, (tx) =>
+      webhookDeliveriesRepo.insertDelivery(tx, {
+        id: randomUUID(),
+        tenantId: t.tenantId,
+        provider: "github",
+        deliveryId,
+        eventType: "push",
+      }),
+    );
+    await client.withTenant(t.tenantId, async (tx) => {
+      if (status !== "received") {
+        await webhookDeliveriesRepo.finishDelivery(tx, id!, {
+          status,
+          error: status === "failed" ? "unavailable" : null,
+        });
+      }
+      await tx.execute(
+        rawSql`update webhook_deliveries set received_at = now() - make_interval(secs => ${ageMs / 1000}) where id = ${id}`,
+      );
+    });
+    return { id: id!, deliveryId };
+  }
+
+  const claim = (t: Tenant, deliveryId: string) =>
+    client.withTenant(t.tenantId, (tx) =>
+      webhookDeliveriesRepo.claimDeliveryForRetry(
+        tx,
+        "github",
+        deliveryId,
+        new Date(Date.now() - 5 * 60_000),
+      ),
+    );
+
+  it("retoma entrega failed: volta a received, sem erro nem processed_at, e só uma vez", async () => {
+    const t = await createTenant();
+    const { id, deliveryId } = await delivered(t, "failed");
+    expect(await claim(t, deliveryId)).toBe(id);
+    const [row] = await client.withTenant(t.tenantId, (tx) =>
+      tx.execute(
+        rawSql`select status, error, processed_at from webhook_deliveries where id = ${id}`,
+      ),
+    );
+    expect(row).toMatchObject({ status: "received", error: null, processed_at: null });
+    // Outra reentrega logo em seguida: a primeira ainda está em andamento.
+    expect(await claim(t, deliveryId)).toBeNull();
+  });
+
+  it("retoma received parada há mais de 5 minutos; recente ou processed não", async () => {
+    const t = await createTenant();
+    const stuck = await delivered(t, "received", 10 * 60_000);
+    const recent = await delivered(t, "received", 60_000);
+    const processed = await delivered(t, "processed", 10 * 60_000);
+    expect(await claim(t, stuck.deliveryId)).toBe(stuck.id);
+    expect(await claim(t, recent.deliveryId)).toBeNull();
+    expect(await claim(t, processed.deliveryId)).toBeNull();
+    expect(await claim(t, randomUUID())).toBeNull();
+  });
+});
+
 describe("lookups sem tenant", () => {
   it("instalação do GitHub → tenant e integração; Jira conectadas", async () => {
     const t = await createTenant();

@@ -12,7 +12,8 @@ export interface ClaudeMdReading extends ClaudeMdCheckResult {
   commitSha: string;
 }
 
-export type EventActor = { type: "user"; id: string } | { type: "webhook"; id: string | null };
+/** Quem pediu a checagem: o usuário ou o provedor do webhook (`actor_id` = nome do provedor). */
+export type EventActor = { type: "user"; id: string } | { type: "webhook"; id: "github" };
 
 @Injectable()
 export class ClaudeMdCheckService {
