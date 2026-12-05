@@ -29,6 +29,13 @@
       "when": 1796423240515,
       "tag": "0003_integration_connected_at",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796495942459,
+      "tag": "0004_projects_repositories",
+      "breakpoints": true
     }
   ]
 }

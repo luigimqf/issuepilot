@@ -2,7 +2,14 @@
 
 import type { Invitation, Role, RoleKey, Tenant, User } from "@issue-pilot/contracts";
 import { AlertCircle, Mail, MoreHorizontal, UserPlus, Users, X } from "lucide-react";
-import { useState, useTransition, type FormEvent, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useState,
+  useTransition,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
 import {
@@ -42,14 +49,32 @@ interface Props {
   users: User[];
   invitations: Invitation[];
   roles: Role[];
+  projects: ProjectOption[];
 }
+
+/** Projeto para o campo Projeto (só ativos) e para nomear papéis restritos (todos). */
+export interface ProjectOption {
+  id: string;
+  name: string;
+  archived: boolean;
+}
+
+const ProjectsContext = createContext<ProjectOption[]>([]);
 
 export function UsersAndRoles(props: Props) {
   return (
-    <ToastProvider>
-      <Screen {...props} />
-    </ToastProvider>
+    <ProjectsContext.Provider value={props.projects}>
+      <ToastProvider>
+        <Screen {...props} />
+      </ToastProvider>
+    </ProjectsContext.Provider>
   );
+}
+
+/** Nome do projeto de um papel restrito (projeto que o usuário não enxerga: "projeto"). */
+function useProjectName() {
+  const projects = useContext(ProjectsContext);
+  return (id: string) => projects.find((p) => p.id === id)?.name ?? "projeto";
 }
 
 function Screen({ tenant, users, invitations, roles }: Props) {
@@ -154,6 +179,7 @@ function People({
   roleName: (key: RoleKey) => string;
   report: (result: ActionResult) => void;
 }) {
+  const projectName = useProjectName();
   const [pending, startTransition] = useTransition();
   const [assignFor, setAssignFor] = useState<User | null>(null);
   const [jiraFor, setJiraFor] = useState<User | null>(null);
@@ -200,7 +226,7 @@ function People({
                 <td className={td}>
                   <div className="flex flex-wrap gap-1">
                     {(user.roleAssignments ?? []).map((assignment) => {
-                      const label = `${roleName(assignment.roleKey)}${assignment.projectId ? " em projeto" : ""}`;
+                      const label = `${roleName(assignment.roleKey)}${assignment.projectId ? ` em ${projectName(assignment.projectId)}` : ""}`;
                       return (
                         <span
                           key={assignment.id}
@@ -208,7 +234,9 @@ function People({
                         >
                           {roleName(assignment.roleKey)}
                           {assignment.projectId && (
-                            <span className="text-muted-foreground">· projeto</span>
+                            <span className="text-muted-foreground">
+                              · {projectName(assignment.projectId)}
+                            </span>
                           )}
                           <button
                             type="button"
@@ -299,6 +327,7 @@ function People({
 }
 
 function RoleAndProjectFields({ roles, defaultRole }: { roles: Role[]; defaultRole?: RoleKey }) {
+  const projects = useContext(ProjectsContext);
   return (
     <>
       <div className="grid gap-4 sm:grid-cols-2">
@@ -323,9 +352,15 @@ function RoleAndProjectFields({ roles, defaultRole }: { roles: Role[]; defaultRo
           <label htmlFor="projeto" className="text-sm font-medium">
             Projeto
           </label>
-          {/* Só o tenant inteiro até a API de projetos (feature 003). */}
           <select id="projeto" name="projectId" defaultValue="" className={inputClass}>
             <option value="">Tenant inteiro</option>
+            {projects
+              .filter((p) => !p.archived)
+              .map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
           </select>
         </div>
       </div>
@@ -579,6 +614,7 @@ function Invitations({
   report: (result: ActionResult) => void;
   onInviteAgain: (invitation: Invitation) => void;
 }) {
+  const projectName = useProjectName();
   const [pending, startTransition] = useTransition();
   const pendingEmails = new Set(
     invitations.filter((i) => i.status === "pending").map((i) => i.email),
@@ -618,7 +654,9 @@ function Invitations({
                         >
                           {roleName(role.roleKey)}
                           {role.projectId && (
-                            <span className="text-muted-foreground">· projeto</span>
+                            <span className="text-muted-foreground">
+                              · {projectName(role.projectId)}
+                            </span>
                           )}
                         </span>
                       ))}

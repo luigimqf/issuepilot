@@ -51,7 +51,7 @@ export async function createTestApp(
     imports: [AppModule.register({ identityProvider: fake, integrations, db })],
     controllers: options.controllers ?? [],
   }).compile();
-  const app = configureApp(moduleRef.createNestApplication({ logger: false }));
+  const app = configureApp(moduleRef.createNestApplication({ logger: false, rawBody: true }));
   await app.listen(0);
   const baseUrl = `${await app.getUrl()}/api`;
   return {

@@ -1,8 +1,8 @@
 # Feature 003 — Projetos e repositórios
 
 - **Requisitos do PRD:** RF-004
-- **Status:** pronta para aprovação (decisões fechadas em 2026-12-01)
-- **Aprovada por / em:** —
+- **Status:** concluída — em 2026-12-05 (roteiro manual com GitHub e Jira reais feito na T31)
+- **Aprovada por / em:** Luigi, 2026-12-05
 
 ## Objetivo
 
@@ -90,7 +90,7 @@ Funcionalidade: Projetos e repositórios
 ## Interface
 
 - **Telas/mockups:** `design/telas/projetos.html` (a criar)
-- **Endpoints (do contrato):** `GET|POST /projects`, `GET|PATCH /projects/{projectId}`, `GET|POST /projects/{projectId}/repositories`, `DELETE /repositories/{repositoryId}`, `GET /integrations/git/repositories`
+- **Endpoints (do contrato):** `GET|POST /projects`, `GET|PATCH /projects/{projectId}`, `GET|POST /projects/{projectId}/repositories`, `DELETE /repositories/{repositoryId}`, `GET /integrations/git/repositories`, `POST /repositories/{repositoryId}/claude-md-check` (modo servidor), `POST /webhooks/github` (só `push`)
 - **Entidades afetadas:** `Project`, `Repository`, `DomainEvent`
 
 ## Textos da interface
@@ -111,9 +111,25 @@ Funcionalidade: Projetos e repositórios
 
 - D11: seções do `CLAUDE.md` detectadas por títulos `##` fixos do template do plugin (sem diferenciar maiúsculas): "Arquitetura e pastas", "Padrões de código e nomenclatura", "Bibliotecas aprovadas e proibidas", "Como rodar testes, lint e build", "Convenções de branch, commit e PR", "Exemplos de referência".
 - Revalidação do `CLAUDE.md` por webhook de push no branch padrão (GitHub App) e sob demanda (`POST /repositories/{id}/claude-md-check`).
+- Mockup (decidido pelo Luigi, 2026-12-05): `design/telas/projetos.html` é criado na primeira tarefa da fase de frontend, a partir da tabela de textos, e aprovado antes da implementação (fluxo do `design/README.md`). Cobre só a parte da 003; o perfil do projeto entra na 004.
+- Webhook de push (decidido pelo Luigi, 2026-12-05): a 003 traz o recebimento mínimo de `POST /webhooks/github` (verificação da assinatura, `webhook_deliveries` para idempotência, função `integration_by_github_installation`) e trata só `push` no branch padrão de um repositório vinculado. Os outros eventos são ignorados. A 009 estende o endpoint para PR e Jira.
+- Revalidação sob demanda (decidido pelo Luigi, 2026-12-05): a 003 implementa `POST /repositories/{id}/claude-md-check` no modo servidor (sem corpo, lê do GitHub) e põe um botão na tela, com o texto aprovado junto com o mockup. A 008 acrescenta o modo `content` (enviado pelo plugin).
+- Escopo de `projects.manage` (decidido pelo Luigi, 2026-12-05): criar projeto exige a permissão no tenant inteiro. `GET /integrations/git/repositories` aceita `projects.manage` em qualquer escopo, para que um Tech Lead restrito a um projeto consiga escolher o repositório que vai vincular.
+- Arquivamento (decidido pelo Luigi, 2026-12-05): nome e chave do Jira continuam únicos por tenant, incluindo os projetos arquivados; a mensagem de conflito cita o projeto arquivado. Os repositórios de um projeto arquivado continuam vinculados; para vinculá-los a outro projeto, é preciso desvincular antes. Desarquivar (`archived: false`) é permitido e também aciona a sincronização do webhook do Jira.
+- Seções do `CLAUDE.md` (decidido pelo Luigi, 2026-12-05): contam só títulos de nível `##`, sem diferenciar maiúsculas; basta o título existir (a seção não precisa ter conteúdo).
+
+## Mudanças na execução
+
+Nenhuma muda o comportamento descrito acima; detalhes no Registro de `tasks.md`.
+
+- Os lookups sem tenant (`integration_by_github_installation`, `jira_integrations_connected`) ficaram no `DbClient`, que roda fora de `withTenant`, e não em `integrationsRepo`.
+- `POST /webhooks/github` e `GET /integrations/git/repositories` ficaram no módulo `projects`. Em `integrations`, criariam um ciclo entre os módulos.
+- O vínculo grava só `repository.linked`, com o status do `CLAUDE.md` no payload. `repository.claude_md_checked` fica para as mudanças seguintes (push ou revalidação).
+- Na tela, "GitHub não conectado" vem do 424 de `GET /integrations/git/repositories`, porque `GET /integrations` exige `integrations.manage`, que um Tech Lead não tem.
+- Os selos "CLAUDE.md válido" e "CLAUDE.md incompleto" têm a cor na borda e no ícone, não no texto: verde e âmbar sobre branco não têm o contraste mínimo de 4,5:1.
 
 ## Perguntas em aberto
 
 <!-- O agente NÃO deve implementar nada que dependa de um item desta lista. -->
 
-Nenhuma.
+Nenhuma. As seis perguntas levantadas antes do plano foram decididas pelo Luigi em 2026-12-05 (ver "Decisões registradas").

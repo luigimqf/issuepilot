@@ -10,7 +10,9 @@
 //   autorizou só o site beta, sem acesso ao acme), `fake-error` (fornecedor fora do ar já na troca do code).
 //   "Cancelado" é `error=access_denied` no callback e não chega ao adapter.
 // - GitHub: `fake-ok`, `fake-not-owner` (instalação não é do usuário), `fake-error`. "Pedido enviado" é
-//   `setup_action=request` e "instalação em uso" é decidido pela API com o banco.
+//   `setup_action=request` e "instalação em uso" é decidido pela API com o banco. Com `fake-ok`, a instalação
+//   ganha os repositórios de `FAKE_GITHUB_REPOSITORIES` (CLAUDE.md válido, ausente e incompleto); um push
+//   simulado usa os commits de `FAKE_GITHUB_COMMITS` no `after`.
 import { randomInt, randomUUID } from "node:crypto";
 import type {
   GitAuthProvider,
@@ -60,6 +62,66 @@ export const FAKE_JIRA_SECOND_SITE: IssueTrackerSite = {
 };
 export const FAKE_GITHUB_ACCOUNT = "acme";
 
+/**
+ * Commits conhecidos do fake de GitHub, para os testes mandarem no `after` de um push sem mexer no estado
+ * do fake (que vive no processo da API). `legacyValidClaudeMd`: `acme/legacy` com um CLAUDE.md válido.
+ */
+export const FAKE_GITHUB_COMMITS = {
+  legacyValidClaudeMd: "4c1a6d0e2b7f9a3c5e8d1b0f6a2c4e7d9b3f5a10",
+} as const;
+
+const CLAUDE_MD_SECTIONS = [
+  "Arquitetura e pastas",
+  "Padrões de código e nomenclatura",
+  "Bibliotecas aprovadas e proibidas",
+  "Como rodar testes, lint e build",
+  "Convenções de branch, commit e PR",
+  "Exemplos de referência",
+];
+const claudeMd = (sections: string[]) =>
+  ["# CLAUDE.md", "", ...sections.flatMap((s) => [`## ${s}`, "Conteúdo de exemplo.", ""])].join(
+    "\n",
+  );
+
+/**
+ * Repositórios que o fake semeia em toda instalação conectada com `fake-ok` (ids fixos; o branch padrão é
+ * `main`, com o commit `head`). `claudeMd` nulo = sem CLAUDE.md na raiz.
+ */
+export const FAKE_GITHUB_REPOSITORIES: ReadonlyArray<{
+  id: string;
+  fullName: string;
+  head: string;
+  claudeMd: string | null;
+}> = [
+  {
+    id: "1001",
+    fullName: "acme/payments",
+    head: "a001000000000000000000000000000000000001",
+    claudeMd: claudeMd(CLAUDE_MD_SECTIONS),
+  },
+  {
+    id: "1002",
+    fullName: "acme/legacy",
+    head: "a002000000000000000000000000000000000002",
+    claudeMd: null,
+  },
+  {
+    id: "1003",
+    fullName: "acme/web",
+    head: "a003000000000000000000000000000000000003",
+    claudeMd: claudeMd(CLAUDE_MD_SECTIONS.slice(0, -1)),
+  },
+  {
+    id: "1004",
+    fullName: "acme/checkout",
+    head: "a004000000000000000000000000000000000004",
+    claudeMd: claudeMd(CLAUDE_MD_SECTIONS),
+  },
+];
+
+/** Arquivos do fake: `<dono/nome>@<ref>:<caminho>` (o ref pode ser o nome do branch ou o sha do commit). */
+const fileKey = (repo: string, ref: string, path: string) => `${repo}@${ref}:${path}`;
+
 export const FAKE_JIRA_STATUSES: TrackerStatus[] = [
   { id: "10000", name: "A fazer", category: "todo" },
   { id: "10001", name: "Em análise", category: "in_progress" },
@@ -100,6 +162,8 @@ export class FakeIntegrationsState {
   readonly installations = new Map<string, { accountLogin: string; uninstalled: boolean }>();
   readonly repositories = new Map<string, GitRepository[]>();
   readonly files = new Map<string, GitFile>();
+  /** Commit atual de cada branch: `<dono/nome>@<branch>` → sha. */
+  readonly branchHeads = new Map<string, string>();
   readonly branches = new Set<string>();
   readonly pullRequests = new Map<string, PullRequest & { reviews: ReviewStatus[] }>();
   readonly reviewComments = new Map<string, ReviewComment[]>();
@@ -115,6 +179,43 @@ export class FakeIntegrationsState {
 
   webhooksFor(siteId: string): FakeWebhook[] {
     return this.webhooks.filter((w) => w.siteId === siteId);
+  }
+
+  /** Grava um arquivo num ref (branch ou commit). */
+  setFile(repo: string, ref: string, path: string, content: string): void {
+    this.files.set(fileKey(repo, ref, path), {
+      path,
+      ref,
+      content,
+      sha: `blob-${repo}-${ref}-${path}`,
+    });
+  }
+
+  /** Semeia os repositórios fixos numa instalação (só na primeira vez: os testes podem mudar o estado). */
+  seedInstallationRepositories(installationId: string): void {
+    if (this.repositories.has(installationId)) return;
+    this.repositories.set(
+      installationId,
+      FAKE_GITHUB_REPOSITORIES.map((r) => ({
+        id: r.id,
+        fullName: r.fullName,
+        defaultBranch: "main",
+        private: true,
+      })),
+    );
+    for (const repo of FAKE_GITHUB_REPOSITORIES) {
+      this.branchHeads.set(`${repo.fullName}@main`, repo.head);
+      if (repo.claudeMd !== null) {
+        this.setFile(repo.fullName, "main", "CLAUDE.md", repo.claudeMd);
+        this.setFile(repo.fullName, repo.head, "CLAUDE.md", repo.claudeMd);
+      }
+    }
+    this.setFile(
+      "acme/legacy",
+      FAKE_GITHUB_COMMITS.legacyValidClaudeMd,
+      "CLAUDE.md",
+      claudeMd(CLAUDE_MD_SECTIONS),
+    );
   }
 }
 
@@ -351,6 +452,7 @@ export class FakeGitAuthProvider implements GitAuthProvider {
         uninstalled: false,
       });
     }
+    this.state.seedInstallationRepositories(installationId);
   }
 
   async getInstallation(installationId: string): Promise<GitInstallation> {
@@ -416,7 +518,15 @@ export class FakeGitProvider implements GitProvider {
   async getFile(repo: string, path: string, ref: string): Promise<GitFile | null> {
     this.guard();
     this.repo(repo);
-    return this.state.files.get(`${repo}@${ref}:${path}`) ?? null;
+    return this.state.files.get(fileKey(repo, ref, path)) ?? null;
+  }
+
+  async getBranchHead(repo: string, branch: string): Promise<string> {
+    this.guard();
+    this.repo(repo);
+    const sha = this.state.branchHeads.get(`${repo}@${branch}`);
+    if (!sha) throw new IntegrationError("not_found", "Branch não encontrado.");
+    return sha;
   }
 
   async createBranch(repo: string, input: { name: string; fromRef: string }): Promise<void> {

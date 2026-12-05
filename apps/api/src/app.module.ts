@@ -6,6 +6,7 @@ import { ConfigHealthModule } from "./modules/config-health/config-health.module
 import { IdentityModule } from "./modules/identity/identity.module.js";
 import { IntegrationsModule } from "./modules/integrations/integrations.module.js";
 import { KnowledgeModule } from "./modules/knowledge/knowledge.module.js";
+import { ProjectsModule } from "./modules/projects/projects.module.js";
 import { RulesModule } from "./modules/rules/rules.module.js";
 import { SpecsModule } from "./modules/specs/specs.module.js";
 import { WorkflowModule } from "./modules/workflow/workflow.module.js";
@@ -20,6 +21,7 @@ export class AppModule {
         InfraModule.register(overrides),
         HealthModule,
         IdentityModule,
+        ProjectsModule,
         WorkflowModule,
         SpecsModule,
         RulesModule,

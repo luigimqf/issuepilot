@@ -219,12 +219,13 @@ Token opaco do plugin/MCP server (ADR-0005). Códigos de device flow são efême
 |---|---|---|---|
 | id | uuid | sim | |
 | tenant_id | uuid | sim | FK |
-| name | text | sim | único por tenant |
-| issue_tracker_project_key | text | não | ex. `PAG` no Jira; único por tenant |
+| name | text | sim | único por tenant (sensível a maiúsculas), contando os arquivados |
+| issue_tracker_project_key | text | não | ex. `PAG` no Jira; único por tenant, contando os arquivados |
 | archived_at | timestamptz | não | |
 | created_at, updated_at | timestamptz | sim | UTC |
 
-**Exclusão:** lógica (`archived_at`).
+**Exclusão:** lógica (`archived_at`); desarquivar limpa o campo. Arquivar não desvincula repositórios (feature 003).
+**Webhook do Jira:** o filtro usa as chaves dos projetos não arquivados; criar, mudar a chave, arquivar ou desarquivar aciona a sincronização (feature 003).
 **Quem pode ler/escrever:** quem tem atribuição no tenant ou no projeto lê; `projects.manage` escreve.
 
 ### ProjectProfile (`project_profiles`)
@@ -256,12 +257,16 @@ Token opaco do plugin/MCP server (ADR-0005). Códigos de device flow são efême
 | full_name | text | sim | ex. `acme/payments`; único por tenant |
 | default_branch | text | sim | |
 | claude_md_status | claude_md_status | sim | padrão `unknown` |
-| claude_md_commit_sha | text | não | commit em que foi validado |
-| claude_md_missing_sections | text[] | não | |
+| claude_md_commit_sha | text | não | commit em que foi validado: o commit atual do branch padrão (vínculo e revalidação sob demanda) ou o `after` do push |
+| claude_md_missing_sections | text[] | sim | padrão `{}`; seções obrigatórias faltando (D11), na ordem do template; vazio quando `missing`, `valid` ou `unknown` |
 | claude_md_checked_at | timestamptz | não | revalidado por webhook de push no branch padrão e sob demanda |
 | created_at, updated_at | timestamptz | sim | UTC |
 
-**Índices:** `(tenant_id, provider, external_id)` único.
+**Índices:** `(tenant_id, provider, external_id)` único; `(tenant_id, full_name)` único.
+**FK:** `(tenant_id, project_id)` → `projects`.
+**Exclusão:** física (gera `repository.unlinked`).
+**Quem pode ler/escrever:** quem enxerga o projeto lê; `projects.manage` (tenant inteiro ou no projeto) vincula e desvincula; quem enxerga o projeto pode pedir a revalidação do `CLAUDE.md`.
+**Regra:** o push atualiza também `default_branch` e `full_name` (branch padrão trocado, repositório renomeado).
 
 ### Integration (`integrations`)
 
@@ -287,8 +292,9 @@ Token opaco do plugin/MCP server (ADR-0005). Códigos de device flow são efême
 
 **Índices:** `(tenant_id, kind)` único (uma integração por tipo no MVP); `(provider, external_account_id)` único **entre tenants** onde `provider = 'github'` e `status <> 'disconnected'` (uma instalação roteia para um só tenant).
 **Quem pode ler/escrever:** leitura (sem credenciais, `GET /integrations`): qualquer usuário do tenant (a tela de Mapeamento de status precisa saber se o Jira está conectado); conectar, testar e desconectar: `integrations.manage`. A API nunca devolve `encrypted_credentials`.
-**Lookup sem tenant (ADR-0008):** o webhook do GitHub chega sem tenant; a função `SECURITY DEFINER` `integration_by_github_installation(installation_id)` devolve só `(tenant_id, integration_id)` de integração não desconectada, com policy própria (padrão de `security_definer_lookup`). Criada na feature 009.
+**Lookup sem tenant (ADR-0008):** o webhook do GitHub chega sem tenant; a função `SECURITY DEFINER` `integration_by_github_installation(installation_id)` devolve só `(tenant_id, integration_id)` de integração não desconectada, com policy própria (padrão de `security_definer_lookup`). Criada na feature 003 (recebimento do `push`).
 **Renovação de webhooks sem tenant:** o worker acha as integrações do Jira a renovar com a função `SECURITY DEFINER` `jira_webhooks_due_for_refresh(before)`, que devolve só `(tenant_id, integration_id)` (feature 002).
+**Reconciliação do webhook do Jira sem tenant:** o job diário `jira.webhooks.reconcile` acha as integrações com a função `SECURITY DEFINER` `jira_integrations_connected()`, que devolve só `(tenant_id, integration_id)` das integrações Jira `connected` (feature 003).
 
 ### TenantDataKey (`tenant_data_keys`)
 
@@ -591,7 +597,7 @@ Log imutável de tudo o que acontece. Alimenta a auditoria e o analytics futuro.
 | actor_type | actor_type | sim | |
 | actor_id | text | não | `users.id`, nome do agente ou do provedor |
 | on_behalf_of_user_id | uuid | não | quando `actor_type = agent`: dev que executou (header `X-Issue-Pilot-Agent`) |
-| event_type | text | sim | ex. `issue.transitioned`, `spec.version_created`, `checkpoint.approved`, `feedback.submitted`, `gate.recorded`, `override.requested`, `override.decided`, `scope_change.decided`, `tenant.settings_updated`, `rule.version_created`, `role.assigned`, `integration.connected`, `cli_token.issued` |
+| event_type | text | sim | ex. `issue.transitioned`, `spec.version_created`, `checkpoint.approved`, `feedback.submitted`, `gate.recorded`, `override.requested`, `override.decided`, `scope_change.decided`, `tenant.settings_updated`, `rule.version_created`, `role.assigned`, `integration.connected`, `cli_token.issued`, `project.created`, `project.updated`, `project.archived`, `project.unarchived`, `repository.linked`, `repository.unlinked`, `repository.claude_md_checked` (só quando status ou seções faltando mudam) |
 | from_state | issue_state | não | em transições |
 | to_state | issue_state | não | em transições |
 | spec_version | int | não | |
@@ -674,7 +680,9 @@ Avisos de consistência calculados no worker (ADR-0007) e exibidos na saúde da 
 | received_at | timestamptz | sim | UTC |
 | processed_at | timestamptz | não | UTC |
 
-**Retenção:** 30 dias (job diário apaga entregas mais antigas).
+**Retenção:** 30 dias (job diário apaga entregas mais antigas; chega com a feature 009).
+**Feature 003:** a tabela nasce aqui e grava só as entregas processadas (push no branch padrão de repositório vinculado); a 009 passa a gravar os demais eventos.
+**Reentrega:** o único `(tenant_id, provider, delivery_id)` barra a repetição de entrega `processed`. Entrega `failed`, ou `received` há mais de 5 minutos (processo interrompido), é retomada pela reentrega do fornecedor (mesmo `delivery_id`): a linha volta a `received` (com `received_at` da reentrega) e é processada de novo.
 
 ## Regras de integridade entre entidades
 

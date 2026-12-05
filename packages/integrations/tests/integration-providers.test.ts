@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   createIntegrationProviders,
+  FAKE_GITHUB_COMMITS,
   FAKE_JIRA_SECOND_SITE,
   FAKE_JIRA_SITE,
   FakeIntegrations,
@@ -146,6 +147,12 @@ function describeGitProviderContract(
       expect(await provider.getFile(repo, "nao-existe.md", "main")).toBeNull();
     });
 
+    it("lê o commit atual do branch; branch ausente é not_found", async () => {
+      const { provider, repo } = setup();
+      expect(await provider.getBranchHead(repo, "main")).toMatch(/^[0-9a-f]{40}$/);
+      await rejectsWith(provider.getBranchHead(repo, "nao-existe"), "not_found");
+    });
+
     it("cria branch, abre PR em rascunho e marca pronto para revisão", async () => {
       const { provider, repo } = setup();
       await provider.createBranch(repo, { name: "ip/PAG-1", fromRef: "main" });
@@ -181,7 +188,66 @@ describeGitProviderContract("fake", () => {
   fake.state.repositories.set("123", [
     { id: "1", fullName: "acme/pagamentos", defaultBranch: "main", private: true },
   ]);
+  fake.state.branchHeads.set("acme/pagamentos@main", "d".repeat(40));
   return { provider: fake.git.create({ installationId: "123" }), repo: "acme/pagamentos" };
+});
+
+/** Seções obrigatórias do CLAUDE.md (D11); a regra em si é testada no domínio. */
+const SECTIONS = [
+  "Arquitetura e pastas",
+  "Padrões de código e nomenclatura",
+  "Bibliotecas aprovadas e proibidas",
+  "Como rodar testes, lint e build",
+  "Convenções de branch, commit e PR",
+  "Exemplos de referência",
+];
+
+describe("fake do GitHub: repositórios semeados na instalação", () => {
+  it("fake-ok semeia os repositórios fixos com CLAUDE.md válido, ausente e incompleto", async () => {
+    const fake = newFake();
+    await fake.gitAuth.verifyInstallationOwner("fake-ok", "77");
+    const git = fake.git.create({ installationId: "77" });
+    const repos = await git.listRepositories();
+    expect(repos.map((r) => r.fullName)).toEqual([
+      "acme/payments",
+      "acme/legacy",
+      "acme/web",
+      "acme/checkout",
+    ]);
+    const claudeMd = async (repo: string) => {
+      const head = await git.getBranchHead(repo, "main");
+      return (await git.getFile(repo, "CLAUDE.md", head))?.content ?? null;
+    };
+    for (const repo of ["acme/payments", "acme/checkout"]) {
+      const content = await claudeMd(repo);
+      for (const section of SECTIONS) expect(content).toContain(`## ${section}`);
+    }
+    expect(await claudeMd("acme/legacy")).toBeNull();
+    const web = await claudeMd("acme/web");
+    for (const section of SECTIONS.slice(0, -1)) expect(web).toContain(`## ${section}`);
+    expect(web).not.toContain("## Exemplos de referência");
+    // O mesmo conteúdo pelo nome do branch.
+    expect((await git.getFile("acme/payments", "CLAUDE.md", "main"))?.content).toBe(
+      await claudeMd("acme/payments"),
+    );
+  });
+
+  it("o commit conhecido de acme/legacy traz um CLAUDE.md válido", async () => {
+    const fake = newFake();
+    await fake.gitAuth.verifyInstallationOwner("fake-ok", "78");
+    const file = await fake.git
+      .create({ installationId: "78" })
+      .getFile("acme/legacy", "CLAUDE.md", FAKE_GITHUB_COMMITS.legacyValidClaudeMd);
+    for (const section of SECTIONS) expect(file?.content).toContain(`## ${section}`);
+  });
+
+  it("reinstalar não apaga o que o teste mudou no estado", async () => {
+    const fake = newFake();
+    await fake.gitAuth.verifyInstallationOwner("fake-ok", "79");
+    fake.state.repositories.get("79")!.pop();
+    await fake.gitAuth.verifyInstallationOwner("fake-ok", "79");
+    expect(fake.state.repositories.get("79")).toHaveLength(3);
+  });
 });
 
 describe("fake do Jira: cenários de conexão", () => {

@@ -15,6 +15,15 @@ if (!redisUrl) throw new Error("Variável REDIS_URL não definida (veja .env.exa
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("Variável DATABASE_URL não definida (veja .env.example).");
 
+// Mesma base da API (apps/api/src/config.ts): a URL do webhook do Jira precisa ser idêntica. Sem ela, a
+// reconciliação apagaria o webhook e registraria uma URL relativa.
+const webhookBaseUrl = (process.env.WEBHOOK_BASE_URL || process.env.API_URL || "").replace(
+  /\/+$/,
+  "",
+);
+if (!webhookBaseUrl)
+  throw new Error("Variável API_URL (ou WEBHOOK_BASE_URL) não definida (veja .env.example).");
+
 // BullMQ exige maxRetriesPerRequest: null nas conexões dos workers.
 const connection = new Redis(redisUrl, { maxRetriesPerRequest: null });
 await connection.ping();
@@ -28,6 +37,7 @@ const queues = createQueues({
   providers: createIntegrationProviders(process.env),
   vault: new CredentialVault(new LazyMasterKeyProvider(masterKey)),
   redis: connection,
+  webhookBaseUrl,
 });
 
 for (const { name, schedulers = [] } of queues) {

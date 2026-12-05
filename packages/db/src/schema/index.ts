@@ -2,3 +2,5 @@
 export * from "./events.js";
 export * from "./identity.js";
 export * from "./integrations.js";
+export * from "./projects.js";
+export * from "./webhooks.js";

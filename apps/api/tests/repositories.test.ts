@@ -1,0 +1,381 @@
+// T15/T16: repositórios vinculados e checagem do CLAUDE.md (RF-004).
+import {
+  claudeMdCheckSchema,
+  PROJECT_MESSAGES,
+  repositoryListSchema,
+  repositorySchema,
+} from "@issue-pilot/contracts";
+import { integrationsRepo } from "@issue-pilot/db";
+import {
+  FAKE_GITHUB_REPOSITORIES,
+  IntegrationError,
+  type GitProvider,
+} from "@issue-pilot/integrations";
+import { uuidv7 } from "uuidv7";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  call,
+  createTestApp,
+  eventsOf,
+  oauthCallback,
+  seedTenant,
+  startOAuth,
+  type SeededTenant,
+  type TestApp,
+} from "./helpers.js";
+
+let t: TestApp;
+beforeAll(async () => {
+  t = await createTestApp();
+});
+afterAll(() => t.close());
+
+const repoId = (fullName: string) =>
+  FAKE_GITHUB_REPOSITORIES.find((r) => r.fullName === fullName)!.id;
+
+const newTenant = () =>
+  seedTenant(t.db, {
+    name: "Acme",
+    projects: ["Pagamentos", "CRM"],
+    users: {
+      admin: { roles: [{ roleKey: "tenant_admin" }] },
+      dev: { roles: [{ roleKey: "developer" }] },
+      devPag: { roles: [{ roleKey: "developer", project: "Pagamentos" }] },
+      leadPag: { roles: [{ roleKey: "tech_lead", project: "Pagamentos" }] },
+    },
+  });
+
+/** Conecta o GitHub (fake-ok) e devolve o id da instalação. */
+async function connectGithub(tenant: SeededTenant): Promise<string> {
+  const started = await startOAuth(t.baseUrl, tenant.users.admin!.token, "github");
+  const params = Object.fromEntries(started.url.searchParams);
+  const back = await oauthCallback(t.baseUrl, "github", params, started.cookie);
+  expect(back.status).toBe(302);
+  return params.installation_id!;
+}
+
+const link = (
+  tenant: SeededTenant,
+  project: string,
+  fullName: string,
+  token = tenant.users.admin!.token,
+) =>
+  call(t.baseUrl, "POST", `/projects/${tenant.projects[project]}/repositories`, {
+    token,
+    body: { externalId: repoId(fullName) },
+  });
+
+const linkOk = async (tenant: SeededTenant, project: string, fullName: string) => {
+  const res = await link(tenant, project, fullName);
+  expect(res.status).toBe(201);
+  return repositorySchema.parse(res.body);
+};
+
+const available = (tenant: SeededTenant, token = tenant.users.admin!.token, query = "") =>
+  call<{ data: Array<{ externalId: string; fullName: string; linkedProjectId: string | null }> }>(
+    t.baseUrl,
+    "GET",
+    `/integrations/git/repositories${query}`,
+    { token },
+  );
+
+/** Faz o GitHub fake falhar com `code` em toda chamada. */
+function githubFails(code: "unavailable" | "revoked") {
+  const original = t.integrations.git.create;
+  return vi.spyOn(t.integrations.git, "create").mockImplementation((connection) => {
+    const git: GitProvider = original(connection);
+    const fail = async () => {
+      throw new IntegrationError(code, "falha simulada");
+    };
+    return { ...git, listRepositories: fail, getFile: fail, getBranchHead: fail };
+  });
+}
+
+describe("POST /projects/{id}/repositories", () => {
+  it("vincula com os três status do CLAUDE.md, lidos no commit do branch padrão", async () => {
+    const tenant = await newTenant();
+    await connectGithub(tenant);
+    const payments = await linkOk(tenant, "Pagamentos", "acme/payments");
+    expect(payments).toMatchObject({
+      projectId: tenant.projects.Pagamentos,
+      provider: "github",
+      fullName: "acme/payments",
+      defaultBranch: "main",
+      claudeMd: {
+        status: "valid",
+        missingSections: [],
+        commitSha: FAKE_GITHUB_REPOSITORIES[0]!.head,
+      },
+    });
+    expect(payments.claudeMd.checkedAt).toBeTruthy();
+    expect((await linkOk(tenant, "Pagamentos", "acme/legacy")).claudeMd).toMatchObject({
+      status: "missing",
+      missingSections: [],
+    });
+    expect((await linkOk(tenant, "CRM", "acme/web")).claudeMd).toMatchObject({
+      status: "invalid",
+      missingSections: ["Exemplos de referência"],
+    });
+    const events = await eventsOf(t.db, tenant.id, "repository.linked");
+    expect(events.map((e) => e.payload)).toContainEqual(
+      expect.objectContaining({ repositoryId: payments.id, projectId: tenant.projects.Pagamentos }),
+    );
+  });
+
+  it("aparece no projeto (GET /projects/{id} e /repositories)", async () => {
+    const tenant = await newTenant();
+    await connectGithub(tenant);
+    const repo = await linkOk(tenant, "Pagamentos", "acme/payments");
+    const listed = await call(
+      t.baseUrl,
+      "GET",
+      `/projects/${tenant.projects.Pagamentos}/repositories`,
+      {
+        token: tenant.users.devPag!.token,
+      },
+    );
+    expect(listed.status).toBe(200);
+    expect(repositoryListSchema.parse(listed.body).data!.map((r) => r.id)).toEqual([repo.id]);
+    const project = await call<{ repositories: Array<{ id: string }> }>(
+      t.baseUrl,
+      "GET",
+      `/projects/${tenant.projects.Pagamentos}`,
+      { token: tenant.users.admin!.token },
+    );
+    expect(project.body.repositories.map((r) => r.id)).toEqual([repo.id]);
+    const hidden = await call(t.baseUrl, "GET", `/projects/${tenant.projects.CRM}/repositories`, {
+      token: tenant.users.devPag!.token,
+    });
+    expect(hidden.status).toBe(404);
+  });
+
+  it("já vinculado a outro projeto → 409 citando o projeto", async () => {
+    const tenant = await newTenant();
+    await connectGithub(tenant);
+    await linkOk(tenant, "Pagamentos", "acme/payments");
+    expect(await link(tenant, "CRM", "acme/payments")).toMatchObject({
+      status: 409,
+      body: { code: "CONFLICT", message: PROJECT_MESSAGES.alreadyLinked("Pagamentos") },
+    });
+  });
+
+  it("fora da instalação → 404", async () => {
+    const tenant = await newTenant();
+    await connectGithub(tenant);
+    const res = await call(
+      t.baseUrl,
+      "POST",
+      `/projects/${tenant.projects.Pagamentos}/repositories`,
+      {
+        token: tenant.users.admin!.token,
+        body: { externalId: "999999" },
+      },
+    );
+    expect(res).toMatchObject({
+      status: 404,
+      body: { code: "NOT_FOUND", message: PROJECT_MESSAGES.repositoryNotFound },
+    });
+  });
+
+  it("GitHub não conectado → 424 com o texto da spec; revogado e fora do ar → textos da 002", async () => {
+    const tenant = await newTenant();
+    expect(await link(tenant, "Pagamentos", "acme/payments")).toMatchObject({
+      status: 424,
+      body: { code: "INTEGRATION_UNAVAILABLE", message: PROJECT_MESSAGES.githubNotConnected },
+    });
+    await connectGithub(tenant);
+    for (const [code, message] of [
+      ["revoked", "Não foi possível acessar o GitHub. Reconecte a integração."],
+      ["unavailable", "O GitHub não respondeu. Tente de novo em alguns minutos."],
+    ] as const) {
+      const spy = githubFails(code);
+      try {
+        expect(await link(tenant, "Pagamentos", "acme/payments")).toMatchObject({
+          status: 424,
+          body: { code: "INTEGRATION_UNAVAILABLE", message },
+        });
+      } finally {
+        spy.mockRestore();
+      }
+    }
+  });
+
+  it("Tech Lead restrito vincula no próprio projeto; no alheio → 404; Developer → 403", async () => {
+    const tenant = await newTenant();
+    await connectGithub(tenant);
+    expect(
+      (await link(tenant, "Pagamentos", "acme/payments", tenant.users.leadPag!.token)).status,
+    ).toBe(201);
+    expect((await link(tenant, "CRM", "acme/web", tenant.users.leadPag!.token)).status).toBe(404);
+    expect(await link(tenant, "Pagamentos", "acme/web", tenant.users.devPag!.token)).toMatchObject({
+      status: 403,
+      body: { code: "FORBIDDEN" },
+    });
+  });
+
+  it("projeto inexistente → 404", async () => {
+    const tenant = await newTenant();
+    await connectGithub(tenant);
+    const res = await call(t.baseUrl, "POST", `/projects/${uuidv7()}/repositories`, {
+      token: tenant.users.admin!.token,
+      body: { externalId: repoId("acme/payments") },
+    });
+    expect(res.status).toBe(404);
+  });
+});
+
+describe("GET /integrations/git/repositories", () => {
+  it("lista com linkedProjectId e filtra por q", async () => {
+    const tenant = await newTenant();
+    await connectGithub(tenant);
+    await linkOk(tenant, "Pagamentos", "acme/payments");
+    const res = await available(tenant);
+    expect(res.status).toBe(200);
+    expect(res.body.data).toContainEqual({
+      externalId: repoId("acme/payments"),
+      fullName: "acme/payments",
+      defaultBranch: "main",
+      linkedProjectId: tenant.projects.Pagamentos,
+    });
+    expect(res.body.data.find((r) => r.fullName === "acme/web")!.linkedProjectId).toBeNull();
+    const filtered = await available(tenant, tenant.users.admin!.token, "?q=LEG");
+    expect(filtered.body.data.map((r) => r.fullName)).toEqual(["acme/legacy"]);
+  });
+
+  it("Tech Lead restrito lista; Developer → 403; sem GitHub → 424", async () => {
+    const tenant = await newTenant();
+    expect(await available(tenant)).toMatchObject({
+      status: 424,
+      body: { message: PROJECT_MESSAGES.githubNotConnected },
+    });
+    await connectGithub(tenant);
+    expect((await available(tenant, tenant.users.leadPag!.token)).status).toBe(200);
+    expect(await available(tenant, tenant.users.dev!.token)).toMatchObject({
+      status: 403,
+      body: { code: "FORBIDDEN" },
+    });
+  });
+});
+
+describe("DELETE /repositories/{id}", () => {
+  it("desvincula com repository.unlinked; segunda vez → 404", async () => {
+    const tenant = await newTenant();
+    await connectGithub(tenant);
+    const repo = await linkOk(tenant, "Pagamentos", "acme/payments");
+    const del = () =>
+      call(t.baseUrl, "DELETE", `/repositories/${repo.id}`, { token: tenant.users.leadPag!.token });
+    expect((await del()).status).toBe(204);
+    expect((await del()).status).toBe(404);
+    const events = await eventsOf(t.db, tenant.id, "repository.unlinked");
+    expect(events.map((e) => e.payload)).toContainEqual(
+      expect.objectContaining({ repositoryId: repo.id }),
+    );
+    // Pode ser vinculado de novo, em outro projeto.
+    expect((await link(tenant, "CRM", "acme/payments")).status).toBe(201);
+  });
+
+  it("sem acesso ao projeto → 404; Developer com acesso → 403; outro tenant → 404", async () => {
+    const tenant = await newTenant();
+    const other = await newTenant();
+    await connectGithub(tenant);
+    const crm = await linkOk(tenant, "CRM", "acme/web");
+    const pag = await linkOk(tenant, "Pagamentos", "acme/payments");
+    expect(
+      (
+        await call(t.baseUrl, "DELETE", `/repositories/${crm.id}`, {
+          token: tenant.users.leadPag!.token,
+        })
+      ).status,
+    ).toBe(404);
+    expect(
+      await call(t.baseUrl, "DELETE", `/repositories/${pag.id}`, {
+        token: tenant.users.devPag!.token,
+      }),
+    ).toMatchObject({ status: 403, body: { code: "FORBIDDEN" } });
+    expect(
+      (
+        await call(t.baseUrl, "DELETE", `/repositories/${pag.id}`, {
+          token: other.users.admin!.token,
+        })
+      ).status,
+    ).toBe(404);
+  });
+});
+
+describe("POST /repositories/{id}/claude-md-check (T16)", () => {
+  const check = (repositoryId: string, token: string, body?: unknown) =>
+    call(t.baseUrl, "POST", `/repositories/${repositoryId}/claude-md-check`, { token, body });
+
+  it("o arquivo muda no GitHub: atualiza status, commit e data e grava o evento", async () => {
+    const tenant = await newTenant();
+    await connectGithub(tenant);
+    const repo = await linkOk(tenant, "Pagamentos", "acme/legacy");
+    const newHead = "b".repeat(40);
+    const state = t.integrations.state;
+    const previousHead = state.branchHeads.get("acme/legacy@main")!;
+    const valid = state.files.get(`acme/payments@main:CLAUDE.md`)!.content;
+    state.branchHeads.set("acme/legacy@main", newHead);
+    state.setFile("acme/legacy", newHead, "CLAUDE.md", valid);
+    try {
+      const res = await check(repo.id, tenant.users.devPag!.token);
+      expect(res.status).toBe(200);
+      const result = claudeMdCheckSchema.parse(res.body);
+      expect(result).toMatchObject({ status: "valid", missingSections: [], commitSha: newHead });
+      expect(new Date(result.checkedAt!).getTime()).toBeGreaterThanOrEqual(
+        new Date(repo.claudeMd.checkedAt!).getTime(),
+      );
+      const events = await eventsOf(t.db, tenant.id, "repository.claude_md_checked");
+      expect(events.map((e) => e.payload)).toContainEqual(
+        expect.objectContaining({ repositoryId: repo.id, status: "valid" }),
+      );
+    } finally {
+      state.branchHeads.set("acme/legacy@main", previousHead);
+    }
+  });
+
+  it("sem mudança: não grava evento", async () => {
+    const tenant = await newTenant();
+    await connectGithub(tenant);
+    const repo = await linkOk(tenant, "Pagamentos", "acme/web");
+    const res = await check(repo.id, tenant.users.admin!.token);
+    expect(res.body).toMatchObject({
+      status: "invalid",
+      missingSections: ["Exemplos de referência"],
+    });
+    expect(await eventsOf(t.db, tenant.id, "repository.claude_md_checked")).toHaveLength(0);
+  });
+
+  it("corpo com content ou commitSha → 400; sem acesso → 404; GitHub fora → 424", async () => {
+    const tenant = await newTenant();
+    await connectGithub(tenant);
+    const crm = await linkOk(tenant, "CRM", "acme/web");
+    expect(
+      await check(crm.id, tenant.users.admin!.token, { content: "# x", commitSha: "abc" }),
+    ).toMatchObject({
+      status: 400,
+      body: { code: "VALIDATION_ERROR", message: PROJECT_MESSAGES.claudeMdContentNotSupported },
+    });
+    expect((await check(crm.id, tenant.users.devPag!.token)).status).toBe(404);
+    expect((await check(uuidv7(), tenant.users.admin!.token)).status).toBe(404);
+    const spy = githubFails("unavailable");
+    try {
+      expect((await check(crm.id, tenant.users.admin!.token)).status).toBe(424);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("GitHub desconectado → 424 com o texto de conectar", async () => {
+    const tenant = await newTenant();
+    await connectGithub(tenant);
+    const repo = await linkOk(tenant, "Pagamentos", "acme/payments");
+    await t.db.withTenant(tenant.id, async (tx) => {
+      const github = await integrationsRepo.findIntegrationByProvider(tx, "github");
+      await integrationsRepo.updateIntegration(tx, github!.id, { status: "disconnected" });
+    });
+    expect(await check(repo.id, tenant.users.admin!.token)).toMatchObject({
+      status: 424,
+      body: { message: PROJECT_MESSAGES.githubNotConnected },
+    });
+  });
+});

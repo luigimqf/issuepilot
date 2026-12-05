@@ -1,6 +1,5 @@
 # language: pt
 # Fonte: specs/product.md (RF-003) e specs/features/001-tenancy-rbac/spec.md.
-# "Convidar com papel restrito a projeto" depende da lista de projetos (feature 003) na tela.
 # "Desativar usuário revoga tokens de CLI" depende dos tokens de CLI (feature 007) e a parte do
 # /issue-pilot:list de "Admin informa a conta do Jira" depende da feature 010: ficam pendentes até lá.
 
@@ -12,8 +11,6 @@ Funcionalidade: Usuários, convites e papéis
   Contexto:
     Dado o tenant "Acme" com um projeto "Pagamentos"
 
-  # A UI só oferece "Tenant inteiro" até a API de projetos (feature 003); a regra é coberta pela API.
-  @depende-003 @fixme
   Cenário: Convidar com papel restrito a projeto
     Dado que sou Tenant Admin
     Quando convido "ana@acme.com" como Developer no projeto "Pagamentos"

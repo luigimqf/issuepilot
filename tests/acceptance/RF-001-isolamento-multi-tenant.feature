@@ -1,6 +1,6 @@
 # language: pt
 # Fonte: specs/product.md (RF-001) e specs/features/001-tenancy-rbac/spec.md.
-# Os cenários de projetos dependem da API de projetos (feature 003) e ficam pendentes até lá.
+# Os cenários de projetos usam a API de projetos (feature 003).
 
 Funcionalidade: Isolamento multi-tenant
   Como Tenant Admin
@@ -20,13 +20,11 @@ Funcionalidade: Isolamento multi-tenant
     Quando faço PATCH /users/{id} de um usuário de "Globex"
     Então recebo 404 com code "NOT_FOUND"
 
-  @depende-003 @fixme
   Cenário: Usuário só vê projetos do próprio tenant
     Dado que estou autenticado como Tenant Admin de "Acme"
     Quando listo os projetos
     Então vejo apenas o projeto de "Acme"
 
-  @depende-003 @fixme
   Cenário: Projeto de outro tenant pelo id
     Dado que estou autenticado como Tenant Admin de "Acme"
     Quando peço o projeto de "Globex" pelo id
@@ -49,6 +47,8 @@ Funcionalidade: Isolamento multi-tenant
       | role_assignments |
       | invitations      |
       | projects         |
+      | repositories     |
+      | webhook_deliveries |
       | domain_events    |
 
   Cenário: Evento de auditoria é imutável

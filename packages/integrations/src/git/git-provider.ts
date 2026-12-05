@@ -45,6 +45,8 @@ export interface GitProvider {
   listRepositories(): Promise<GitRepository[]>;
   /** Conteúdo de um arquivo; `null` se não existe nesse ref. */
   getFile(repo: string, path: string, ref: string): Promise<GitFile | null>;
+  /** Sha do commit atual de um branch; branch ausente → `not_found`. */
+  getBranchHead(repo: string, branch: string): Promise<string>;
   createBranch(repo: string, input: { name: string; fromRef: string }): Promise<void>;
   openPullRequest(
     repo: string,

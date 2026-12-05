@@ -1,6 +1,6 @@
 # language: pt
 # Fonte: specs/product.md (RF-006) e specs/features/002-integracoes/spec.md.
-# O seletor de projeto da tela chega com a feature 003; o cenário por projeto usa a API.
+# O cenário por projeto usa a API; o seletor de escopo da tela (feature 003) é coberto em tests/e2e/mapeamento-projeto.spec.ts.
 
 Funcionalidade: Mapeamento de status
   Como PO

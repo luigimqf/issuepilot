@@ -235,3 +235,27 @@ export function credentialStore(db: Pick<DbClient, "withTenant">) {
     dataKeys: tenantDataKeyStore,
   };
 }
+
+/**
+ * Persistência do webhook do Jira no formato que `syncJiraWebhook` (@issue-pilot/integrations) espera
+ * (`JiraWebhookStore`): a API e o worker sincronizam pelo mesmo caminho.
+ */
+export function jiraWebhookStore(db: Pick<DbClient, "withTenant">) {
+  return {
+    findJiraIntegration: (tenantId: string) =>
+      db.withTenant(tenantId, (tx) => findIntegrationByProvider(tx, "jira")),
+    readForSync: (tenantId: string, integrationId: string) =>
+      db.withTenant(tenantId, async (tx) => ({
+        integration: await findIntegration(tx, integrationId),
+        keys: await listMappedIssueTrackerProjectKeys(tx),
+      })),
+    saveWebhook: async (
+      tenantId: string,
+      integrationId: string,
+      values: Pick<IntegrationRow, "webhookExternalIds" | "webhookJql" | "webhookExpiresAt">,
+    ): Promise<boolean> =>
+      (await db.withTenant(tenantId, (tx) =>
+        updateActiveIntegration(tx, integrationId, values),
+      )) !== null,
+  };
+}
