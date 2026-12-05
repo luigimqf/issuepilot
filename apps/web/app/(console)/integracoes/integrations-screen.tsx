@@ -59,6 +59,18 @@ function outcomeMessage(
         tone: "warning",
         text: "Sua conta do Jira tem acesso a mais de um site. Remova o acesso do issue-pilot aos outros sites em id.atlassian.com e conecte de novo.",
       };
+    // {site}: o mesmo rótulo "Site" do card, da integração Jira carregada (em `outro_site`, o site conectado;
+    // em `site_trocado`, o novo). Nos dois casos o GET /integrations devolve a linha Jira.
+    case "outro_site":
+      return {
+        tone: "danger",
+        text: `Esta conta do Jira não tem acesso ao site já conectado (${siteOf(integration)}). Para trocar de site, desconecte o Jira e conecte de novo.`,
+      };
+    case "site_trocado":
+      return {
+        tone: "warning",
+        text: `Jira conectado no site ${siteOf(integration)}. Os status do mapeamento eram do site anterior e foram limpos; escolha os status de novo em Mapeamento de status.`,
+      };
     case "erro":
       return { tone: "danger", text: `Não foi possível conectar o ${name}. Tente de novo.` };
   }
@@ -187,6 +199,9 @@ function StatusPill({ status }: { status: Integration["status"] }) {
     </span>
   );
 }
+
+const siteOf = (integration: Integration | undefined) =>
+  integration ? accountLink(integration).label : "";
 
 function accountLink(integration: Integration): { label: string; href: string } {
   if (integration.provider === "jira") {

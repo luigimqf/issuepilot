@@ -805,8 +805,12 @@ paths:
             no caminho, `resultado=erro` sem `fornecedor`. Valores de `resultado`:
             `conectado`, `cancelado`, `escopos` (conectada, mas com escopos faltando), `instalacao_em_uso` (GitHub:
             instalação ligada a outro tenant), `pedido_enviado` (GitHub: `setup_action=request`), `varios_sites`
-            (Jira: a conta tem acesso a mais de um site e nenhum deles é o já conectado no tenant; nada é gravado)
-            e `erro` (state inválido, cookie ausente ou diferente, fornecedor fora do ar, posse não confirmada ou
+            (Jira: nenhum site conectado no tenant e a conta tem acesso a mais de um; nada é gravado), `outro_site`
+            (Jira: o tenant já tem um site conectado — integração `connected` ou `error` — e a conta não autorizou
+            esse site, com qualquer número de sites; nada é gravado: para trocar de site, desconectar antes),
+            `site_trocado` (Jira: conectada num site diferente do último da integração, que estava desconectada; os
+            status do mapeamento, do site anterior, foram limpos e as labels mantidas; com escopos faltando, vale
+            `escopos`) e `erro` (state inválido, cookie ausente ou diferente, fornecedor fora do ar, posse não confirmada ou
             quem iniciou perdeu o acesso). Com o cookie ausente ou diferente, nada é gravado e o `state` fica consumido.
   /integrations/{integrationId}/test:
     post:
@@ -1966,8 +1970,10 @@ paths:
       description: |
         URL registrada pela API no site do Jira ao conectar (`<WEBHOOK_BASE_URL>/webhooks/jira/{integrationId}`).
         Assinatura: JWT no header `Authorization: Bearer`, assinado com `JIRA_OAUTH_CLIENT_SECRET` (webhooks de apps
-        OAuth 2.0 da Atlassian). O tenant vem do `integrationId` da rota. Idempotente por `X-Atlassian-Webhook-Identifier`.
-        Integração inexistente ou desconectada: entrega ignorada (200), sem gravar nada.
+        OAuth 2.0 da Atlassian). O JWT precisa de `iss` = client id do app e `context.cloudId` (senão 401). O tenant
+        vem do `integrationId` da rota. Idempotente por `X-Atlassian-Webhook-Identifier`.
+        Integração inexistente ou desconectada, ou `context.cloudId` diferente do site da integração
+        (`external_account_id`; ex. webhook órfão de um site anterior): entrega ignorada (200), sem gravar nada.
       operationId: receiveJiraWebhook
       security: []
       x-feature: 009-workflow-sync

@@ -218,4 +218,43 @@ describe("statusMappingsRepo", () => {
       ),
     ).toBe(false);
   });
+
+  it("todas as linhas do tenant: padrão e projetos, sem as de outro tenant (troca de site do Jira)", async () => {
+    const t = await createTenant();
+    const other = await createTenant();
+    const [p1, p2] = [randomUUID(), randomUUID()];
+    await client.withTenant(t.tenantId, async (tx) => {
+      for (const id of [p1, p2])
+        await projectsRepo.insertProject(tx, {
+          id,
+          tenantId: t.tenantId,
+          name: `P ${id.slice(0, 4)}`,
+        });
+      await statusMappingsRepo.seedDefaultStatusMappings(tx, t.tenantId, randomUUID);
+      for (const projectId of [p1, p2])
+        await statusMappingsRepo.replaceStatusMappings(tx, { tenantId: t.tenantId, projectId }, [
+          {
+            id: randomUUID(),
+            state: "spec_review",
+            externalStatus: "10002",
+            externalStatusName: "Revisão técnica",
+            labels: [],
+          },
+        ]);
+    });
+    await client.withTenant(other.tenantId, (tx) =>
+      statusMappingsRepo.seedDefaultStatusMappings(tx, other.tenantId, randomUUID),
+    );
+
+    const rows = await client.withTenant(t.tenantId, (tx) =>
+      statusMappingsRepo.listAllStatusMappings(tx),
+    );
+
+    expect(rows).toHaveLength(14);
+    expect(rows.every((r) => r.tenantId === t.tenantId)).toBe(true);
+    expect(rows.filter((r) => r.projectId === null)).toHaveLength(12);
+    expect(new Set(rows.flatMap((r) => (r.projectId ? [r.projectId] : [])))).toEqual(
+      new Set([p1, p2]),
+    );
+  });
 });

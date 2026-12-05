@@ -40,6 +40,23 @@ Funcionalidade: Integrações com Jira e GitHub
     Então volto à tela de Integrações com "Sua conta do Jira tem acesso a mais de um site. Remova o acesso do issue-pilot aos outros sites em id.atlassian.com e conecte de novo."
     E nenhuma integração Jira é gravada no meu tenant
 
+  Cenário: Reconexão do Jira com uma conta sem acesso ao site conectado
+    Dado que sou Tenant Admin
+    E o Jira com erro no site "acme.atlassian.net"
+    E que minha conta do Jira só tem acesso ao site "beta.atlassian.net"
+    Quando clico em "Reconectar" e autorizo no Jira
+    Então volto à tela de Integrações com "Esta conta do Jira não tem acesso ao site já conectado (acme.atlassian.net). Para trocar de site, desconecte o Jira e conecte de novo."
+    E a integração Jira continua no site "acme.atlassian.net"
+
+  Cenário: Conectar o Jira em outro site depois de desconectar
+    Dado o padrão do tenant "spec_review" → "Em análise", sem labels
+    E o Jira desconectado do site "acme.atlassian.net"
+    E que sou Tenant Admin
+    E que minha conta do Jira só tem acesso ao site "beta.atlassian.net"
+    Quando clico em "Conectar Jira" e autorizo no Jira
+    Então volto à tela de Integrações com "Jira conectado no site beta.atlassian.net. Os status do mapeamento eram do site anterior e foram limpos; escolha os status de novo em Mapeamento de status."
+    E "spec_review" fica sem status e com a label "ip:spec_review"
+
   Cenário: Testar conexão com token revogado
     Dado que sou Tenant Admin
     E uma integração com Jira cujo token foi revogado

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   chooseIssueTrackerSite,
+  clearExternalStatuses,
   ISSUE_STATES,
   issueStateDisplayName,
   missingScopes,
@@ -142,17 +143,73 @@ describe("conexão", () => {
 
 describe("chooseIssueTrackerSite", () => {
   it("reconexão: vale o site já conectado, mesmo com vários autorizados", () => {
+    expect(chooseIssueTrackerSite(["a"], "a")).toEqual({ siteId: "a" });
     expect(chooseIssueTrackerSite(["a", "b"], "b")).toEqual({ siteId: "b" });
   });
 
-  it("um só site: ele, mesmo diferente do conectado antes", () => {
-    expect(chooseIssueTrackerSite(["a"], null)).toEqual({ siteId: "a" });
-    expect(chooseIssueTrackerSite(["a"], "antigo")).toEqual({ siteId: "a" });
+  it("site conectado fora da lista: outro site, com qualquer número de sites (terceira revisão)", () => {
+    expect(chooseIssueTrackerSite(["a"], "antigo")).toEqual({ otherSite: true });
+    expect(chooseIssueTrackerSite(["a", "b"], "antigo")).toEqual({ otherSite: true });
+    expect(chooseIssueTrackerSite([], "antigo")).toEqual({ otherSite: true });
   });
 
-  it("vários sites e nenhum já conectado: ambíguo; nenhum site: none", () => {
+  it("sem site conectado: um só site → ele; vários → ambíguo; nenhum → none", () => {
+    expect(chooseIssueTrackerSite(["a"], null)).toEqual({ siteId: "a" });
     expect(chooseIssueTrackerSite(["a", "b"], null)).toEqual({ ambiguous: true });
-    expect(chooseIssueTrackerSite(["a", "b"], "antigo")).toEqual({ ambiguous: true });
     expect(chooseIssueTrackerSite([], null)).toEqual({ none: true });
+  });
+});
+
+describe("clearExternalStatuses (troca de site do Jira)", () => {
+  it("padrão do tenant: tira os status e mantém as labels; estado que ficaria sem label volta a ip:<estado>", () => {
+    const tenant = ISSUE_STATES.map((state) => entry({ state, labels: [`ip:${state}`] }));
+    tenant[0] = entry({
+      state: "needs_info",
+      externalStatus: "10001",
+      externalStatusName: "Aguardando",
+      labels: ["po", "aguardando"],
+    });
+    tenant[3] = entry({
+      state: "spec_review",
+      externalStatus: "10002",
+      externalStatusName: "Em análise",
+    });
+    tenant[4] = entry({ state: "spec_approved", labels: ["aprovado"] });
+
+    const cleared = clearExternalStatuses(tenant, "tenant");
+
+    expect(cleared).toHaveLength(12);
+    expect(cleared[0]).toEqual(entry({ state: "needs_info", labels: ["po", "aguardando"] }));
+    expect(cleared[3]).toEqual(entry({ state: "spec_review", labels: ["ip:spec_review"] }));
+    expect(cleared[4]).toEqual(entry({ state: "spec_approved", labels: ["aprovado"] }));
+    expect(cleared.every((e) => e.externalStatus === null && e.externalStatusName === null)).toBe(
+      true,
+    );
+    expect(validateStatusMappings(cleared, "tenant")).toEqual([]);
+  });
+
+  it("projeto: a linha que ficaria sem label sai (herda do padrão); com label, fica sem status", () => {
+    const project = [
+      entry({
+        state: "spec_review",
+        externalStatus: "10003",
+        externalStatusName: "Revisão técnica",
+      }),
+      entry({
+        state: "ready",
+        externalStatus: "10004",
+        externalStatusName: "Pronta",
+        labels: ["pronta"],
+      }),
+      entry({ state: "done", labels: ["feito"] }),
+    ];
+
+    const cleared = clearExternalStatuses(project, "project");
+
+    expect(cleared).toEqual([
+      entry({ state: "ready", labels: ["pronta"] }),
+      entry({ state: "done", labels: ["feito"] }),
+    ]);
+    expect(validateStatusMappings(cleared, "project")).toEqual([]);
   });
 });

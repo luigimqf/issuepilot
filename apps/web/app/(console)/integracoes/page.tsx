@@ -2,7 +2,7 @@ import { integrationProviderSchema, type Integration } from "@issue-pilot/contra
 import { can } from "@issue-pilot/domain";
 import { apiFetch } from "@/lib/api";
 import { loadMe } from "@/lib/me";
-import { isConnectionResult } from "./connection-results";
+import { isConnectionResult, JIRA_ONLY_RESULTS } from "./connection-results";
 import { IntegrationsScreen } from "./integrations-screen";
 
 export const metadata = { title: "Integrações — issue-pilot" };
@@ -24,10 +24,13 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   // fornecedor não reconhecido, a API manda só `resultado=erro` e a tela mostra o texto genérico.
   const params = await searchParams;
   const fornecedor = integrationProviderSchema.safeParse(params.fornecedor);
+  // `outro_site` e `site_trocado` só valem com `fornecedor=jira`.
   const outcome = !isConnectionResult(params.resultado)
     ? null
     : fornecedor.success
-      ? { result: params.resultado, provider: fornecedor.data }
+      ? JIRA_ONLY_RESULTS.includes(params.resultado) && fornecedor.data !== "jira"
+        ? null
+        : { result: params.resultado, provider: fornecedor.data }
       : params.resultado === "erro"
         ? { result: params.resultado, provider: null }
         : null;

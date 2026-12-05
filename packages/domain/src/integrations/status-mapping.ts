@@ -120,3 +120,24 @@ export function validateStatusMappings(
   }
   return issues;
 }
+
+/** Label do seed do mapeamento padrão para um estado (`ip:<estado>`). */
+export function seedStatusLabel(state: IssueState): string {
+  return `ip:${state}`;
+}
+
+/**
+ * Linhas de um escopo sem os status do issue tracker, com as labels mantidas (troca de site do Jira: os ids de
+ * status eram do site anterior). No padrão do tenant, o estado que ficaria sem label recebe a label do seed;
+ * no projeto, a linha que ficaria sem label sai (o estado herda do padrão). O resultado é um mapeamento válido.
+ */
+export function clearExternalStatuses(
+  entries: StatusMappingEntry[],
+  scope: StatusMappingScope,
+): StatusMappingEntry[] {
+  return entries.flatMap((entry) => {
+    if (entry.labels.length === 0 && scope === "project") return [];
+    const labels = entry.labels.length > 0 ? [...entry.labels] : [seedStatusLabel(entry.state)];
+    return [{ state: entry.state, externalStatus: null, externalStatusName: null, labels }];
+  });
+}

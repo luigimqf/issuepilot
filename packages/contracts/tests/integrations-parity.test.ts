@@ -89,6 +89,21 @@ describe("segunda revisão (2026-12-05)", () => {
   });
 });
 
+describe("terceira revisão (2026-12-05)", () => {
+  it("OAUTH_RESULTS tem os valores de `resultado` da descrição do 302, na mesma ordem [A]", () => {
+    const callback = loadOpenApi().paths["/integrations/{provider}/oauth/callback"]?.get as {
+      responses: Record<string, { description: string }>;
+    };
+    const description = callback.responses["302"]!.description.replace(/\s+/g, " ");
+    // Os valores ficam entre "Valores de `resultado`:" e o primeiro ponto; o que está entre parênteses
+    // explica o valor (cita status da integração etc.) e não é valor de `resultado`.
+    const listed = description.split("Valores de `resultado`:")[1]!.replace(/\([^)]*\)/g, "").split(".")[0]!;
+    const values = [...listed.matchAll(/`([a-z_]+)`/g)].map((m) => m[1]);
+    expect(values).toContain("outro_site");
+    expect([...contracts.OAUTH_RESULTS]).toEqual(values);
+  });
+});
+
 describe("mensagens da spec (002)", () => {
   const put = (mappings: unknown[]) => contracts.statusMappingsPutInputSchema.safeParse({ mappings });
 

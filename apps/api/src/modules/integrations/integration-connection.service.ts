@@ -42,6 +42,7 @@ import {
 } from "../../infra/tokens.js";
 
 import { JiraWebhookSyncService } from "./jira-webhook-sync.service.js";
+import { clearStatusesAfterSiteChange } from "./status-mappings-site-change.js";
 import {
   bindingMatches,
   OAuthStateStore,
@@ -169,9 +170,10 @@ export class IntegrationConnectionService {
       if (!(await initiatorStillAllowed(tx, state))) return null;
       // Reconectar zera os dados do webhook na linha: os ids antigos são apagados no Jira depois.
       const previous = await integrationsRepo.findIntegrationByProvider(tx, "jira");
-      // A Atlassian lista todos os sites já autorizados pela conta: na reconexão vale o já conectado;
-      // com vários e nenhum conectado, não dá para saber qual a pessoa escolheu (spec 002 › Decisões).
-      // Integração desconectada não conta como site conectado (segunda revisão).
+      // A Atlassian lista todos os sites já autorizados pela conta: na reconexão vale o já conectado, e a
+      // reconexão nunca troca de site (sem ele na lista → outro_site, terceira revisão); com vários e nenhum
+      // conectado, não dá para saber qual a pessoa escolheu (spec 002 › Decisões). Integração desconectada
+      // não conta como site conectado (segunda revisão).
       const connectedSiteId =
         previous && previous.status !== "disconnected" ? previous.externalAccountId : null;
       const choice = chooseIssueTrackerSite(
@@ -180,7 +182,14 @@ export class IntegrationConnectionService {
       );
       if ("none" in choice) return { noSite: true as const };
       if ("ambiguous" in choice) return { ambiguous: true as const };
+      if ("otherSite" in choice) return { otherSite: true as const };
       const site = sites.find((s) => s.id === choice.siteId)!;
+      // Trocar de site desconectando antes: o desconectar mantém o último site na linha, e os status do
+      // mapeamento desse site são limpos na mesma transação (terceira revisão).
+      const siteChanged =
+        previous?.status === "disconnected" &&
+        previous.externalAccountId !== null &&
+        previous.externalAccountId !== site.id;
       const encryptedCredentials = await this.vault.seal(
         integrationsRepo.tenantDataKeyStore(tx),
         state.tenantId,
@@ -211,14 +220,16 @@ export class IntegrationConnectionService {
           ...(missing.length > 0 ? { missingScopes: missing } : {}),
         },
       });
+      if (siteChanged) await clearStatusesAfterSiteChange(tx, state.tenantId, state.userId);
       return {
-        ambiguous: false as const,
         integrationId: row.id,
+        siteChanged,
         staleWebhookIds: previous?.webhookExternalIds ?? [],
       };
     });
     if (!saved || "noSite" in saved) return { result: "erro" };
-    if (saved.ambiguous) return { result: "varios_sites" };
+    if ("ambiguous" in saved) return { result: "varios_sites" };
+    if ("otherSite" in saved) return { result: "outro_site" };
 
     // Depois do commit: registra o webhook se já houver projeto mapeado. Falhar aqui não desfaz a conexão e a
     // 002 não tenta de novo (o job diário só renova webhooks existentes): a reconciliação fica com a feature
@@ -233,7 +244,8 @@ export class IntegrationConnectionService {
       );
     }
     return {
-      result: missing.length > 0 ? "escopos" : "conectado",
+      // Com escopos faltando, `escopos` tem prioridade sobre `site_trocado` (a limpeza acontece igual).
+      result: missing.length > 0 ? "escopos" : saved.siteChanged ? "site_trocado" : "conectado",
       integrationId: saved.integrationId,
       tenantId: state.tenantId,
     };

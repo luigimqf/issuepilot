@@ -337,23 +337,59 @@ describe("JiraWebhookHandler", () => {
   const body = Buffer.from(
     JSON.stringify({ webhookEvent: "jira:issue_updated", issue: { key: "PAG-1" } }),
   );
-  const sign = (key: string, exp: number) =>
-    new SignJWT({})
+  const clientId = "client-id-do-app";
+  // Claims de uma entrega real (Registro da T27): iss = client id do app, sub, context com o cloudId do site.
+  const realClaims = {
+    iss: clientId,
+    sub: "account-1",
+    context: { cloudId: "cloud-acme", resourceId: "res-1", resourceType: "jira" },
+  };
+  const sign = (key: string, exp: number, claims: Record<string, unknown> = realClaims) =>
+    new SignJWT(claims)
       .setProtectedHeader({ alg: "HS256", typ: "JWT" })
       .setIssuedAt(Math.floor(NOW.getTime() / 1000) - 10)
       .setExpirationTime(exp)
       .sign(new TextEncoder().encode(key));
-  const handler = new JiraWebhookHandler({ clientSecret: secret, now: () => NOW });
+  const handler = new JiraWebhookHandler({ clientId, clientSecret: secret, now: () => NOW });
   const inFuture = Math.floor(NOW.getTime() / 1000) + 60;
+  const verifyToken = (token: string) =>
+    handler.verify({
+      headers: { authorization: `Bearer ${token}`, "x-atlassian-webhook-identifier": "d-1" },
+      rawBody: body,
+    });
 
-  it("JWT válido: devolve o id da entrega e o evento", async () => {
+  it("JWT válido: devolve o id da entrega, o evento e o cloudId do site", async () => {
     const token = await sign(secret, inFuture);
-    expect(
-      await handler.verify({
-        headers: { authorization: `Bearer ${token}`, "x-atlassian-webhook-identifier": "d-1" },
-        rawBody: body,
-      }),
-    ).toEqual({ valid: true, deliveryId: "d-1", eventType: "jira:issue_updated" });
+    expect(await verifyToken(token)).toEqual({
+      valid: true,
+      deliveryId: "d-1",
+      eventType: "jira:issue_updated",
+      externalAccountId: "cloud-acme",
+    });
+  });
+
+  it("exige iss = client id do app e context.cloudId (terceira revisão)", async () => {
+    const { iss: _iss, ...withoutIss } = realClaims;
+    const { context: _context, ...withoutContext } = realClaims;
+    const variants: Record<string, unknown>[] = [
+      withoutIss,
+      { ...realClaims, iss: "outro-app" },
+      withoutContext,
+      { ...realClaims, context: { resourceId: "res-1", resourceType: "jira" } },
+      { ...realClaims, context: { ...realClaims.context, cloudId: "" } },
+      { ...realClaims, context: { ...realClaims.context, cloudId: 42 } },
+      { ...realClaims, context: "cloud-acme" },
+    ];
+    for (const claims of variants) {
+      const result = await verifyToken(await sign(secret, inFuture, claims));
+      expect(result, JSON.stringify(claims)).toEqual({ valid: false, reason: "invalid_claims" });
+    }
+  });
+
+  it("client id é obrigatório na configuração", () => {
+    expect(() => new JiraWebhookHandler({ clientId: "", clientSecret: secret })).toThrow(
+      "JIRA_OAUTH_CLIENT_ID",
+    );
   });
 
   it("expirado, segredo errado, sem cabeçalho e sem id de entrega", async () => {

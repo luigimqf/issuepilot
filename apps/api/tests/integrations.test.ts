@@ -1,9 +1,14 @@
 // T14: listar integrações, iniciar a conexão e callback do Jira (RF-005).
 import { createHash } from "node:crypto";
 import { Logger } from "@nestjs/common";
-import { integrationListSchema, integrationSchema } from "@issue-pilot/contracts";
-import { identityRepo, integrationsRepo } from "@issue-pilot/db";
-import { IntegrationError } from "@issue-pilot/integrations";
+import {
+  integrationListSchema,
+  integrationSchema,
+  statusMappingListSchema,
+} from "@issue-pilot/contracts";
+import { identityRepo, integrationsRepo, projectsRepo } from "@issue-pilot/db";
+import { FAKE_JIRA_SECOND_SITE, IntegrationError } from "@issue-pilot/integrations";
+import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   call,
@@ -231,6 +236,229 @@ describe("Escolha do site do Jira (segunda revisão, R6 e R7)", () => {
     } finally {
       exchange.mockRestore();
     }
+  });
+});
+
+describe("Troca de site do Jira (terceira revisão, achado A)", () => {
+  const jiraRow = (tenant: SeededTenant) =>
+    t.db.withTenant(tenant.id, (tx) => integrationsRepo.findIntegrationByProvider(tx, "jira"));
+  const connectWith = async (tenant: SeededTenant, code: string) => {
+    const url = await start(tenant);
+    return callback("jira", { code, state: url.searchParams.get("state")! });
+  };
+  const disconnect = async (tenant: SeededTenant) => {
+    const row = (await jiraRow(tenant))!;
+    const res = await call(t.baseUrl, "DELETE", `/integrations/${row.id}`, {
+      token: tenant.users.admin!.token,
+    });
+    expect(res.status).toBe(204);
+  };
+  const addProject = async (tenant: SeededTenant, name: string, key: string | null = null) => {
+    const id = uuidv7();
+    await t.db.withTenant(tenant.id, (tx) =>
+      projectsRepo.insertProject(tx, {
+        id,
+        tenantId: tenant.id,
+        name,
+        issueTrackerProjectKey: key,
+      }),
+    );
+    return id;
+  };
+  const putMappings = async (tenant: SeededTenant, body: unknown) => {
+    const res = await call(t.baseUrl, "PUT", "/status-mappings", {
+      token: tenant.users.admin!.token,
+      body,
+    });
+    expect(res.status).toBe(200);
+  };
+  const getMappings = async (tenant: SeededTenant, projectId?: string) => {
+    const res = await call(
+      t.baseUrl,
+      "GET",
+      `/status-mappings${projectId ? `?projectId=${projectId}` : ""}`,
+      { token: tenant.users.admin!.token },
+    );
+    expect(res.status).toBe(200);
+    return statusMappingListSchema.parse(res.body).data ?? [];
+  };
+  const states = [
+    "needs_info",
+    "ready",
+    "spec_generating",
+    "spec_review",
+    "spec_approved",
+    "implementing",
+    "quality_check",
+    "impl_review",
+    "pr_draft",
+    "in_code_review",
+    "done",
+    "escalated",
+  ] as const;
+  /** Padrão do tenant: needs_info com status e labels, spec_review só com status, o resto com ip:<estado>. */
+  const tenantMapping = () =>
+    states.map((state) =>
+      state === "needs_info"
+        ? { state, externalStatus: "10000", labels: ["po"] }
+        : state === "spec_review"
+          ? { state, externalStatus: "10001", labels: [] }
+          : { state, externalStatus: null, labels: [`ip:${state}`] },
+    );
+  const webhooksOf = (integrationId: string) =>
+    t.integrations.state.webhooks.filter((w) => w.url.endsWith(`/webhooks/jira/${integrationId}`));
+
+  for (const [label, code] of [
+    ["conectado", "fake-ok"],
+    ["com erro", "fake-missing-scopes"],
+  ] as const) {
+    it(`Jira ${label} no acme + conta só com beta → outro_site, linha e webhooks intocados`, async () => {
+      const tenant = await newTenant();
+      await addProject(tenant, "Pagamentos", "PAG");
+      await connectWith(tenant, code);
+      const before = (await jiraRow(tenant))!;
+      // Com escopos faltando (sem manage:jira-webhook), o webhook não é registrado.
+      expect(before.webhookExternalIds).toHaveLength(code === "fake-ok" ? 1 : 0);
+      const hooksBefore = webhooksOf(before.id).map((w) => ({ ...w }));
+      const connectedBefore = await eventsOf(t.db, tenant.id, "integration.connected");
+
+      const back = await connectWith(tenant, "fake-other-site");
+
+      expect(back.resultado).toBe("outro_site");
+      expect(back.fornecedor).toBe("jira");
+      expect(await jiraRow(tenant)).toEqual(before);
+      // O console tira o {site} do texto da integração Jira que o GET /integrations devolve (T54).
+      expect(await listIntegrations(tenant)).toEqual([
+        expect.objectContaining({
+          provider: "jira",
+          externalAccount: "https://acme.atlassian.net",
+        }),
+      ]);
+      expect(webhooksOf(before.id)).toEqual(hooksBefore);
+      expect(await eventsOf(t.db, tenant.id, "integration.connected")).toHaveLength(
+        connectedBefore.length,
+      );
+    });
+  }
+
+  it("desconectado no acme + conta só com beta → site_trocado, status limpos e labels mantidas", async () => {
+    const tenant = await newTenant();
+    const withStatus = await addProject(tenant, "Pagamentos");
+    const onlyLabels = await addProject(tenant, "CRM");
+    await connectWith(tenant, "fake-ok");
+    await putMappings(tenant, { mappings: tenantMapping() });
+    await putMappings(tenant, {
+      projectId: withStatus,
+      mappings: [
+        { state: "spec_review", externalStatus: "10002", labels: [] },
+        { state: "ready", externalStatus: "10001", labels: ["pronta"] },
+      ],
+    });
+    await putMappings(tenant, {
+      projectId: onlyLabels,
+      mappings: [{ state: "done", externalStatus: null, labels: ["feito"] }],
+    });
+    await disconnect(tenant);
+    const updatedBefore = await eventsOf(t.db, tenant.id, "status_mapping.updated");
+
+    const back = await connectWith(tenant, "fake-other-site");
+
+    expect(back.resultado).toBe("site_trocado");
+    expect(back.fornecedor).toBe("jira");
+    expect(await jiraRow(tenant)).toMatchObject({
+      status: "connected",
+      externalAccountId: FAKE_JIRA_SECOND_SITE.id,
+      externalAccount: FAKE_JIRA_SECOND_SITE.url,
+    });
+    expect(await listIntegrations(tenant)).toEqual([
+      expect.objectContaining({
+        provider: "jira",
+        status: "connected",
+        externalAccount: "https://beta.atlassian.net",
+      }),
+    ]);
+
+    const tenantDefaults = await getMappings(tenant);
+    expect(tenantDefaults).toHaveLength(12);
+    expect(tenantDefaults.every((m) => m.externalStatus == null)).toBe(true);
+    expect(tenantDefaults.find((m) => m.state === "needs_info")?.labels).toEqual(["po"]);
+    expect(tenantDefaults.find((m) => m.state === "spec_review")?.labels).toEqual([
+      "ip:spec_review",
+    ]);
+    expect(tenantDefaults.find((m) => m.state === "done")?.labels).toEqual(["ip:done"]);
+
+    const project = await getMappings(tenant, withStatus);
+    // spec_review só tinha status: a sobreposição sai e o estado herda do padrão.
+    expect(project.find((m) => m.state === "spec_review")).toMatchObject({
+      source: "tenant",
+      labels: ["ip:spec_review"],
+    });
+    expect(project.find((m) => m.state === "ready")).toMatchObject({
+      source: "project",
+      labels: ["pronta"],
+    });
+    expect(project.find((m) => m.state === "ready")?.externalStatus).toBeFalsy();
+    expect((await getMappings(tenant, onlyLabels)).find((m) => m.state === "done")).toMatchObject({
+      source: "project",
+      labels: ["feito"],
+    });
+
+    const updated = (await eventsOf(t.db, tenant.id, "status_mapping.updated")).slice(
+      updatedBefore.length,
+    );
+    expect(updated.map((e) => e.projectId).sort()).toEqual([null, withStatus].sort());
+    for (const event of updated) {
+      expect(event).toMatchObject({
+        actorType: "user",
+        actorId: tenant.users.admin!.id,
+        payload: { reason: "site_changed", scope: event.projectId ? "project" : "tenant" },
+      });
+    }
+  });
+
+  it("desconectado no acme + reconectar no acme → conectado, mapeamento intocado", async () => {
+    const tenant = await newTenant();
+    await connectWith(tenant, "fake-ok");
+    await putMappings(tenant, { mappings: tenantMapping() });
+    const mappingBefore = await getMappings(tenant);
+    await disconnect(tenant);
+    const updatedBefore = await eventsOf(t.db, tenant.id, "status_mapping.updated");
+
+    const back = await connectWith(tenant, "fake-ok");
+
+    expect(back.resultado).toBe("conectado");
+    expect(await getMappings(tenant)).toEqual(mappingBefore);
+    expect(await eventsOf(t.db, tenant.id, "status_mapping.updated")).toHaveLength(
+      updatedBefore.length,
+    );
+  });
+
+  it("desconectado no acme + beta com escopos faltando → escopos, com a limpeza feita", async () => {
+    const tenant = await newTenant();
+    await connectWith(tenant, "fake-ok");
+    await putMappings(tenant, { mappings: tenantMapping() });
+    await disconnect(tenant);
+    const auth = t.integrations.issueTrackerAuth;
+    const original = auth.exchangeCode.bind(auth);
+    const exchange = vi.spyOn(auth, "exchangeCode").mockImplementationOnce(async () => ({
+      ...(await original("fake-missing-scopes")),
+      sites: [{ ...FAKE_JIRA_SECOND_SITE }],
+    }));
+    try {
+      const back = await connectWith(tenant, "fake-ok");
+      expect(back.resultado).toBe("escopos");
+    } finally {
+      exchange.mockRestore();
+    }
+    expect(await jiraRow(tenant)).toMatchObject({
+      status: "error",
+      externalAccountId: FAKE_JIRA_SECOND_SITE.id,
+    });
+    const tenantDefaults = await getMappings(tenant);
+    expect(tenantDefaults.every((m) => m.externalStatus == null)).toBe(true);
+    expect(tenantDefaults.find((m) => m.state === "spec_review")?.labels).toEqual([
+      "ip:spec_review",
+    ]);
   });
 });
 

@@ -1,7 +1,7 @@
 # Feature 002 — Integrações (Jira, GitHub) e mapeamento de status
 
 - **Requisitos do PRD:** RF-005, RF-006
-- **Status:** concluída (2026-12-04; correções da segunda revisão em 2026-12-05)
+- **Status:** concluída — em 2026-12-04; correções da segunda revisão e da terceira revisão (troca de site do Jira, Fase G das tarefas) em 2026-12-05
 - **Aprovada por / em:** Luigi, 2026-12-04
 
 ## Objetivo
@@ -113,6 +113,21 @@ Funcionalidade: Integrações e mapeamento de status
     Então volto à tela de Integrações com "Sua conta do Jira tem acesso a mais de um site. Remova o acesso do issue-pilot aos outros sites em id.atlassian.com e conecte de novo."
     E nenhuma integração Jira é gravada no meu tenant
 
+  Cenário: Reconexão do Jira com uma conta sem acesso ao site conectado
+    Dado o Jira com erro no site "acme.atlassian.net"
+    E que minha conta do Jira só tem acesso ao site "beta.atlassian.net"
+    Quando clico em "Reconectar" e autorizo no Jira
+    Então volto à tela de Integrações com "Esta conta do Jira não tem acesso ao site já conectado (acme.atlassian.net). Para trocar de site, desconecte o Jira e conecte de novo."
+    E a integração Jira continua no site "acme.atlassian.net"
+
+  Cenário: Conectar o Jira em outro site depois de desconectar
+    Dado o padrão do tenant "spec_review" → "Em análise", sem labels
+    E o Jira desconectado do site "acme.atlassian.net"
+    E que minha conta do Jira só tem acesso ao site "beta.atlassian.net"
+    Quando clico em "Conectar Jira" e autorizo no Jira
+    Então volto à tela de Integrações com "Jira conectado no site beta.atlassian.net. Os status do mapeamento eram do site anterior e foram limpos; escolha os status de novo em Mapeamento de status."
+    E "spec_review" fica sem status e com a label "ip:spec_review"
+
   Cenário: Labels continuam salváveis com o Jira desconectado
     Dado o padrão do tenant "spec_review" → "Em análise"
     E o Jira desconectado
@@ -165,6 +180,8 @@ Funcionalidade: Integrações e mapeamento de status
 | Estado repetido | Estado repetido. |
 | Mapeamento padrão incompleto | O mapeamento padrão precisa ter os 12 estados. |
 | Vários sites do Jira (`resultado=varios_sites`) | Sua conta do Jira tem acesso a mais de um site. Remova o acesso do issue-pilot aos outros sites em id.atlassian.com e conecte de novo. |
+| Outro site do Jira (`resultado=outro_site`) | Esta conta do Jira não tem acesso ao site já conectado ({site}). Para trocar de site, desconecte o Jira e conecte de novo. |
+| Site do Jira trocado (`resultado=site_trocado`) | Jira conectado no site {site}. Os status do mapeamento eram do site anterior e foram limpos; escolha os status de novo em Mapeamento de status. |
 | Título da tela Integrações | Integrações |
 | Card do Jira (descrição) | Tarefas e status |
 | Card do GitHub (descrição) | Repositórios e pull requests |
@@ -207,14 +224,18 @@ Funcionalidade: Integrações e mapeamento de status
 - `Integration` expõe `connectedAt` e `connectedBy {id, name}` para a tela mostrar "Conectada por" (coluna `integrations.connected_at`, migração 0003).
 - O Jira entrega os webhooks com `Authorization: Bearer <JWT>` (HS256 com o client secret; claims anotadas no Registro da T27 para a 009).
 - Na revisão (2026-12-04, decidido pelo Luigi): o `PUT /status-mappings` do padrão do tenant exige os 12 estados (400 "O mapeamento padrão precisa ter os 12 estados."); o de projeto continua aceitando só os estados que sobrepõe. Até 20 labels por estado.
-- Na revisão (2026-12-04, decidido pelo Luigi): a Atlassian devolve todos os sites que a pessoa já autorizou para o app. Na reconexão vale o site já conectado no tenant; com um só site, ele; com mais de um e nenhum já conectado, nada é gravado e o console mostra o aviso de vários sites (`resultado=varios_sites`).
+- Na revisão (2026-12-04, decidido pelo Luigi): a Atlassian devolve todos os sites que a pessoa já autorizou para o app. Na reconexão vale o site já conectado no tenant; com um só site, ele; com mais de um e nenhum já conectado, nada é gravado e o console mostra o aviso de vários sites (`resultado=varios_sites`). "Com um só site, ele" vale só sem site conectado: com site conectado fora da lista, `outro_site` (terceira revisão).
 - Na revisão (2026-12-04): o callback só conecta se quem iniciou continua ativo, com `integrations.manage` e com o tenant ativo; senão `resultado=erro`. Desconectar o Jira e sincronizar o webhook usam a mesma trava, e a sincronização e a renovação de webhooks só gravam em integração não desconectada (o webhook criado no meio de uma desconexão é apagado).
 - Na segunda revisão (2026-12-05, decidido pelo Luigi): o `PUT /status-mappings` só consulta o Jira para status novos ou alterados; um status igual ao já salvo naquele estado e escopo passa sem consultar o Jira e mantém o `externalStatusName` gravado. Assim, com o Jira desconectado ou inacessível, as labels continuam salváveis. Status novo ou alterado sem Jira conectado ou com o Jira inacessível continua devolvendo 424 (declarado no contrato).
 - Na segunda revisão (2026-12-05, decidido pelo Luigi): o `state` do OAuth/instalação fica ligado ao navegador de quem iniciou. Ao iniciar, o console grava um cookie httpOnly (`SameSite=Lax`) com o hash do `state`; o callback recusa com `resultado=erro`, sem gravar nada, se o cookie faltar ou não bater. Evita que a URL de autorização enviada a outra pessoa ligue a conta dela ao tenant de quem iniciou. No desenho aprovado (Luigi, 2026-12-05): o start devolve o `stateBinding`, o cookie se chama `ip_oauth_binding` e tem `Path` no callback de cada fornecedor (Jira e GitHub iniciados em abas diferentes não se sobrescrevem; duas abas do mesmo fornecedor → vale a última), e o `state` é consumido antes de conferir o cookie.
 - Na segunda revisão (2026-12-05, decidido pelo Luigi): conectar o GitHub numa instalação diferente da já conectada no tenant troca a integração para a nova e, depois do commit, desinstala a anterior pela API do GitHub em melhor esforço (falha só é logada), como no desconectar.
-- Na segunda revisão (2026-12-05, decidido pelo Luigi): na escolha do site do Jira, "site já conectado" é o de uma integração `connected` ou `error`; uma integração `disconnected` conta como nenhum site conectado (com mais de um site → `resultado=varios_sites`).
+- Na segunda revisão (2026-12-05, decidido pelo Luigi): na escolha do site do Jira, "site já conectado" é o de uma integração `connected` ou `error`; uma integração `disconnected` conta como nenhum site conectado (com mais de um site → `resultado=varios_sites`). Complementada na terceira revisão (site conectado fora da lista → `outro_site`).
 - No teste manual da segunda revisão (2026-12-05, decidido pelo Luigi): o callback com fornecedor não reconhecido no caminho (ex. `/GitHub/`) redireciona com `resultado=erro` **sem** `fornecedor`, e o console mostra "Não foi possível conectar a integração. Tente de novo." (antes caía em "Jira"). Todo `state` recusado no callback é logado com o motivo — malformado, desconhecido (inclui expirado ou já usado), de outro fornecedor (com o fornecedor do `state`) — e callback sem `state` ou com fornecedor inválido também; o log nunca traz o `state` nem o `code`. Achado: a Callback URL do GitHub App apontava para outro caminho e a volta caía no callback do Jira sem nenhum log.
 - Na segunda revisão (2026-12-05, decidido pelo Luigi): a 002 não refaz o registro do webhook do Jira que falhou ao conectar ou numa sincronização (o job diário só renova webhooks existentes). A reconciliação fica com a feature 003, que passa a mudar o conjunto de projetos mapeados.
+- Na terceira revisão (2026-12-05, decidido pelo Luigi; achado A, opção a): a reconexão do Jira **não troca de site**. Se o tenant já tem um site conectado (integração `connected` ou `error`) e a conta não autorizou esse site, com qualquer número de sites autorizados, o callback não grava nada e volta com `resultado=outro_site`. O console mostra "Esta conta do Jira não tem acesso ao site já conectado ({site}). Para trocar de site, desconecte o Jira e conecte de novo.", com o site tirado da integração Jira que a tela já carrega. `varios_sites` fica só para quando nenhum site está conectado. Motivo: trocar de site na mesma linha deixava os webhooks do site antigo entregando com JWT válido (o `sync` tentava apagá-los com a credencial do site novo) e os ids de status do site antigo no mapeamento.
+- Na terceira revisão (2026-12-05, decidido pelo Luigi; sobra do achado A): trocar de site **desconectando e conectando de novo** continua permitido (mesma linha, mesmo `integrationId`). Se o site autorizado difere do último gravado na linha desconectada (`external_account_id`, que o desconectar mantém), o callback, na mesma transação da conexão, limpa `external_status`/`external_status_name` de todos os mapeamentos do tenant (padrão e projetos) e mantém as labels; estado do padrão que ficaria sem label volta para a label do seed (`ip:<estado>`), e sobreposição de projeto que ficaria sem label é apagada (o estado herda do padrão). Grava `status_mapping.updated` (ator: quem conectou) por escopo alterado, com `reason: "site_changed"`. A volta é `resultado=site_trocado` e o console mostra "Jira conectado no site {site}. Os status do mapeamento eram do site anterior e foram limpos; escolha os status de novo em Mapeamento de status."; com escopos faltando, vale `escopos` (a limpeza acontece do mesmo jeito). Reconectar no mesmo site não limpa nada.
+- Na terceira revisão (2026-12-05, decidido pelo Luigi; sobra do achado A): webhooks do site anterior que o desconectar não conseguiu apagar continuam entregando na rota da integração com JWT válido. Na 002, `JiraWebhookHandler.verify` passa a exigir `iss` = client id do app e `context.cloudId` (claims anotadas no Registro da T27) e devolve o `cloudId` na verificação; JWT sem eles é recusado. A 009 ignora (200, sem gravar) a entrega cujo `cloudId` difere do `external_account_id` da integração da rota (requisito registrado na spec da 009 e no contrato de `POST /webhooks/jira/{integrationId}`).
+- Na implementação da terceira revisão (2026-12-05, decidido pelo Luigi na T55): o cenário "Reconexão do Jira com uma conta sem acesso ao site conectado" parte do Jira **com erro** e usa o botão "Reconectar", porque o card do Jira conectado só tem "Testar conexão" e "Desconectar" (é o caminho real da tela para reconectar). O `outro_site` com a integração `connected` continua coberto nos testes da API.
 
 ## Perguntas em aberto
 

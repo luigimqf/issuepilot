@@ -9,10 +9,19 @@ export interface IncomingWebhook {
 }
 
 export type WebhookRejection =
-  "missing_signature" | "bad_signature" | "expired" | "missing_delivery_id";
+  "missing_signature" | "bad_signature" | "expired" | "invalid_claims" | "missing_delivery_id";
 
 export type WebhookVerification =
-  | { valid: true; deliveryId: string; eventType: string }
+  | {
+      valid: true;
+      deliveryId: string;
+      eventType: string;
+      /**
+       * Conta do fornecedor que assinou a entrega, para comparar com o `external_account_id` da integração
+       * (Jira: o `cloudId` do site; GitHub: não preenche, o tenant vem da instalação).
+       */
+      externalAccountId?: string;
+    }
   | { valid: false; reason: WebhookRejection };
 
 /** Evento do fornecedor já normalizado; a conversão em eventos de domínio chega na 009 e na 014. */

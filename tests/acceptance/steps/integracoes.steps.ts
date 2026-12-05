@@ -32,11 +32,19 @@ async function rewriteCallback(
   );
 }
 
-/** Clica em "Conectar <Fornecedor>" e espera a volta à tela de Integrações. */
-async function connectInBrowser(page: Page, world: World, provider: Provider): Promise<void> {
+/**
+ * Clica em "Conectar <Fornecedor>" (ou no botão dado, como "Reconectar" no card com erro) e espera a volta à
+ * tela de Integrações.
+ */
+async function connectInBrowser(
+  page: Page,
+  world: World,
+  provider: Provider,
+  button = `Conectar ${NAMES[provider]}`,
+): Promise<void> {
   world.data.provider = provider;
   await page.goto("/integracoes");
-  await page.getByRole("button", { name: `Conectar ${NAMES[provider]}` }).click();
+  await card(page, provider).getByRole("button", { name: button, exact: true }).click();
   await page.waitForURL(/\/integracoes/);
   await expect(page.getByRole("heading", { level: 1, name: "Integrações" })).toBeVisible();
 }
@@ -64,8 +72,8 @@ Given("que sou PO", async ({ world, page }) => {
 
 // ── Jira ──
 When("clico em {string} e autorizo no Jira", async ({ world, page }, button: string) => {
-  expect(button).toBe("Conectar Jira");
-  await connectInBrowser(page, world, "jira");
+  expect(["Conectar Jira", "Reconectar"]).toContain(button);
+  await connectInBrowser(page, world, "jira", button);
 });
 
 Then("volto à tela de Integrações com {string}", async ({ page }, text: string) => {
@@ -109,6 +117,34 @@ Given(
     await rewriteCallback(page, "jira", { code: "fake-multiple-sites" });
   },
 );
+
+// ── Troca de site do Jira (terceira revisão) ──
+Given("o Jira com erro no site {string}", async ({ world }, site: string) => {
+  // Escopos a menos: a integração nasce "Com erro" e o card mostra "Reconectar".
+  world.data.provider = "jira";
+  const { resultado } = await world.connectIntegration(world.meTenant!, "jira", {
+    code: "fake-missing-scopes",
+  });
+  expect(resultado).toBe("escopos");
+  const row = await integrationRow(world, "jira");
+  expect(row).toMatchObject({ status: "error", externalAccount: `https://${site}` });
+  world.data.jiraBefore = row;
+});
+
+Given("que minha conta do Jira só tem acesso ao site {string}", async ({ page }, site: string) => {
+  expect(site).toBe("beta.atlassian.net"); // segundo site do adapter fake
+  await rewriteCallback(page, "jira", { code: "fake-other-site" });
+});
+
+Then("a integração Jira continua no site {string}", async ({ world, page }, site: string) => {
+  // Na tela (situação e site do card) e no banco (a linha não mudou: nada foi gravado).
+  const jira = card(page, "jira");
+  await expect(jira.getByText("Com erro", { exact: true })).toBeVisible();
+  await expect(jira.getByRole("link", { name: site })).toBeVisible();
+  const row = await integrationRow(world, "jira");
+  expect(row).toMatchObject({ externalAccount: `https://${site}` });
+  expect(row).toEqual(world.data.jiraBefore);
+});
 
 When("a conexão termina", async ({ world, page }) => {
   await connectInBrowser(page, world, "jira");
@@ -374,6 +410,50 @@ Given(
       },
     });
     expect(res.status).toBe(200);
+  },
+);
+
+Given(
+  "o padrão do tenant {string} → {string}, sem labels",
+  async ({ world }, state: string, status: string) => {
+    await connectViaApi(world, "jira");
+    const mappings = (await fullMapping(world, { [state]: status })).map((m) =>
+      m.state === state ? { ...m, labels: [] } : m,
+    );
+    const res = await world.call("PUT", "/status-mappings", {
+      token: world.meTenant!.people.admin!.token,
+      body: { mappings },
+    });
+    expect(res.status).toBe(200);
+  },
+);
+
+Given("o Jira desconectado do site {string}", async ({ world }, site: string) => {
+  const row = await integrationRow(world, "jira");
+  expect(row).toMatchObject({ externalAccount: `https://${site}` });
+  const res = await world.call("DELETE", `/integrations/${row!.id}`, {
+    token: world.meTenant!.people.admin!.token,
+  });
+  expect(res.status).toBe(204);
+});
+
+Then(
+  "{string} fica sem status e com a label {string}",
+  async ({ world, page }, state: string, label: string) => {
+    // Na tela de Mapeamento de status e na API.
+    await page.goto("/mapeamento-de-status");
+    const row = mappingRow(page, state);
+    await expect(row.getByRole("combobox")).toHaveValue("");
+    await expect(row.getByRole("button", { name: /^Remover label / })).toHaveCount(1);
+    await expect(row.getByRole("button", { name: `Remover label ${label}` })).toBeVisible();
+    const res = await world.call<{ data: Array<Record<string, unknown>> }>(
+      "GET",
+      "/status-mappings",
+      { token: world.meTenant!.people.admin!.token },
+    );
+    const mapping = res.body.data.find((m) => m.state === state);
+    expect(mapping?.externalStatus ?? null).toBeNull();
+    expect(mapping).toMatchObject({ labels: [label], source: "tenant" });
   },
 );
 

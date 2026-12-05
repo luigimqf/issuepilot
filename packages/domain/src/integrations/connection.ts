@@ -15,15 +15,18 @@ export function statusAfterConnect(missing: readonly string[]): IntegrationStatu
 
 /**
  * Site do issue tracker a conectar, entre os que a conta autorizou (a Atlassian devolve todos os sites que a
- * pessoa já autorizou para o app, não só o escolhido agora). Na reconexão vale o site já conectado no tenant;
- * com um só site, ele; com mais de um e nenhum já conectado, é ambíguo e nada deve ser gravado.
+ * pessoa já autorizou para o app, não só o escolhido agora). Com site já conectado no tenant, só ele vale: se a
+ * conta não o autorizou, com qualquer número de sites, é "outro site" e nada deve ser gravado (trocar de site
+ * exige desconectar antes). Sem site conectado: com um só site, ele; com mais de um, é ambíguo.
  */
 export function chooseIssueTrackerSite(
   authorizedSiteIds: readonly string[],
   connectedSiteId: string | null,
-): { siteId: string } | { ambiguous: true } | { none: true } {
-  if (connectedSiteId && authorizedSiteIds.includes(connectedSiteId))
-    return { siteId: connectedSiteId };
+): { siteId: string } | { otherSite: true } | { ambiguous: true } | { none: true } {
+  if (connectedSiteId)
+    return authorizedSiteIds.includes(connectedSiteId)
+      ? { siteId: connectedSiteId }
+      : { otherSite: true };
   if (authorizedSiteIds.length === 0) return { none: true };
   if (authorizedSiteIds.length === 1) return { siteId: authorizedSiteIds[0]! };
   return { ambiguous: true };

@@ -6,9 +6,9 @@
 // com `code=fake-ok`; o teste troca o código para outro cenário):
 // - Jira: `fake-ok`, `fake-missing-scopes` (sem `manage:jira-webhook`), `fake-revoked` (conecta, mas o
 //   token já nasce revogado), `fake-unavailable` (conecta, mas as chamadas seguintes encontram o Jira fora
-//   do ar), `fake-multiple-sites` (a conta autorizou dois sites: acme e beta), `fake-error` (fornecedor fora
-//   do ar já na troca do code). "Cancelado" é `error=access_denied`
-//   no callback e não chega ao adapter.
+//   do ar), `fake-multiple-sites` (a conta autorizou dois sites: acme e beta), `fake-other-site` (a conta
+//   autorizou só o site beta, sem acesso ao acme), `fake-error` (fornecedor fora do ar já na troca do code).
+//   "Cancelado" é `error=access_denied` no callback e não chega ao adapter.
 // - GitHub: `fake-ok`, `fake-not-owner` (instalação não é do usuário), `fake-error`. "Pedido enviado" é
 //   `setup_action=request` e "instalação em uso" é decidido pela API com o banco.
 import { randomInt, randomUUID } from "node:crypto";
@@ -52,7 +52,7 @@ export const FAKE_JIRA_SITE: IssueTrackerSite = {
   url: "https://acme.atlassian.net",
   name: "acme",
 };
-/** Segundo site, só no cenário `fake-multiple-sites`. */
+/** Segundo site: nos cenários `fake-multiple-sites` (com o acme) e `fake-other-site` (sozinho). */
 export const FAKE_JIRA_SECOND_SITE: IssueTrackerSite = {
   id: "fake-cloud-beta",
   url: "https://beta.atlassian.net",
@@ -156,7 +156,11 @@ export class FakeIssueTrackerAuthProvider implements IssueTrackerAuthProvider {
   async exchangeCode(code: string): Promise<{ tokens: OAuthTokens; sites: IssueTrackerSite[] }> {
     const scenario = scenarioFromCode(code);
     if (scenario === "error") throw new IntegrationError("unavailable", "Jira fora do ar (fake).");
-    if (!["ok", "missing-scopes", "revoked", "unavailable", "multiple-sites"].includes(scenario)) {
+    if (
+      !["ok", "missing-scopes", "revoked", "unavailable", "multiple-sites", "other-site"].includes(
+        scenario,
+      )
+    ) {
       throw new IntegrationError("invalid_response", "Cenário desconhecido.");
     }
     const scopes =
@@ -166,7 +170,9 @@ export class FakeIssueTrackerAuthProvider implements IssueTrackerAuthProvider {
     const sites =
       scenario === "multiple-sites"
         ? [{ ...FAKE_JIRA_SITE }, { ...FAKE_JIRA_SECOND_SITE }]
-        : [{ ...FAKE_JIRA_SITE }];
+        : scenario === "other-site"
+          ? [{ ...FAKE_JIRA_SECOND_SITE }]
+          : [{ ...FAKE_JIRA_SITE }];
     return { tokens: this.tokens(scenario, 1, scopes), sites };
   }
 

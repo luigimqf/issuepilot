@@ -102,6 +102,8 @@ export const OAUTH_RESULTS = [
   "instalacao_em_uso",
   "pedido_enviado",
   "varios_sites",
+  "outro_site",
+  "site_trocado",
   "erro",
 ] as const;
 export type OAuthResult = (typeof OAUTH_RESULTS)[number];

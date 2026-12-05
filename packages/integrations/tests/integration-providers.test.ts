@@ -205,6 +205,12 @@ describe("fake do Jira: cenários de conexão", () => {
     expect(sites).toEqual([FAKE_JIRA_SITE, FAKE_JIRA_SECOND_SITE]);
   });
 
+  it("other-site: a conta autorizou só o site beta (sem acesso ao acme)", async () => {
+    const { sites, tokens } = await auth().exchangeCode("fake-other-site");
+    expect(sites).toEqual([FAKE_JIRA_SECOND_SITE]);
+    expect(tokens.scopes).toEqual([...JIRA_REQUIRED_SCOPES]);
+  });
+
   it("missing-scopes: sem manage:jira-webhook", async () => {
     const { tokens } = await auth().exchangeCode("fake-missing-scopes");
     expect(tokens.scopes).not.toContain("manage:jira-webhook");

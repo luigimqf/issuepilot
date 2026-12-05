@@ -127,6 +127,7 @@ export { GithubGitProvider, GithubGitProviderFactory } from "./github/github-git
 export { GithubWebhookHandler } from "./github/github-webhook-handler.js";
 export {
   createIntegrationProviders,
+  FAKE_JIRA_CLIENT_ID,
   FAKE_WEBHOOK_SECRETS,
   githubCallbackUrl,
   type IntegrationProviders,

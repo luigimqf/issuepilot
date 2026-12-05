@@ -50,6 +50,9 @@ export const FAKE_WEBHOOK_SECRETS = {
   github: "test-github-webhook-secret",
 } as const;
 
+/** Client id do app do Jira no fake: o `iss` que o handler de webhook exige nos testes. */
+export const FAKE_JIRA_CLIENT_ID = "test-jira-client-id";
+
 /** Callback do GitHub App (`Callback URL` configurada no app). */
 export function githubCallbackUrl(apiUrl: string): string {
   return `${apiUrl.replace(/\/+$/, "")}/integrations/github/oauth/callback`;
@@ -91,7 +94,10 @@ export function createIntegrationProviders(
       issueTracker: fake.issueTracker,
       git: fake.git,
       // A verificação de webhook não faz rede: os testes usam os handlers reais com segredos de teste.
-      jiraWebhooks: new JiraWebhookHandler({ clientSecret: FAKE_WEBHOOK_SECRETS.jira }),
+      jiraWebhooks: new JiraWebhookHandler({
+        clientId: FAKE_JIRA_CLIENT_ID,
+        clientSecret: FAKE_WEBHOOK_SECRETS.jira,
+      }),
       githubWebhooks: new GithubWebhookHandler(FAKE_WEBHOOK_SECRETS.github),
       fake,
     };
@@ -119,7 +125,10 @@ export function createIntegrationProviders(
       issueTracker: () => new JiraIssueTrackerFactory(),
       git: () => new GithubGitProviderFactory(githubApp()),
       jiraWebhooks: () =>
-        new JiraWebhookHandler({ clientSecret: env.JIRA_OAUTH_CLIENT_SECRET ?? "" }),
+        new JiraWebhookHandler({
+          clientId: env.JIRA_OAUTH_CLIENT_ID ?? "",
+          clientSecret: env.JIRA_OAUTH_CLIENT_SECRET ?? "",
+        }),
       githubWebhooks: () => new GithubWebhookHandler(env.GITHUB_APP_WEBHOOK_SECRET ?? ""),
       fake: () => undefined,
     });

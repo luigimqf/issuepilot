@@ -28,6 +28,11 @@ export async function listStatusMappings(
   return tx.select().from(statusMappings).where(scope);
 }
 
+/** Todas as linhas do tenant da transação: padrão e sobreposições de todos os projetos. */
+export async function listAllStatusMappings(tx: Tx): Promise<StatusMappingRow[]> {
+  return tx.select().from(statusMappings);
+}
+
 export async function projectExists(tx: Tx, projectId: string): Promise<boolean> {
   const rows = await tx
     .select({ id: projects.id })
