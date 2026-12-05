@@ -1,6 +1,5 @@
-import { getSignInUrl } from "@workos-inc/authkit-nextjs";
 import { redirect } from "next/navigation";
-import { identityMode, workosConfigured, workosRedirectUri } from "@/lib/env";
+import { identityMode, workosConfigured } from "@/lib/env";
 import { getSessionToken } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -8,9 +7,8 @@ export const dynamic = "force-dynamic";
 /** Login do console: redireciona para o AuthKit (WorkOS). */
 export default async function LoginPage() {
   if (await getSessionToken()) redirect("/");
-  if (identityMode() === "workos" && workosConfigured()) {
-    redirect(await getSignInUrl({ redirectUri: workosRedirectUri() }));
-  }
+  // A URL do AuthKit é gerada em /auth/sign-in (Route Handler): ela grava o cookie do PKCE.
+  if (identityMode() === "workos" && workosConfigured()) redirect("/auth/sign-in");
   return (
     <main className="grid min-h-screen place-items-center p-8 text-center">
       <div className="max-w-md">

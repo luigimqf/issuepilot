@@ -72,6 +72,8 @@ Uma tarefa só está pronta quando lint, typecheck e todos os testes passam e o 
 - Nunca logue `error.message` de erro de banco: a mensagem do Drizzle ("Failed query: … params: …") traz os parâmetros (e-mails, nomes). O `ErrorFilter` usa `describeForLog` (tipo, código do Postgres, pilha).
 - Next 16: o antigo `middleware.ts` é `apps/web/proxy.ts`. Páginas do console dependem da sessão: o layout `(console)` é `force-dynamic` (sem isso o build pré-renderiza a página como estática). O servidor do console chama a API por `API_INTERNAL_URL` (no compose, `http://api:3001/api`).
 
+- Login com a WorkOS real: o início fica no Route Handler `/auth/sign-in` (gravar o cookie do PKCE na renderização de `/login` dá 500). No painel da WorkOS, além do redirect `APP_URL/auth/callback`, configure o Sign-in endpoint `APP_URL/auth/sign-in`; sem ele, o link do convite volta ao callback sem `state` e a AuthKit recusa ("Missing required auth parameter").
+
 ## Nunca
 
 - Commitar segredos ou `.env`. Use `.env.example`.
