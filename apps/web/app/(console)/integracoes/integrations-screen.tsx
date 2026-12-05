@@ -28,6 +28,9 @@ const formatDate = (iso: string) => DATE_FORMAT.format(new Date(iso));
 
 type Tone = "success" | "info" | "warning" | "danger";
 
+/** `resultado=erro` sem fornecedor reconhecido (spec 002 › Textos da interface). */
+const GENERIC_CONNECT_ERROR = "Não foi possível conectar a integração. Tente de novo.";
+
 function outcomeMessage(
   result: ConnectionResult,
   provider: IntegrationProvider,
@@ -95,7 +98,8 @@ function Alert({
 
 interface Props {
   integrations: Integration[];
-  outcome: { result: ConnectionResult; provider: IntegrationProvider } | null;
+  /** `provider` nulo só com `erro`: a volta chegou num callback de fornecedor não reconhecido. */
+  outcome: { result: ConnectionResult; provider: IntegrationProvider | null } | null;
 }
 
 export function IntegrationsScreen(props: Props) {
@@ -122,9 +126,11 @@ function Screen({ integrations, outcome }: Props) {
     setBanner(null);
   };
 
-  const message = banner
-    ? outcomeMessage(banner.result, banner.provider, byProvider(banner.provider))
-    : null;
+  const message = !banner
+    ? null
+    : banner.provider
+      ? outcomeMessage(banner.result, banner.provider, byProvider(banner.provider))
+      : { tone: "danger" as const, text: GENERIC_CONNECT_ERROR };
 
   return (
     <div>

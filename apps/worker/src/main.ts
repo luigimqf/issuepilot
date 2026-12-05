@@ -27,6 +27,7 @@ const queues = createQueues({
   // Recusa INTEGRATIONS_PROVIDER=fake fora de NODE_ENV=test, como a API.
   providers: createIntegrationProviders(process.env),
   vault: new CredentialVault(new LazyMasterKeyProvider(masterKey)),
+  redis: connection,
 });
 
 for (const { name, schedulers = [] } of queues) {

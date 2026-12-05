@@ -4,19 +4,25 @@ import {
   Get,
   HttpCode,
   Inject,
+  Logger,
   Param,
   Post,
   Query,
   Redirect,
+  Req,
+  Res,
 } from "@nestjs/common";
 import {
   integrationProviderSchema,
+  OAUTH_BINDING_COOKIE,
   oauthCallbackQuerySchema,
   type Integration,
   type IntegrationProvider,
+  type OAuthStartResponse,
 } from "@issue-pilot/contracts";
 import { integrationsRepo, type DbClient } from "@issue-pilot/db";
 import { CurrentAuth, Public, RequirePermission } from "../../common/guards/decorators.js";
+import { readCookie } from "../../common/http/cookies.js";
 import type { UserAuth } from "../../common/guards/auth.types.js";
 import { uuidParam } from "../../common/validation/uuid-param.pipe.js";
 import { ZodPipe } from "../../common/validation/zod.pipe.js";
@@ -27,8 +33,18 @@ import { toIntegration } from "./mappers.js";
 
 const providerParam = new ZodPipe(integrationProviderSchema);
 
+/** O mínimo do request/response do Express que o callback usa. */
+interface CallbackRequest {
+  headers: { cookie?: string };
+}
+interface CallbackResponse {
+  setHeader(name: string, value: string): unknown;
+}
+
 @Controller("integrations")
 export class IntegrationsController {
+  private readonly logger = new Logger(IntegrationsController.name);
+
   constructor(
     @Inject(DB_CLIENT) private readonly db: DbClient,
     private readonly connection: IntegrationConnectionService,
@@ -51,13 +67,14 @@ export class IntegrationsController {
   async start(
     @CurrentAuth() auth: UserAuth,
     @Param("provider", providerParam) provider: IntegrationProvider,
-  ): Promise<{ authorizeUrl: string }> {
-    return { authorizeUrl: await this.connection.start(auth, provider) };
+  ): Promise<OAuthStartResponse> {
+    return this.connection.start(auth, provider);
   }
 
   /**
    * GET /integrations/{provider}/oauth/callback (integrationOAuthCallback): público (o navegador volta do
-   * fornecedor sem o token do console); a autorização vem do state. Sempre redireciona ao console.
+   * fornecedor sem o token do console); a autorização vem do state e do cookie `ip_oauth_binding` gravado
+   * pelo console ao iniciar. Sempre redireciona ao console e apaga o cookie.
    */
   @Get(":provider/oauth/callback")
   @Public()
@@ -65,15 +82,27 @@ export class IntegrationsController {
   async callback(
     @Param("provider") rawProvider: string,
     @Query() rawQuery: Record<string, unknown>,
+    @Req() req: CallbackRequest,
+    @Res({ passthrough: true }) res: CallbackResponse,
   ): Promise<{ url: string; statusCode: number }> {
     const provider = integrationProviderSchema.safeParse(rawProvider);
-    const fallback: IntegrationProvider = provider.success ? provider.data : "jira";
+    if (!provider.success) {
+      // Ex.: Callback URL do app configurada com outro caminho. Sem fornecedor reconhecido, a tela mostra o
+      // texto genérico (não chama de Jira o que não é).
+      this.logger.warn(
+        `Callback com fornecedor desconhecido no caminho: ${JSON.stringify(rawProvider.slice(0, 32))}.`,
+      );
+      return { url: this.connection.resultUrl(null, "erro"), statusCode: 302 };
+    }
+    res.setHeader("Set-Cookie", this.connection.clearBindingCookie(provider.data));
     const query = oauthCallbackQuerySchema.safeParse(rawQuery);
-    const outcome =
-      provider.success && query.success
-        ? await this.connection.callback(provider.data, query.data)
-        : { result: "erro" as const };
-    return { url: this.connection.resultUrl(fallback, outcome.result), statusCode: 302 };
+    if (!query.success) {
+      this.logger.warn(`Callback de ${provider.data} sem state ou com parâmetros inválidos.`);
+      return { url: this.connection.resultUrl(provider.data, "erro"), statusCode: 302 };
+    }
+    const binding = readCookie(req.headers.cookie, OAUTH_BINDING_COOKIE);
+    const outcome = await this.connection.callback(provider.data, query.data, binding);
+    return { url: this.connection.resultUrl(provider.data, outcome.result), statusCode: 302 };
   }
 
   /** POST /integrations/{integrationId}/test (testIntegration). */

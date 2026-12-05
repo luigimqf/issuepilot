@@ -143,3 +143,10 @@ export {
   type JiraCredentials,
   type StoredIntegrationCredentials,
 } from "./jira/jira-access-token.js";
+export {
+  jiraWebhookLockKey,
+  withJiraWebhookLock,
+  withRedisLock,
+  type RedisLockClient,
+  type RedisLockOptions,
+} from "./jira/jira-webhook-lock.js";

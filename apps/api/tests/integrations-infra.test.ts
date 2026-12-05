@@ -1,5 +1,5 @@
 // T13: state do OAuth no Redis, trava do adapter fake de integrações, configuração e vault com o banco.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createDbClient, integrationsRepo, type DbClient } from "@issue-pilot/db";
 import { CredentialVault, LocalMasterKeyProvider } from "@issue-pilot/integrations";
 import { Redis } from "ioredis";
@@ -7,7 +7,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 
-import { OAuthStateStore } from "../src/modules/integrations/oauth-state.store.js";
+import {
+  bindingMatches,
+  OAuthStateStore,
+  stateBindingOf,
+} from "../src/modules/integrations/oauth-state.store.js";
 import { seedTenant } from "./helpers.js";
 
 const redis = new Redis(process.env.REDIS_URL || "redis://localhost:6379", { lazyConnect: true });
@@ -23,39 +27,57 @@ describe("OAuthStateStore", () => {
   const store = new OAuthStateStore(redis);
 
   it("state é aleatório e vale uma única vez", async () => {
-    const state = await store.create(payload);
+    const { state } = await store.create(payload);
     expect(state).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    expect(await store.create(payload)).not.toBe(state);
-    expect(await store.consume(state, "jira")).toEqual(payload);
-    expect(await store.consume(state, "jira")).toBeNull();
+    expect((await store.create(payload)).state).not.toBe(state);
+    expect(await store.consume(state, "jira")).toEqual({ ok: true, payload });
+    expect(await store.consume(state, "jira")).toEqual({ ok: false, reason: "unknown" });
+  });
+
+  it("devolve o stateBinding (SHA-256 do state em base64url) para o cookie do navegador", async () => {
+    const { state, stateBinding } = await store.create(payload);
+    expect(stateBinding).toBe(createHash("sha256").update(state).digest("base64url"));
+    expect(stateBindingOf(state)).toBe(stateBinding);
+    expect(bindingMatches(state, stateBinding)).toBe(true);
+    expect(bindingMatches(state, stateBindingOf("outro"))).toBe(false);
+    expect(bindingMatches(state, undefined)).toBe(false);
+    expect(bindingMatches(state, "curto")).toBe(false);
+    await store.consume(state, "jira");
   });
 
   it("dois callbacks simultâneos com o mesmo state: só um passa", async () => {
-    const state = await store.create(payload);
+    const { state } = await store.create(payload);
     const results = await Promise.all([store.consume(state, "jira"), store.consume(state, "jira")]);
-    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
   });
 
-  it("desconhecido, malformado e de outro fornecedor são recusados", async () => {
-    expect(await store.consume(randomBytes(32).toString("base64url"), "jira")).toBeNull();
-    expect(await store.consume("x", "jira")).toBeNull();
-    expect(await store.consume("../../etc", "jira")).toBeNull();
-    const state = await store.create(payload);
-    expect(await store.consume(state, "github")).toBeNull();
+  it("desconhecido, malformado e de outro fornecedor são recusados com o motivo", async () => {
+    expect(await store.consume(randomBytes(32).toString("base64url"), "jira")).toEqual({
+      ok: false,
+      reason: "unknown",
+    });
+    expect(await store.consume("x", "jira")).toEqual({ ok: false, reason: "malformed" });
+    expect(await store.consume("../../etc", "jira")).toEqual({ ok: false, reason: "malformed" });
+    const { state } = await store.create(payload);
+    expect(await store.consume(state, "github")).toEqual({
+      ok: false,
+      reason: "other_provider",
+      stateProvider: "jira",
+    });
     // Consumido pela tentativa errada: também não serve mais para o fornecedor certo.
-    expect(await store.consume(state, "jira")).toBeNull();
+    expect(await store.consume(state, "jira")).toEqual({ ok: false, reason: "unknown" });
   });
 
   it("expirado é recusado", async () => {
     const shortLived = new OAuthStateStore(redis, 1);
-    const state = await shortLived.create(payload);
+    const { state } = await shortLived.create(payload);
     expect(await redis.ttl(`oauth-state:${state}`)).toBe(1);
     await new Promise((resolve) => setTimeout(resolve, 1_100));
-    expect(await shortLived.consume(state, "jira")).toBeNull();
+    expect(await shortLived.consume(state, "jira")).toEqual({ ok: false, reason: "unknown" });
   });
 
   it("TTL padrão de 10 minutos", async () => {
-    const state = await store.create(payload);
+    const { state } = await store.create(payload);
     const ttl = await redis.ttl(`oauth-state:${state}`);
     expect(ttl).toBeGreaterThan(590);
     expect(ttl).toBeLessThanOrEqual(600);

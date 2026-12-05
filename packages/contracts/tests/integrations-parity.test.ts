@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as contracts from "../src/index.js";
+import { loadOpenApi, type OpenApiOperation } from "../scripts/openapi.js";
 import { body, expectParity, ok, type ParityPair } from "./parity.js";
 
 // Paridade entre os schemas Zod de packages/contracts e contracts/openapi.yaml (rotas da feature 002).
@@ -39,6 +40,52 @@ describe("parâmetros do callback e da listagem de status", () => {
 
   it("projectKey é opcional", () => {
     expect(contracts.issueTrackerStatusesQuerySchema.parse({})).toEqual({});
+  });
+});
+
+describe("segunda revisão (2026-12-05)", () => {
+  it("mensagens dos status do Jira ficam em INTEGRATION_MESSAGES [R5]", () => {
+    expect(contracts.INTEGRATION_MESSAGES).toMatchObject({
+      jiraNotConnected: "Conecte o Jira para escolher os status.",
+      unknownJiraStatus: "Status não encontrado no Jira.",
+    });
+  });
+
+  const doc = loadOpenApi();
+  const operation = (path: string, method: string) =>
+    doc.paths[path]?.[method] as OpenApiOperation & {
+      description?: string;
+      parameters?: Array<{ name?: string; in?: string; $ref?: string }>;
+    };
+
+  it("PUT /status-mappings declara 424 e a regra de quando consulta o Jira [B1, B2]", () => {
+    const put = operation("/status-mappings", "put");
+    expect(put.responses["424"]).toEqual({ $ref: "#/components/responses/IntegrationUnavailable" });
+    expect(put.description).toContain("Só status novos ou alterados consultam o Jira");
+  });
+
+  it("Path do cookie: o callback de cada fornecedor, sob o caminho do API_URL [R1]", () => {
+    expect(contracts.oauthBindingCookiePath("http://localhost:3000/api", "jira")).toBe(
+      "/api/integrations/jira/oauth/callback",
+    );
+    expect(contracts.oauthBindingCookiePath("https://app.exemplo.test/api/", "github")).toBe(
+      "/api/integrations/github/oauth/callback",
+    );
+    expect(contracts.oauthBindingCookiePath("http://localhost:3001", "jira")).toBe(
+      "/integrations/jira/oauth/callback",
+    );
+  });
+
+  it("start devolve o stateBinding; o callback lê o cookie com o nome do contrato [R1]", () => {
+    expect(
+      contracts.oauthStartResponseSchema.safeParse({ authorizeUrl: "https://x.test/a" }).success,
+    ).toBe(false);
+    const callback = operation("/integrations/{provider}/oauth/callback", "get");
+    const cookie = callback.parameters?.find((p) => p.in === "cookie");
+    expect(cookie?.name).toBe(contracts.OAUTH_BINDING_COOKIE);
+    expect(contracts.OAUTH_BINDING_COOKIE).toBe("ip_oauth_binding");
+    const redirect = callback.responses["302"] as { description: string };
+    expect(redirect.description).toContain("cookie ausente ou diferente");
   });
 });
 

@@ -5,6 +5,7 @@ import { createDbClient, type DbClient } from "@issue-pilot/db";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import postgres from "postgres";
 import { World, type TenantFixture } from "../support/world.js";
+import { apiUrl } from "./urls.js";
 
 let db: DbClient;
 let sql: postgres.Sql;
@@ -57,6 +58,65 @@ test.describe("Integrações", () => {
     await expect(
       card(page, "GitHub").getByRole("button", { name: "Conectar GitHub" }),
     ).toBeVisible();
+  });
+
+  test("o cookie do state vai do console ao callback da API e sai na volta (R1)", async ({
+    page,
+    request,
+  }) => {
+    const { world, tenant } = await setup(request);
+    await world.signIn(page, tenant.people.admin!);
+    await page.goto("/integracoes");
+
+    const callbackPath = new URL(`${apiUrl}/integrations/jira/oauth/callback`).pathname;
+    let sentCookie: string | undefined;
+    await page.route(
+      (url) => url.href.startsWith(apiUrl) && url.pathname === callbackPath,
+      async (route) => {
+        sentCookie = (await route.request().headerValue("cookie")) ?? undefined;
+        const [binding] = await page.context().cookies(route.request().url());
+        expect(binding).toMatchObject({
+          name: "ip_oauth_binding",
+          path: callbackPath,
+          httpOnly: true,
+          sameSite: "Lax",
+          secure: false,
+        });
+        await route.continue();
+      },
+    );
+    await card(page, "Jira").getByRole("button", { name: "Conectar Jira" }).click();
+    await expect(page.getByText("Jira conectado.", { exact: true }).first()).toBeVisible();
+    expect(sentCookie).toMatch(/(^|; )ip_oauth_binding=[A-Za-z0-9_-]{43}(;|$)/);
+    // O console não guarda o cookie em outras rotas, e o redirect da API o apagou.
+    expect((await page.context().cookies()).map((c) => c.name)).not.toContain("ip_oauth_binding");
+  });
+
+  test("volta com erro sem fornecedor reconhecido mostra o texto genérico, não o do Jira", async ({
+    page,
+    request,
+  }) => {
+    const { world, tenant } = await setup(request);
+    await world.signIn(page, tenant.people.admin!);
+    for (const query of ["resultado=erro", "resultado=erro&fornecedor=GitHub"]) {
+      await page.goto(`/integracoes?${query}`);
+      await expect(
+        page.getByRole("alert").filter({
+          hasText: "Não foi possível conectar a integração. Tente de novo.",
+        }),
+      ).toBeVisible();
+      await expect(
+        page.getByText("Não foi possível conectar o Jira", { exact: false }),
+      ).toHaveCount(0);
+    }
+    // Pela API: o callback com fornecedor desconhecido volta sem `fornecedor`.
+    const back = await request.fetch(`${apiUrl}/integrations/GitHub/oauth/callback?state=x`, {
+      maxRedirects: 0,
+      failOnStatusCode: false,
+    });
+    const location = new URL(back.headers()["location"]!);
+    expect(location.searchParams.get("resultado")).toBe("erro");
+    expect(location.searchParams.has("fornecedor")).toBe(false);
   });
 
   test("com erro oferece Reconectar; desconectar o Jira pede confirmação com o texto da spec", async ({

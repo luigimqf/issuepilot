@@ -4,7 +4,15 @@ import { uuidv7 } from "uuidv7";
 import type { IssueTrackerProvider } from "@issue-pilot/integrations";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { JiraWebhookSyncService } from "../src/modules/integrations/jira-webhook-sync.service.js";
-import { call, createTestApp, seedTenant, type SeededTenant, type TestApp } from "./helpers.js";
+import {
+  call,
+  createTestApp,
+  oauthCallback,
+  seedTenant,
+  startOAuth,
+  type SeededTenant,
+  type TestApp,
+} from "./helpers.js";
 
 let t: TestApp;
 let sync: JiraWebhookSyncService;
@@ -30,18 +38,12 @@ async function addProject(tenant: SeededTenant, name: string, key: string | null
 }
 
 async function connectJira(tenant: SeededTenant, code = "fake-ok") {
-  const res = await call<{ authorizeUrl: string }>(
+  const started = await startOAuth(t.baseUrl, tenant.users.admin!.token, "jira");
+  const back = await oauthCallback(
     t.baseUrl,
-    "POST",
-    "/integrations/jira/oauth/start",
-    {
-      token: tenant.users.admin!.token,
-    },
-  );
-  const state = new URL(res.body.authorizeUrl).searchParams.get("state")!;
-  const back = await fetch(
-    `${t.baseUrl}/integrations/jira/oauth/callback?${new URLSearchParams({ code, state })}`,
-    { redirect: "manual" },
+    "jira",
+    { code, state: started.state },
+    started.cookie,
   );
   expect(back.status).toBe(302);
   return (await t.db.withTenant(tenant.id, (tx) =>

@@ -9,6 +9,8 @@ export const INTEGRATION_MESSAGES = {
   tooManyLabels: "No máximo 20 labels por estado.",
   duplicateState: "Estado repetido.",
   incompleteTenantMapping: "O mapeamento padrão precisa ter os 12 estados.",
+  jiraNotConnected: "Conecte o Jira para escolher os status.",
+  unknownJiraStatus: "Status não encontrado no Jira.",
 } as const;
 
 /** Limites do mapeamento (contracts/openapi.yaml › StatusMapping). */
@@ -61,8 +63,24 @@ export type Integration = z.infer<typeof integrationSchema>;
 
 export const integrationListSchema = z.object({ data: z.array(integrationSchema).optional() });
 
-export const oauthStartResponseSchema = z.object({ authorizeUrl: z.url() });
+export const oauthStartResponseSchema = z.object({ authorizeUrl: z.url(), stateBinding: z.string() });
 export type OAuthStartResponse = z.infer<typeof oauthStartResponseSchema>;
+
+/**
+ * Cookie que liga o `state` ao navegador de quem iniciou (spec 002 › Decisões, segunda revisão): guarda o
+ * `stateBinding` (SHA-256 do `state` em base64url), com `Path` no callback de cada fornecedor.
+ */
+export const OAUTH_BINDING_COOKIE = "ip_oauth_binding";
+
+/** Validade do cookie, igual à do `state` (10 minutos). */
+export const OAUTH_BINDING_MAX_AGE_SECONDS = 600;
+
+/**
+ * `Path` do cookie: só o callback do fornecedor (Jira e GitHub iniciados em abas diferentes não se
+ * sobrescrevem). Sai do `API_URL`, que o console e a API conhecem.
+ */
+export const oauthBindingCookiePath = (apiUrl: string, provider: IntegrationProvider): string =>
+  `${new URL(apiUrl).pathname.replace(/\/+$/, "")}/integrations/${provider}/oauth/callback`;
 
 export const SETUP_ACTIONS = ["install", "update", "request"] as const;
 

@@ -17,6 +17,7 @@ Permitir que Admin e Tech Lead criem projetos ligados a um projeto do Jira, vinc
 - Tela **Projetos e repositórios**.
 - Filtragem de projetos por acesso (atribuição no tenant ou no projeto).
 - Ao criar um projeto, mudar sua `issueTrackerProjectKey` ou arquivá-lo, acionar a sincronização do webhook do Jira da feature 002 (filtro `project IN (<chaves dos projetos mapeados>)`).
+- Reconciliação do webhook do Jira (pendência da 002, decidida em 2026-12-05): uma sincronização que falhe (Jira fora, token renovado no meio) precisa ser refeita depois, por exemplo por um job diário que chame a sincronização para as integrações conectadas cujo filtro registrado difere dos projetos mapeados. Hoje o job `jira.webhooks.refresh` só renova webhooks que já existem.
 - Seletor de projeto na tela **Mapeamento de status** (a sobreposição por projeto já existe na API desde a 002).
 
 **Não inclui**

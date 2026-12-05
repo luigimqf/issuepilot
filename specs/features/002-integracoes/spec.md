@@ -1,7 +1,7 @@
 # Feature 002 — Integrações (Jira, GitHub) e mapeamento de status
 
 - **Requisitos do PRD:** RF-005, RF-006
-- **Status:** concluída (2026-12-04)
+- **Status:** concluída (2026-12-04; correções da segunda revisão em 2026-12-05)
 - **Aprovada por / em:** Luigi, 2026-12-04
 
 ## Objetivo
@@ -113,6 +113,13 @@ Funcionalidade: Integrações e mapeamento de status
     Então volto à tela de Integrações com "Sua conta do Jira tem acesso a mais de um site. Remova o acesso do issue-pilot aos outros sites em id.atlassian.com e conecte de novo."
     E nenhuma integração Jira é gravada no meu tenant
 
+  Cenário: Labels continuam salváveis com o Jira desconectado
+    Dado o padrão do tenant "spec_review" → "Em análise"
+    E o Jira desconectado
+    Quando adiciono a label "pronta" em "ready" e salvo
+    Então vejo "Mapeamento salvo."
+    E "spec_review" continua com o status "Em análise"
+
   Cenário: Mapeamento por projeto sobrepõe o do tenant
     Dado o padrão do tenant "spec_review" → "Em análise"
     E o projeto "Pagamentos" com "spec_review" → "Revisão técnica"
@@ -145,6 +152,7 @@ Funcionalidade: Integrações e mapeamento de status
 | Mapeamento salvo | Mapeamento salvo. |
 | Mapeamento inválido | Escolha um status ou informe ao menos uma label. |
 | Falha ao conectar (`resultado=erro`) | Não foi possível conectar o {Fornecedor}. Tente de novo. |
+| Falha ao conectar sem fornecedor reconhecido (`resultado=erro` sem `fornecedor`) | Não foi possível conectar a integração. Tente de novo. |
 | Teste de conexão ok | Conexão com o {Fornecedor} funcionando. |
 | Fornecedor fora do ar (424) | O {Fornecedor} não respondeu. Tente de novo em alguns minutos. |
 | Título da confirmação de desconexão | Desconectar {Fornecedor}? |
@@ -157,6 +165,30 @@ Funcionalidade: Integrações e mapeamento de status
 | Estado repetido | Estado repetido. |
 | Mapeamento padrão incompleto | O mapeamento padrão precisa ter os 12 estados. |
 | Vários sites do Jira (`resultado=varios_sites`) | Sua conta do Jira tem acesso a mais de um site. Remova o acesso do issue-pilot aos outros sites em id.atlassian.com e conecte de novo. |
+| Título da tela Integrações | Integrações |
+| Card do Jira (descrição) | Tarefas e status |
+| Card do GitHub (descrição) | Repositórios e pull requests |
+| Jira desconectado (ajuda do card) | Conecte o Jira para a pipeline ler as tarefas e atualizar o status. |
+| GitHub desconectado (ajuda do card) | Instale o app do issue-pilot na organização do GitHub e escolha os repositórios. |
+| Situação da integração | Conectada · Com erro · Desconectada |
+| Rótulo da conta (Jira) | Site |
+| Rótulo da conta (GitHub) | Organização |
+| Rótulo de quem conectou | Conectada por (valor: {nome} · {data e hora}) |
+| Rótulo do último teste | Último teste (valor: {data e hora} · ok, ou {data e hora} · falhou) |
+| Integração nunca testada | Nunca testada |
+| Botão testar | Testar conexão |
+| Botão cancelar (confirmação de desconexão) | Cancelar |
+| Título da tela Mapeamento de status | Mapeamento de status |
+| Mapeamento sem Jira conectado (complemento e link) | Enquanto isso, a pipeline usa só as labels. · Ir para Integrações |
+| Título da tabela do mapeamento | Estados da pipeline (contagem: {n} estados) |
+| Colunas do mapeamento | Estado · Status do Jira · Labels |
+| Opção sem status | Nenhum (só labels) |
+| Ajuda das labels | Labels: sem espaços, até 100 caracteres; Enter adiciona. Repetidas são ignoradas. |
+| Botão salvar mapeamento | Salvar |
+| Botão descartar mapeamento | Descartar alterações |
+| Jira inacessível no mapeamento, credencial perdida (424: revogada, sem permissão ou site removido) | Não foi possível acessar o Jira. Reconecte a integração. |
+| Jira inacessível no mapeamento, indisponível (424: fora do ar ou limite de requisições) | O Jira não respondeu. Tente de novo em alguns minutos. |
+| Sem permissão para a tela | Você não tem permissão para esta ação. |
 | Rótulos dos estados | Aguardando PO (needs_info) · Pronta (ready) · Gerando spec (spec_generating) · Revisão do plano (spec_review) · Plano aprovado (spec_approved) · Implementando (implementing) · Verificando qualidade (quality_check) · Revisão da implementação (impl_review) · PR em rascunho (pr_draft) · Em code review (in_code_review) · Concluída (done) · Escalada (escalated) |
 
 ## Decisões registradas
@@ -177,6 +209,12 @@ Funcionalidade: Integrações e mapeamento de status
 - Na revisão (2026-12-04, decidido pelo Luigi): o `PUT /status-mappings` do padrão do tenant exige os 12 estados (400 "O mapeamento padrão precisa ter os 12 estados."); o de projeto continua aceitando só os estados que sobrepõe. Até 20 labels por estado.
 - Na revisão (2026-12-04, decidido pelo Luigi): a Atlassian devolve todos os sites que a pessoa já autorizou para o app. Na reconexão vale o site já conectado no tenant; com um só site, ele; com mais de um e nenhum já conectado, nada é gravado e o console mostra o aviso de vários sites (`resultado=varios_sites`).
 - Na revisão (2026-12-04): o callback só conecta se quem iniciou continua ativo, com `integrations.manage` e com o tenant ativo; senão `resultado=erro`. Desconectar o Jira e sincronizar o webhook usam a mesma trava, e a sincronização e a renovação de webhooks só gravam em integração não desconectada (o webhook criado no meio de uma desconexão é apagado).
+- Na segunda revisão (2026-12-05, decidido pelo Luigi): o `PUT /status-mappings` só consulta o Jira para status novos ou alterados; um status igual ao já salvo naquele estado e escopo passa sem consultar o Jira e mantém o `externalStatusName` gravado. Assim, com o Jira desconectado ou inacessível, as labels continuam salváveis. Status novo ou alterado sem Jira conectado ou com o Jira inacessível continua devolvendo 424 (declarado no contrato).
+- Na segunda revisão (2026-12-05, decidido pelo Luigi): o `state` do OAuth/instalação fica ligado ao navegador de quem iniciou. Ao iniciar, o console grava um cookie httpOnly (`SameSite=Lax`) com o hash do `state`; o callback recusa com `resultado=erro`, sem gravar nada, se o cookie faltar ou não bater. Evita que a URL de autorização enviada a outra pessoa ligue a conta dela ao tenant de quem iniciou. No desenho aprovado (Luigi, 2026-12-05): o start devolve o `stateBinding`, o cookie se chama `ip_oauth_binding` e tem `Path` no callback de cada fornecedor (Jira e GitHub iniciados em abas diferentes não se sobrescrevem; duas abas do mesmo fornecedor → vale a última), e o `state` é consumido antes de conferir o cookie.
+- Na segunda revisão (2026-12-05, decidido pelo Luigi): conectar o GitHub numa instalação diferente da já conectada no tenant troca a integração para a nova e, depois do commit, desinstala a anterior pela API do GitHub em melhor esforço (falha só é logada), como no desconectar.
+- Na segunda revisão (2026-12-05, decidido pelo Luigi): na escolha do site do Jira, "site já conectado" é o de uma integração `connected` ou `error`; uma integração `disconnected` conta como nenhum site conectado (com mais de um site → `resultado=varios_sites`).
+- No teste manual da segunda revisão (2026-12-05, decidido pelo Luigi): o callback com fornecedor não reconhecido no caminho (ex. `/GitHub/`) redireciona com `resultado=erro` **sem** `fornecedor`, e o console mostra "Não foi possível conectar a integração. Tente de novo." (antes caía em "Jira"). Todo `state` recusado no callback é logado com o motivo — malformado, desconhecido (inclui expirado ou já usado), de outro fornecedor (com o fornecedor do `state`) — e callback sem `state` ou com fornecedor inválido também; o log nunca traz o `state` nem o `code`. Achado: a Callback URL do GitHub App apontava para outro caminho e a volta caía no callback do Jira sem nenhum log.
+- Na segunda revisão (2026-12-05, decidido pelo Luigi): a 002 não refaz o registro do webhook do Jira que falhou ao conectar ou numa sincronização (o job diário só renova webhooks existentes). A reconciliação fica com a feature 003, que passa a mudar o conjunto de projetos mapeados.
 
 ## Perguntas em aberto
 

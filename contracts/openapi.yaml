@@ -772,9 +772,15 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [authorizeUrl]
+                required: [authorizeUrl, stateBinding]
                 properties:
                   authorizeUrl: { type: string, format: uri }
+                  stateBinding:
+                    type: string
+                    description: |
+                      SHA-256 do `state` em base64url. O console grava no cookie httpOnly `ip_oauth_binding`
+                      (`SameSite=Lax`, `Path=<caminho do API_URL>/integrations/{provider}/oauth/callback`, 10 min);
+                      o callback só aceita o `state` com esse cookie (liga o fluxo ao navegador de quem iniciou).
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
   /integrations/{provider}/oauth/callback:
@@ -791,14 +797,17 @@ paths:
         - { name: installation_id, in: query, schema: { type: string }, description: "GitHub; não é confiável sozinho: a posse é conferida com o token do usuário (code)" }
         - { name: setup_action, in: query, schema: { type: string, enum: [install, update, request] }, description: GitHub }
         - { name: error, in: query, schema: { type: string }, description: "Jira: access_denied quando o usuário cancela" }
+        - { name: ip_oauth_binding, in: cookie, schema: { type: string }, description: "`stateBinding` devolvido pelo start; precisa bater com o SHA-256 do `state`. O redirect apaga o cookie." }
       responses:
         "302":
           description: |
-            Redireciona para `<APP_URL>/integracoes?resultado=<r>&fornecedor=<provider>`. Valores de `resultado`:
+            Redireciona para `<APP_URL>/integracoes?resultado=<r>&fornecedor=<provider>`; com fornecedor não reconhecido
+            no caminho, `resultado=erro` sem `fornecedor`. Valores de `resultado`:
             `conectado`, `cancelado`, `escopos` (conectada, mas com escopos faltando), `instalacao_em_uso` (GitHub:
             instalação ligada a outro tenant), `pedido_enviado` (GitHub: `setup_action=request`), `varios_sites`
             (Jira: a conta tem acesso a mais de um site e nenhum deles é o já conectado no tenant; nada é gravado)
-            e `erro` (state inválido, fornecedor fora do ar, posse não confirmada ou quem iniciou perdeu o acesso).
+            e `erro` (state inválido, cookie ausente ou diferente, fornecedor fora do ar, posse não confirmada ou
+            quem iniciou perdeu o acesso). Com o cookie ausente ou diferente, nada é gravado e o `state` fica consumido.
   /integrations/{integrationId}/test:
     post:
       tags: [integrations]
@@ -920,6 +929,10 @@ paths:
         Substitui todas as linhas do escopo. Sem `projectId` (padrão do tenant), `mappings` precisa trazer os 12
         estados, um de cada; com `projectId`, só os estados que o projeto sobrepõe (os outros herdam do tenant).
         Cada estado precisa de um status ou de ao menos uma label.
+        Só status novos ou alterados consultam o Jira: um status igual ao já salvo naquele estado e escopo passa
+        sem consulta e mantém o `externalStatusName` gravado (com o Jira desconectado ou inacessível, as labels
+        continuam salváveis). Status novo ou alterado sem o Jira conectado ou com o Jira inacessível → 424; id
+        que o Jira não lista → 400.
       operationId: putStatusMappings
       x-permission: status_mappings.manage
       x-feature: 002-integracoes
@@ -946,6 +959,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "424": { $ref: "#/components/responses/IntegrationUnavailable" }
 
   # ───────────── issue-templates ─────────────
   /issue-templates:

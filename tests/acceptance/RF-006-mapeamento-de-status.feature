@@ -28,6 +28,14 @@ Funcionalidade: Mapeamento de status
     Então recebo 400 com a mensagem "O mapeamento padrão precisa ter os 12 estados."
     E o mapeamento padrão continua com os 12 estados
 
+  Cenário: Labels continuam salváveis com o Jira desconectado
+    Dado o padrão do tenant "spec_review" → "Em análise"
+    E o Jira desconectado
+    E que sou Tenant Admin
+    Quando adiciono a label "pronta" em "ready" e salvo
+    Então vejo "Mapeamento salvo."
+    E "spec_review" continua com o status "Em análise"
+
   Cenário: Mapeamento por projeto sobrepõe o do tenant
     Dado o padrão do tenant "spec_review" → "Em análise"
     E o projeto "Pagamentos" com "spec_review" → "Revisão técnica"

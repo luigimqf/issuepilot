@@ -1,6 +1,10 @@
 import type { Processor } from "bullmq";
 import type { DbClient } from "@issue-pilot/db";
-import type { CredentialVault, IntegrationProviders } from "@issue-pilot/integrations";
+import type {
+  CredentialVault,
+  IntegrationProviders,
+  RedisLockClient,
+} from "@issue-pilot/integrations";
 import { refreshDueJiraWebhooks } from "./integrations/jira-webhooks-refresh.js";
 import { log } from "./logger.js";
 
@@ -16,6 +20,8 @@ export interface WorkerDeps {
   db: DbClient;
   providers: IntegrationProviders;
   vault: CredentialVault;
+  /** Trava do webhook do Jira, compartilhada com a API. */
+  redis: RedisLockClient;
 }
 
 export const INTEGRATIONS_QUEUE = "integrations";

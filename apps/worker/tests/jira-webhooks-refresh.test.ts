@@ -14,8 +14,10 @@ import {
   IntegrationError,
   LocalMasterKeyProvider,
   toJiraCredentials,
+  withJiraWebhookLock,
   type IntegrationProviders,
 } from "@issue-pilot/integrations";
+import { Redis } from "ioredis";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { refreshDueJiraWebhooks } from "../src/integrations/jira-webhooks-refresh.js";
@@ -23,14 +25,22 @@ import { refreshDueJiraWebhooks } from "../src/integrations/jira-webhooks-refres
 const DAY = 24 * 60 * 60 * 1000;
 let db: DbClient;
 let providers: IntegrationProviders;
+let redis: Redis;
 // Chave própria do teste: integrações de outras execuções (outra chave) caem em "unexpected" e são ignoradas.
 const vault = new CredentialVault(new LocalMasterKeyProvider(randomBytes(32).toString("base64")));
 
 beforeAll(() => {
   db = createDbClient(process.env.DATABASE_URL!, { max: 2 });
   providers = createIntegrationProviders({ INTEGRATIONS_PROVIDER: "fake", NODE_ENV: "test" });
+  redis = new Redis(process.env.REDIS_URL!);
 });
-afterAll(() => db.close());
+afterAll(async () => {
+  await db.close();
+  await redis.quit();
+});
+
+/** Dependências do job (a trava do webhook usa o Redis real, como a API). */
+const deps = () => ({ db, providers, vault, redis });
 
 /** Tenant + usuário + Jira conectado com um webhook que vence em `days` dias. */
 async function seedJira(days: number, scenario = "ok") {
@@ -97,7 +107,7 @@ describe("jira.webhooks.refresh", () => {
     const later = await seedJira(20);
     const revoked = await seedJira(2, "revoked");
 
-    const outcomes = await refreshDueJiraWebhooks({ db, providers, vault });
+    const outcomes = await refreshDueJiraWebhooks(deps());
     const byId = new Map(outcomes.map((o) => [o.integrationId, o]));
 
     expect(byId.get(soon.integrationId)).toMatchObject({ result: "refreshed" });
@@ -133,7 +143,7 @@ describe("jira.webhooks.refresh", () => {
 
   it("o token renovado fica gravado (refresh token rotativo)", async () => {
     const soon = await seedJira(1);
-    await refreshDueJiraWebhooks({ db, providers, vault });
+    await refreshDueJiraWebhooks(deps());
     const row = await integration(soon.tenantId, soon.integrationId);
     const credentials = await db.withTenant(soon.tenantId, (tx) =>
       vault.open<{ refreshToken: string }>(
@@ -147,8 +157,8 @@ describe("jira.webhooks.refresh", () => {
 
   it("segunda falha não grava outro evento", async () => {
     const revoked = await seedJira(2, "revoked");
-    await refreshDueJiraWebhooks({ db, providers, vault });
-    await refreshDueJiraWebhooks({ db, providers, vault });
+    await refreshDueJiraWebhooks(deps());
+    await refreshDueJiraWebhooks(deps());
     const events = await db.withTenant(revoked.tenantId, (tx) =>
       eventsRepo.listEventsByType(tx, "integration.status_changed"),
     );
@@ -179,7 +189,7 @@ describe("jira.webhooks.refresh", () => {
     });
     let outcomes;
     try {
-      outcomes = await refreshDueJiraWebhooks({ db, providers, vault });
+      outcomes = await refreshDueJiraWebhooks(deps());
     } finally {
       spy.mockRestore();
     }
@@ -206,7 +216,7 @@ describe("jira.webhooks.refresh", () => {
     });
     let outcomes;
     try {
-      outcomes = await refreshDueJiraWebhooks({ db, providers, vault });
+      outcomes = await refreshDueJiraWebhooks(deps());
     } finally {
       spy.mockRestore();
     }
@@ -218,5 +228,59 @@ describe("jira.webhooks.refresh", () => {
       eventsRepo.listEventsByType(tx, "integration.status_changed"),
     );
     expect(events).toHaveLength(0);
+  });
+
+  it("com a trava ocupada por uma sincronização que troca os ids, espera e renova os novos (R4)", async () => {
+    const soon = await seedJira(2);
+    const oldIds = (await integration(soon.tenantId, soon.integrationId)).webhookExternalIds;
+    // Só esta integração na rodada: o job chega nela de imediato.
+    vi.spyOn(db, "listJiraWebhooksDueForRefresh").mockResolvedValueOnce([
+      { tenantId: soon.tenantId, integrationId: soon.integrationId },
+    ]);
+    const refreshedIds: string[][] = [];
+    const create = providers.issueTracker.create;
+    const spy = vi.spyOn(providers.issueTracker, "create").mockImplementation((connection) => {
+      const tracker = create(connection);
+      const refresh = tracker.refreshWebhooks.bind(tracker);
+      tracker.refreshWebhooks = async (ids) => {
+        refreshedIds.push(ids);
+        return refresh(ids);
+      };
+      return tracker;
+    });
+
+    let job: ReturnType<typeof refreshDueJiraWebhooks> | undefined;
+    let newIds: string[] = [];
+    try {
+      // A sincronização da API segura a trava enquanto apaga os webhooks antigos e registra os novos.
+      await withJiraWebhookLock(redis, soon.integrationId, async () => {
+        job = refreshDueJiraWebhooks(deps());
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        const tracker = create({ siteId: "fake-cloud-acme", accessToken: "fake-access:ok:1" });
+        await tracker.deleteWebhooks(oldIds);
+        newIds = (
+          await tracker.registerWebhook({
+            url: `https://exemplo.test/api/webhooks/jira/${soon.integrationId}`,
+            filter: "project IN (PAG, CRM)",
+          })
+        ).ids;
+        await db.withTenant(soon.tenantId, (tx) =>
+          integrationsRepo.updateIntegration(tx, soon.integrationId, {
+            webhookExternalIds: newIds,
+            webhookJql: "project IN (PAG, CRM)",
+          }),
+        );
+      });
+      const outcomes = await job!;
+      expect(outcomes).toEqual([
+        expect.objectContaining({ integrationId: soon.integrationId, result: "refreshed" }),
+      ]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(refreshedIds).toEqual([newIds]);
+    const row = await integration(soon.tenantId, soon.integrationId);
+    expect(row).toMatchObject({ status: "connected", webhookExternalIds: newIds });
+    expect(row.webhookExpiresAt!.getTime()).toBeGreaterThan(Date.now() + 29 * DAY);
   });
 });

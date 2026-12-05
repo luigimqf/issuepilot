@@ -1,7 +1,14 @@
 // Fluxo de conexão (spec 002): início (URL de autorização com state) e callback. O callback nunca devolve
 // erro HTTP ao navegador: sempre redireciona para a tela de Integrações com `resultado`.
 import { Inject, Injectable, Logger } from "@nestjs/common";
-import type { IntegrationProvider, OAuthCallbackQuery, OAuthResult } from "@issue-pilot/contracts";
+import {
+  OAUTH_BINDING_COOKIE,
+  oauthBindingCookiePath,
+  type IntegrationProvider,
+  type OAuthCallbackQuery,
+  type OAuthResult,
+  type OAuthStartResponse,
+} from "@issue-pilot/contracts";
 import {
   appendEvent,
   identityRepo,
@@ -35,7 +42,24 @@ import {
 } from "../../infra/tokens.js";
 
 import { JiraWebhookSyncService } from "./jira-webhook-sync.service.js";
-import { OAuthStateStore, type OAuthStatePayload } from "./oauth-state.store.js";
+import {
+  bindingMatches,
+  OAuthStateStore,
+  type ConsumeResult,
+  type OAuthStatePayload,
+} from "./oauth-state.store.js";
+
+/** Motivo da recusa do state no log (nunca o state nem o code). */
+function rejectionReason(result: Exclude<ConsumeResult, { ok: true }>): string {
+  switch (result.reason) {
+    case "malformed":
+      return "malformado.";
+    case "unknown":
+      return "desconhecido, expirado ou já usado.";
+    case "other_provider":
+      return `de outro fornecedor (${result.stateProvider}).`;
+  }
+}
 
 /**
  * Nos até 10 minutos do fluxo, quem iniciou pode ter sido desativado ou perdido `integrations.manage`, e o
@@ -68,32 +92,53 @@ export class IntegrationConnectionService {
     private readonly webhookSync: JiraWebhookSyncService,
   ) {}
 
-  async start(auth: UserAuth, provider: IntegrationProvider): Promise<string> {
-    const state = await this.states.create({
+  async start(auth: UserAuth, provider: IntegrationProvider): Promise<OAuthStartResponse> {
+    const { state, stateBinding } = await this.states.create({
       tenantId: auth.tenantId,
       userId: auth.userId,
       provider,
     });
-    return provider === "jira"
-      ? this.providers.issueTrackerAuth.authorizationUrl(state)
-      : this.providers.gitAuth.installUrl(state);
+    const authorizeUrl =
+      provider === "jira"
+        ? this.providers.issueTrackerAuth.authorizationUrl(state)
+        : this.providers.gitAuth.installUrl(state);
+    return { authorizeUrl, stateBinding };
   }
 
-  /** URL do console para onde o callback redireciona. */
-  resultUrl(provider: IntegrationProvider, result: OAuthResult): string {
+  /** `Set-Cookie` que apaga o cookie do state (mesmo nome e `Path` que o console gravou). */
+  clearBindingCookie(provider: IntegrationProvider): string {
+    const secure = this.config.appUrl.startsWith("https:") ? "; Secure" : "";
+    const path = oauthBindingCookiePath(this.config.apiUrl, provider);
+    return `${OAUTH_BINDING_COOKIE}=; Path=${path}; Max-Age=0; HttpOnly; SameSite=Lax${secure}`;
+  }
+
+  /** URL do console para onde o callback redireciona; sem fornecedor reconhecido, sem `fornecedor`. */
+  resultUrl(provider: IntegrationProvider | null, result: OAuthResult): string {
     const url = new URL(`${this.config.appUrl}/integracoes`);
     url.searchParams.set("resultado", result);
-    url.searchParams.set("fornecedor", provider);
+    if (provider) url.searchParams.set("fornecedor", provider);
     return url.toString();
   }
 
+  /** `binding`: valor do cookie `ip_oauth_binding` que o navegador mandou. */
   async callback(
     provider: IntegrationProvider,
     query: Partial<OAuthCallbackQuery>,
+    binding: string | undefined,
   ): Promise<CallbackOutcome> {
-    // O state é consumido antes de tudo (inclusive no cancelamento): não serve para uma segunda tentativa.
-    const state = query.state ? await this.states.consume(query.state, provider) : null;
-    if (!state) return { result: "erro" };
+    // O state é consumido antes de tudo (inclusive no cancelamento e com o cookie errado): não serve para
+    // uma segunda tentativa, e o link enviado a outra pessoa fica inutilizado no primeiro uso.
+    if (!query.state) return { result: "erro" };
+    const consumed = await this.states.consume(query.state, provider);
+    if (!consumed.ok) {
+      this.logger.warn(`State recusado no callback de ${provider}: ${rejectionReason(consumed)}`);
+      return { result: "erro" };
+    }
+    const state = consumed.payload;
+    if (!bindingMatches(query.state!, binding)) {
+      this.logger.warn(`Callback de ${provider} sem o cookie do state ou com outro cookie.`);
+      return { result: "erro" };
+    }
     try {
       return provider === "jira"
         ? await this.connectJira(state, query)
@@ -126,11 +171,15 @@ export class IntegrationConnectionService {
       const previous = await integrationsRepo.findIntegrationByProvider(tx, "jira");
       // A Atlassian lista todos os sites já autorizados pela conta: na reconexão vale o já conectado;
       // com vários e nenhum conectado, não dá para saber qual a pessoa escolheu (spec 002 › Decisões).
+      // Integração desconectada não conta como site conectado (segunda revisão).
+      const connectedSiteId =
+        previous && previous.status !== "disconnected" ? previous.externalAccountId : null;
       const choice = chooseIssueTrackerSite(
         sites.map((s) => s.id),
-        previous?.externalAccountId ?? null,
+        connectedSiteId,
       );
-      if (!("siteId" in choice)) return { ambiguous: true as const };
+      if ("none" in choice) return { noSite: true as const };
+      if ("ambiguous" in choice) return { ambiguous: true as const };
       const site = sites.find((s) => s.id === choice.siteId)!;
       const encryptedCredentials = await this.vault.seal(
         integrationsRepo.tenantDataKeyStore(tx),
@@ -168,11 +217,12 @@ export class IntegrationConnectionService {
         staleWebhookIds: previous?.webhookExternalIds ?? [],
       };
     });
-    if (!saved) return { result: "erro" };
+    if (!saved || "noSite" in saved) return { result: "erro" };
     if (saved.ambiguous) return { result: "varios_sites" };
 
-    // Depois do commit: registra o webhook se já houver projeto mapeado. Falhar aqui não desfaz a conexão;
-    // a próxima sincronização (mudança de projetos ou job diário) tenta de novo.
+    // Depois do commit: registra o webhook se já houver projeto mapeado. Falhar aqui não desfaz a conexão e a
+    // 002 não tenta de novo (o job diário só renova webhooks existentes): a reconciliação fica com a feature
+    // 003, que muda o conjunto de projetos mapeados (spec 002 › Decisões, segunda revisão).
     try {
       await this.webhookSync.sync(state.tenantId, { staleWebhookIds: saved.staleWebhookIds });
     } catch (error) {
@@ -209,10 +259,18 @@ export class IntegrationConnectionService {
     const missing = missingScopes(gitAuth.requiredPermissions, installation.grantedPermissions);
     const status = statusAfterConnect(missing);
 
-    let integrationId: string | null;
+    let saved: { integrationId: string; previousInstallationId: string | null } | null;
     try {
-      integrationId = await this.db.withTenant(state.tenantId, async (tx) => {
+      saved = await this.db.withTenant(state.tenantId, async (tx) => {
         if (!(await initiatorStillAllowed(tx, state))) return null;
+        // Trocar de instalação: a anterior (se ainda conectada aqui) é desinstalada depois do commit.
+        const previous = await integrationsRepo.findIntegrationByProvider(tx, "github");
+        const previousInstallationId =
+          previous &&
+          previous.status !== "disconnected" &&
+          previous.externalAccountId !== installation.id
+            ? previous.externalAccountId
+            : null;
         const row = await integrationsRepo.upsertConnectedIntegration(tx, {
           id: uuidv7(),
           tenantId: state.tenantId,
@@ -239,7 +297,7 @@ export class IntegrationConnectionService {
             ...(missing.length > 0 ? { missingScopes: missing } : {}),
           },
         });
-        return row.id;
+        return { integrationId: row.id, previousInstallationId };
       });
     } catch (error) {
       // A instalação já roteia os webhooks de outro tenant (ADR-0008): recusa sem gravar nada.
@@ -248,11 +306,27 @@ export class IntegrationConnectionService {
       }
       throw error;
     }
-    if (!integrationId) return { result: "erro" };
+    if (!saved) return { result: "erro" };
+    if (saved.previousInstallationId) await this.uninstallReplaced(saved.previousInstallationId);
     return {
       result: missing.length > 0 ? "escopos" : "conectado",
-      integrationId,
+      integrationId: saved.integrationId,
       tenantId: state.tenantId,
     };
+  }
+
+  /**
+   * Instalação trocada por outra (spec 002 › Decisões, segunda revisão): desinstala a anterior em melhor
+   * esforço, como no desconectar. Já removida no GitHub segue; outra falha só é logada pelo `code`.
+   */
+  private async uninstallReplaced(installationId: string): Promise<void> {
+    try {
+      await this.providers.gitAuth.uninstall(installationId);
+    } catch (error) {
+      if (isIntegrationError(error, "not_found")) return;
+      this.logger.warn(
+        `Desinstalação da instalação anterior do GitHub falhou: ${isIntegrationError(error) ? error.code : "erro"}`,
+      );
+    }
   }
 }

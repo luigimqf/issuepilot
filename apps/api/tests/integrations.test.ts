@@ -1,12 +1,17 @@
 // T14: listar integrações, iniciar a conexão e callback do Jira (RF-005).
+import { createHash } from "node:crypto";
+import { Logger } from "@nestjs/common";
 import { integrationListSchema, integrationSchema } from "@issue-pilot/contracts";
 import { identityRepo, integrationsRepo } from "@issue-pilot/db";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { IntegrationError } from "@issue-pilot/integrations";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   call,
   createTestApp,
   eventsOf,
+  oauthCallback,
   seedTenant,
+  startOAuth,
   type SeededTenant,
   type TestApp,
 } from "./helpers.js";
@@ -26,31 +31,32 @@ const newTenant = () =>
     },
   });
 
-async function start(tenant: SeededTenant, provider = "jira") {
-  const res = await call<{ authorizeUrl: string }>(
-    t.baseUrl,
-    "POST",
-    `/integrations/${provider}/oauth/start`,
-    {
-      token: tenant.users.admin!.token,
-    },
-  );
-  expect(res.status).toBe(200);
-  return new URL(res.body.authorizeUrl);
+/** Cookie do state de cada fluxo iniciado: o que o navegador de quem iniciou manda no callback (T36). */
+const bindingCookies = new Map<string, string>();
+
+async function start(tenant: SeededTenant, provider: "jira" | "github" = "jira") {
+  const started = await startOAuth(t.baseUrl, tenant.users.admin!.token, provider);
+  bindingCookies.set(started.state, started.cookie);
+  return started.url;
 }
 
-/** Volta ao callback da API de teste com os parâmetros dados (o fake aponta para o API_URL do ambiente). */
-async function callback(provider: string, params: Record<string, string>) {
-  const response = await fetch(
-    `${t.baseUrl}/integrations/${provider}/oauth/callback?${new URLSearchParams(params)}`,
-    { redirect: "manual" },
-  );
+/**
+ * Volta ao callback da API de teste com os parâmetros dados (o fake aponta para o API_URL do ambiente).
+ * Por padrão manda o cookie do state, como o navegador de quem iniciou; `null` volta sem cookie.
+ */
+async function callback(
+  provider: string,
+  params: Record<string, string>,
+  cookie: string | null = bindingCookies.get(params.state ?? "") ?? null,
+) {
+  const response = await oauthCallback(t.baseUrl, provider, params, cookie ?? undefined);
   expect(response.status).toBe(302);
   const location = new URL(response.headers.get("location")!);
   return {
     location,
     resultado: location.searchParams.get("resultado"),
     fornecedor: location.searchParams.get("fornecedor"),
+    setCookie: response.headers.get("set-cookie"),
   };
 }
 
@@ -165,6 +171,69 @@ describe("Conta do Jira com acesso a mais de um site", () => {
   });
 });
 
+describe("Escolha do site do Jira (segunda revisão, R6 e R7)", () => {
+  const jiraRow = (tenant: SeededTenant) =>
+    t.db.withTenant(tenant.id, (tx) => integrationsRepo.findIntegrationByProvider(tx, "jira"));
+
+  async function connectThenDisconnect(tenant: SeededTenant) {
+    const url = await start(tenant);
+    await callback("jira", { code: "fake-ok", state: url.searchParams.get("state")! });
+    const row = (await jiraRow(tenant))!;
+    const res = await call(t.baseUrl, "DELETE", `/integrations/${row.id}`, {
+      token: tenant.users.admin!.token,
+    });
+    expect(res.status).toBe(204);
+  }
+
+  it("integração desconectada no site acme não conta: vários sites → varios_sites, nada gravado", async () => {
+    const tenant = await newTenant();
+    await connectThenDisconnect(tenant);
+    const before = await eventsOf(t.db, tenant.id, "integration.connected");
+    const url = await start(tenant);
+    const back = await callback("jira", {
+      code: "fake-multiple-sites",
+      state: url.searchParams.get("state")!,
+    });
+    expect(back.resultado).toBe("varios_sites");
+    expect(await jiraRow(tenant)).toMatchObject({ status: "disconnected" });
+    expect(await eventsOf(t.db, tenant.id, "integration.connected")).toHaveLength(before.length);
+  });
+
+  it("integração com erro no site acme conta como conectada: vários sites → acme", async () => {
+    const tenant = await newTenant();
+    let url = await start(tenant);
+    await callback("jira", { code: "fake-missing-scopes", state: url.searchParams.get("state")! });
+    expect(await jiraRow(tenant)).toMatchObject({ status: "error" });
+    url = await start(tenant);
+    const back = await callback("jira", {
+      code: "fake-multiple-sites",
+      state: url.searchParams.get("state")!,
+    });
+    expect(back.resultado).toBe("conectado");
+    expect(await jiraRow(tenant)).toMatchObject({ externalAccountId: "fake-cloud-acme" });
+  });
+
+  it("conta sem nenhum site autorizado → erro (não varios_sites), nada gravado", async () => {
+    const tenant = await newTenant();
+    const auth = t.integrations.issueTrackerAuth;
+    const original = auth.exchangeCode.bind(auth);
+    const exchange = vi
+      .spyOn(auth, "exchangeCode")
+      .mockImplementationOnce(async (code) => ({ ...(await original(code)), sites: [] }));
+    try {
+      const url = await start(tenant);
+      const back = await callback("jira", {
+        code: "fake-ok",
+        state: url.searchParams.get("state")!,
+      });
+      expect(back.resultado).toBe("erro");
+      expect(await jiraRow(tenant)).toBeNull();
+    } finally {
+      exchange.mockRestore();
+    }
+  });
+});
+
 describe("Quem iniciou perde o acesso durante o fluxo", () => {
   it("sem integrations.manage na volta → erro, sem gravar", async () => {
     const tenant = await newTenant();
@@ -257,9 +326,136 @@ describe("state inválido", () => {
     expect(await listIntegrations(tenant)).toEqual([]);
   });
 
-  it("fornecedor desconhecido no callback → erro", async () => {
-    const back = await callback("gitlab", { code: "x", state: "y" });
+  it("fornecedor desconhecido no callback → erro sem fornecedor (não vira Jira)", async () => {
+    for (const provider of ["gitlab", "GitHub"]) {
+      const back = await callback(provider, { code: "x", state: "y" });
+      expect(back.resultado).toBe("erro");
+      expect(back.fornecedor).toBeNull();
+      expect(back.location.pathname).toBe("/integracoes");
+    }
+  });
+});
+
+describe("Recusa do state é logada com o motivo (teste manual da segunda revisão)", () => {
+  async function warningsDuring(run: () => Promise<unknown>): Promise<string[]> {
+    const warn = vi.spyOn(Logger.prototype, "warn").mockImplementation(() => {});
+    try {
+      await run();
+      return warn.mock.calls.map(([message]) => String(message));
+    } finally {
+      warn.mockRestore();
+    }
+  }
+
+  it("state do GitHub no callback do Jira: loga o fornecedor do state, sem o state nem o code", async () => {
+    const tenant = await newTenant();
+    const params = Object.fromEntries((await start(tenant, "github")).searchParams);
+    const logs = await warningsDuring(async () => {
+      const back = await callback("jira", params);
+      expect(back).toMatchObject({ resultado: "erro", fornecedor: "jira" });
+    });
+    expect(logs).toContainEqual(
+      "State recusado no callback de jira: de outro fornecedor (github).",
+    );
+    for (const line of logs) {
+      expect(line).not.toContain(params.state);
+      expect(line).not.toContain(params.code);
+    }
+  });
+
+  it("desconhecido, malformado, sem state e fornecedor inválido também são logados", async () => {
+    const logs = await warningsDuring(async () => {
+      await callback("jira", { code: "fake-ok", state: "x".repeat(43) });
+      await callback("jira", { code: "fake-ok", state: "curto" });
+      await callback("jira", { code: "fake-ok" });
+      await callback("GitHub", { code: "fake-ok", state: "y" });
+    });
+    expect(logs).toEqual(
+      expect.arrayContaining([
+        "State recusado no callback de jira: desconhecido, expirado ou já usado.",
+        "State recusado no callback de jira: malformado.",
+        "Callback de jira sem state ou com parâmetros inválidos.",
+        'Callback com fornecedor desconhecido no caminho: "GitHub".',
+      ]),
+    );
+  });
+});
+
+describe("state ligado ao navegador de quem iniciou (segunda revisão, R1)", () => {
+  const sha256 = (value: string) => createHash("sha256").update(value).digest("base64url");
+  const cleared = (provider: string) =>
+    new RegExp(
+      `^ip_oauth_binding=; Path=/api/integrations/${provider}/oauth/callback;.*Max-Age=0`,
+      "i",
+    );
+
+  it("o start devolve o stateBinding (SHA-256 do state em base64url)", async () => {
+    const tenant = await newTenant();
+    const started = await startOAuth(t.baseUrl, tenant.users.admin!.token, "jira");
+    expect(started.stateBinding).toBe(sha256(started.state));
+  });
+
+  it("sem cookie → erro, nada gravado e o state fica consumido; o redirect apaga o cookie", async () => {
+    const tenant = await newTenant();
+    const url = await start(tenant);
+    const state = url.searchParams.get("state")!;
+    const back = await callback("jira", { code: "fake-ok", state }, null);
     expect(back.resultado).toBe("erro");
+    expect(back.setCookie).toMatch(cleared("jira"));
+    expect(await listIntegrations(tenant)).toEqual([]);
+    // Quem iniciou não consegue mais usar o mesmo state.
+    expect((await callback("jira", { code: "fake-ok", state })).resultado).toBe("erro");
+    expect(await listIntegrations(tenant)).toEqual([]);
+  });
+
+  it("cookie de outro state → erro e nada gravado", async () => {
+    const tenant = await newTenant();
+    const mine = await start(tenant);
+    const other = await startOAuth(t.baseUrl, tenant.users.admin!.token, "jira");
+    const back = await callback(
+      "jira",
+      { code: "fake-ok", state: mine.searchParams.get("state")! },
+      other.cookie,
+    );
+    expect(back.resultado).toBe("erro");
+    expect(await listIntegrations(tenant)).toEqual([]);
+  });
+
+  it("cookie malformado ou com o próprio state no lugar do hash → erro", async () => {
+    const tenant = await newTenant();
+    for (const value of ["x", "", "%E0%A4%A"]) {
+      const url = await start(tenant);
+      const state = url.searchParams.get("state")!;
+      const back = await callback("jira", { code: "fake-ok", state }, `ip_oauth_binding=${value}`);
+      expect(back.resultado).toBe("erro");
+    }
+    const url = await start(tenant);
+    const state = url.searchParams.get("state")!;
+    expect(
+      (await callback("jira", { code: "fake-ok", state }, `ip_oauth_binding=${state}`)).resultado,
+    ).toBe("erro");
+    expect(await listIntegrations(tenant)).toEqual([]);
+  });
+
+  it("cookie certo entre outros cookies → conecta e o redirect apaga o cookie", async () => {
+    const tenant = await newTenant();
+    const started = await startOAuth(t.baseUrl, tenant.users.admin!.token, "jira");
+    const back = await callback(
+      "jira",
+      { code: "fake-ok", state: started.state },
+      `ip_fake_session=abc; ${started.cookie}; outro=1`,
+    );
+    expect(back.resultado).toBe("conectado");
+    expect(back.setCookie).toMatch(cleared("jira"));
+  });
+
+  it("GitHub sem cookie → erro e a instalação não é gravada", async () => {
+    const tenant = await newTenant();
+    const params = Object.fromEntries((await start(tenant, "github")).searchParams);
+    const back = await callback("github", params, null);
+    expect(back.resultado).toBe("erro");
+    expect(back.setCookie).toMatch(cleared("github"));
+    expect(await listIntegrations(tenant)).toEqual([]);
   });
 });
 
@@ -363,6 +559,96 @@ describe("Instalação do GitHub já conectada a outro tenant", () => {
     });
     expect(back.resultado).toBe("conectado");
     expect(await listIntegrations(tenant)).toHaveLength(1);
+  });
+});
+
+describe("Trocar a instalação do GitHub (segunda revisão, R2)", () => {
+  const installation = (id: string) => t.integrations.state.installations.get(id);
+  const githubRow = (tenant: SeededTenant) =>
+    t.db.withTenant(tenant.id, (tx) => integrationsRepo.findIntegrationByProvider(tx, "github"));
+
+  it("conectar X e depois Y: a integração passa para Y e X é desinstalada", async () => {
+    const tenant = await newTenant();
+    const x = Object.fromEntries((await start(tenant, "github")).searchParams);
+    expect((await callback("github", x)).resultado).toBe("conectado");
+    const y = Object.fromEntries((await start(tenant, "github")).searchParams);
+    expect((await callback("github", y)).resultado).toBe("conectado");
+
+    expect(installation(x.installation_id!)?.uninstalled).toBe(true);
+    expect(installation(y.installation_id!)?.uninstalled).toBe(false);
+    expect(await githubRow(tenant)).toMatchObject({
+      status: "connected",
+      externalAccountId: y.installation_id,
+    });
+    expect(await listIntegrations(tenant)).toHaveLength(1);
+  });
+
+  it("Y já conectada a outro tenant → instalacao_em_uso e X intocada", async () => {
+    const [mine, other] = await Promise.all([newTenant(), newTenant()]);
+    const x = Object.fromEntries((await start(mine, "github")).searchParams);
+    expect((await callback("github", x)).resultado).toBe("conectado");
+    const y = Object.fromEntries((await start(other, "github")).searchParams);
+    expect((await callback("github", y)).resultado).toBe("conectado");
+
+    const again = Object.fromEntries((await start(mine, "github")).searchParams);
+    const back = await callback("github", { ...again, installation_id: y.installation_id! });
+    expect(back.resultado).toBe("instalacao_em_uso");
+    expect(installation(x.installation_id!)?.uninstalled).toBe(false);
+    expect(await githubRow(mine)).toMatchObject({ externalAccountId: x.installation_id });
+  });
+
+  it("reinstalar a mesma instalação não desinstala nada", async () => {
+    const tenant = await newTenant();
+    const x = Object.fromEntries((await start(tenant, "github")).searchParams);
+    await callback("github", x);
+    const again = Object.fromEntries((await start(tenant, "github")).searchParams);
+    expect(
+      (await callback("github", { ...again, installation_id: x.installation_id! })).resultado,
+    ).toBe("conectado");
+    expect(installation(x.installation_id!)?.uninstalled).toBe(false);
+  });
+
+  it("X já removida no GitHub ou GitHub fora ao desinstalar: Y fica conectada mesmo assim", async () => {
+    const tenant = await newTenant();
+    const x = Object.fromEntries((await start(tenant, "github")).searchParams);
+    await callback("github", x);
+    installation(x.installation_id!)!.uninstalled = true;
+    const y = Object.fromEntries((await start(tenant, "github")).searchParams);
+    expect((await callback("github", y)).resultado).toBe("conectado");
+
+    const uninstall = vi
+      .spyOn(t.integrations.gitAuth, "uninstall")
+      .mockRejectedValueOnce(new IntegrationError("unavailable", "GitHub fora do ar (teste)."));
+    try {
+      const z = Object.fromEntries((await start(tenant, "github")).searchParams);
+      expect((await callback("github", z)).resultado).toBe("conectado");
+      expect(uninstall).toHaveBeenCalledWith(y.installation_id);
+      expect(await githubRow(tenant)).toMatchObject({ externalAccountId: z.installation_id });
+    } finally {
+      uninstall.mockRestore();
+    }
+  });
+
+  it("integração desconectada não é desinstalada de novo ao conectar outra", async () => {
+    const tenant = await newTenant();
+    const x = Object.fromEntries((await start(tenant, "github")).searchParams);
+    await callback("github", x);
+    const row = (await githubRow(tenant))!;
+    expect(
+      (
+        await call(t.baseUrl, "DELETE", `/integrations/${row.id}`, {
+          token: tenant.users.admin!.token,
+        })
+      ).status,
+    ).toBe(204);
+    const uninstall = vi.spyOn(t.integrations.gitAuth, "uninstall");
+    try {
+      const y = Object.fromEntries((await start(tenant, "github")).searchParams);
+      expect((await callback("github", y)).resultado).toBe("conectado");
+      expect(uninstall).not.toHaveBeenCalled();
+    } finally {
+      uninstall.mockRestore();
+    }
   });
 });
 

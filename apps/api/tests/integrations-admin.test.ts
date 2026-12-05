@@ -9,7 +9,9 @@ import {
   call,
   createTestApp,
   eventsOf,
+  oauthCallback,
   seedTenant,
+  startOAuth,
   type SeededTenant,
   type TestApp,
 } from "./helpers.js";
@@ -30,19 +32,9 @@ const newTenant = () =>
   });
 
 async function connect(tenant: SeededTenant, provider: "jira" | "github", code = "fake-ok") {
-  const res = await call<{ authorizeUrl: string }>(
-    t.baseUrl,
-    "POST",
-    `/integrations/${provider}/oauth/start`,
-    {
-      token: tenant.users.admin!.token,
-    },
-  );
-  const params = Object.fromEntries(new URL(res.body.authorizeUrl).searchParams);
-  const back = await fetch(
-    `${t.baseUrl}/integrations/${provider}/oauth/callback?${new URLSearchParams({ ...params, code })}`,
-    { redirect: "manual" },
-  );
+  const started = await startOAuth(t.baseUrl, tenant.users.admin!.token, provider);
+  const params = Object.fromEntries(started.url.searchParams);
+  const back = await oauthCallback(t.baseUrl, provider, { ...params, code }, started.cookie);
   expect(back.status).toBe(302);
   return (await t.db.withTenant(tenant.id, (tx) =>
     integrationsRepo.findIntegrationByProvider(tx, provider),

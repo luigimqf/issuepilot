@@ -20,13 +20,17 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   const integrations = await apiFetch<{ data: Integration[] }>("/integrations");
   if (!integrations.ok) throw new Error("Não foi possível carregar as integrações.");
 
-  // Volta do fornecedor: /integracoes?resultado=<...>&fornecedor=<jira|github> (contrato do callback).
+  // Volta do fornecedor: /integracoes?resultado=<...>&fornecedor=<jira|github> (contrato do callback). Com
+  // fornecedor não reconhecido, a API manda só `resultado=erro` e a tela mostra o texto genérico.
   const params = await searchParams;
   const fornecedor = integrationProviderSchema.safeParse(params.fornecedor);
-  const outcome =
-    isConnectionResult(params.resultado) && fornecedor.success
+  const outcome = !isConnectionResult(params.resultado)
+    ? null
+    : fornecedor.success
       ? { result: params.resultado, provider: fornecedor.data }
-      : null;
+      : params.resultado === "erro"
+        ? { result: params.resultado, provider: null }
+        : null;
 
   return <IntegrationsScreen integrations={integrations.data.data} outcome={outcome} />;
 }

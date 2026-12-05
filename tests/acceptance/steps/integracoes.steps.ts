@@ -377,6 +377,46 @@ Given(
   },
 );
 
+Given("o Jira desconectado", async ({ world }) => {
+  const token = world.meTenant!.people.admin!.token;
+  const list = await world.call<{ data: Array<{ id: string; provider: string }> }>(
+    "GET",
+    "/integrations",
+    { token },
+  );
+  const jira = list.body.data.find((i) => i.provider === "jira")!;
+  const res = await world.call("DELETE", `/integrations/${jira.id}`, { token });
+  expect(res.status).toBe(204);
+});
+
+When(
+  "adiciono a label {string} em {string} e salvo",
+  async ({ page }, label: string, state: string) => {
+    await page.goto("/mapeamento-de-status");
+    const row = mappingRow(page, state);
+    await row.getByRole("textbox").fill(label);
+    await row.getByRole("textbox").press("Enter");
+    await page.getByRole("button", { name: "Salvar" }).click();
+  },
+);
+
+Then(
+  "{string} continua com o status {string}",
+  async ({ world, page }, state: string, status: string) => {
+    // Na tela (o select desabilitado mostra o nome gravado) e na API.
+    await expect(mappingRow(page, state).getByRole("combobox")).toHaveValue(STATUS_IDS[status]!);
+    const res = await world.call<{ data: Array<Record<string, unknown>> }>(
+      "GET",
+      "/status-mappings",
+      { token: world.meTenant!.people.admin!.token },
+    );
+    expect(res.body.data.find((m) => m.state === state)).toMatchObject({
+      externalStatus: STATUS_IDS[status],
+      externalStatusName: status,
+    });
+  },
+);
+
 When("salvo o mapeamento padrão do tenant só com {string}", async ({ world }, state: string) => {
   world.data.before = (
     await world.call<{ data: unknown[] }>("GET", "/status-mappings", {

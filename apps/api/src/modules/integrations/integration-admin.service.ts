@@ -15,21 +15,15 @@ import { DB_CLIENT, INTEGRATION_PROVIDERS } from "../../infra/tokens.js";
 import { IntegrationCredentialsService } from "./integration-credentials.service.js";
 import { JiraWebhookSyncService } from "./jira-webhook-sync.service.js";
 import { requiredScopesFor, toIntegration } from "./mappers.js";
-
-const PROVIDER_NAMES = { jira: "Jira", github: "GitHub" } as const;
-
-/** Falhas que pedem reconexão (credencial ou instalação perdida); as outras são indisponibilidade. */
-const RECONNECT_CODES: IntegrationErrorCode[] = ["revoked", "forbidden", "not_found"];
-
-export const testFailedMessage = (provider: IntegrationRow["provider"]) =>
-  `Não foi possível acessar o ${PROVIDER_NAMES[provider]}. Reconecte a integração.`;
+import {
+  integrationUnavailable,
+  needsReconnect,
+  reconnectMessage,
+  unresponsiveMessage,
+} from "./provider-messages.js";
 
 const unavailable = (provider: IntegrationRow["provider"]) =>
-  new ApiError(
-    424,
-    "INTEGRATION_UNAVAILABLE",
-    `O ${PROVIDER_NAMES[provider]} não respondeu. Tente de novo em alguns minutos.`,
-  );
+  integrationUnavailable(unresponsiveMessage(provider));
 
 @Injectable()
 export class IntegrationAdminService {
@@ -63,7 +57,7 @@ export class IntegrationAdminService {
       }
     } catch (error) {
       if (!isIntegrationError(error)) throw error;
-      if (!RECONNECT_CODES.includes(error.code)) {
+      if (!needsReconnect(error.code)) {
         this.logger.warn(`Teste da integração ${row.provider} indisponível: ${error.code}`);
         throw unavailable(row.provider);
       }
@@ -77,7 +71,7 @@ export class IntegrationAdminService {
       await integrationsRepo.updateIntegration(tx, row.id, {
         status,
         lastTestedAt: new Date(),
-        lastTestError: failure ? testFailedMessage(row.provider) : null,
+        lastTestError: failure ? reconnectMessage(row.provider) : null,
       });
       if (status !== row.status) {
         await appendEvent(tx, {

@@ -27,6 +27,7 @@ import { ApiError } from "../../common/errors/api-error.js";
 import type { UserAuth } from "../../common/guards/auth.types.js";
 import { DB_CLIENT } from "../../infra/tokens.js";
 import { IntegrationCredentialsService } from "./integration-credentials.service.js";
+import { integrationUnavailable, providerFailure } from "./provider-messages.js";
 
 const toEntry = (row: StatusMappingRow): StatusMappingEntry => ({
   state: row.state,
@@ -34,8 +35,6 @@ const toEntry = (row: StatusMappingRow): StatusMappingEntry => ({
   externalStatusName: row.externalStatusName,
   labels: row.labels,
 });
-
-const jiraUnavailable = (message: string) => new ApiError(424, "INTEGRATION_UNAVAILABLE", message);
 
 /** Textos da spec (Textos da interface) para cada problema do domínio. */
 const PROBLEM_MESSAGES: Record<StatusMappingProblem, string> = {
@@ -61,7 +60,7 @@ export class StatusMappingsService {
       integrationsRepo.findIntegrationByProvider(tx, "jira"),
     );
     if (!integration || integration.status === "disconnected") {
-      throw jiraUnavailable("Conecte o Jira para escolher os status.");
+      throw integrationUnavailable(INTEGRATION_MESSAGES.jiraNotConnected);
     }
     try {
       const tracker = await this.credentials.issueTracker(auth.tenantId, integration);
@@ -69,7 +68,7 @@ export class StatusMappingsService {
     } catch (error) {
       if (!isIntegrationError(error)) throw error;
       this.logger.warn(`Status do Jira indisponíveis: ${error.code}`);
-      throw jiraUnavailable("Não foi possível acessar o Jira. Reconecte a integração.");
+      throw providerFailure("jira", error.code);
     }
   }
 
@@ -106,22 +105,41 @@ export class StatusMappingsService {
       throw ApiError.validation(message, [{ field, message }]);
     }
 
-    const projectKey = await this.db.withTenant(auth.tenantId, async (tx) => {
+    const { projectKey, saved } = await this.db.withTenant(auth.tenantId, async (tx) => {
       if (projectId && !(await statusMappingsRepo.projectExists(tx, projectId))) {
         throw ApiError.notFound("Projeto não encontrado.");
       }
-      return projectId ? await statusMappingsRepo.projectIssueTrackerKey(tx, projectId) : null;
+      const rows = await statusMappingsRepo.listStatusMappings(tx, projectId);
+      return {
+        projectKey: projectId
+          ? await statusMappingsRepo.projectIssueTrackerKey(tx, projectId)
+          : null,
+        saved: new Map(rows.filter((r) => r.projectId === projectId).map((r) => [r.state, r])),
+      };
     });
 
-    // Nome dos status escolhidos, lido do Jira fora da transação.
-    if (entries.some((e) => e.externalStatus)) {
+    // Só status novos ou alterados consultam o Jira (spec 002 › Decisões, segunda revisão): o igual ao já
+    // salvo naquele estado e escopo mantém o nome gravado, e as labels continuam salváveis com o Jira fora.
+    const toResolve: number[] = [];
+    for (const [index, entry] of entries.entries()) {
+      if (!entry.externalStatus) continue;
+      const previous = saved.get(entry.state);
+      if (previous?.externalStatus === entry.externalStatus) {
+        entry.externalStatusName = previous.externalStatusName;
+      } else {
+        toResolve.push(index);
+      }
+    }
+
+    // Nome dos status novos, lido do Jira fora da transação.
+    if (toResolve.length > 0) {
       const statuses = await this.listStatuses(auth, projectKey ?? undefined);
       const names = new Map(statuses.map((s) => [s.id, s.name]));
-      for (const [index, entry] of entries.entries()) {
-        if (!entry.externalStatus) continue;
-        const name = names.get(entry.externalStatus);
+      for (const index of toResolve) {
+        const entry = entries[index]!;
+        const name = names.get(entry.externalStatus!);
         if (!name) {
-          const message = "Status não encontrado no Jira.";
+          const message = INTEGRATION_MESSAGES.unknownJiraStatus;
           throw ApiError.validation(message, [
             { field: `mappings.${index}.externalStatus`, message },
           ]);

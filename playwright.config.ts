@@ -61,7 +61,8 @@ export default defineConfig({
         {
           command: `pnpm --filter @issue-pilot/web exec next start --port ${new URL(appUrl).port}`,
           url: `${appUrl}/login`,
-          env: { ...testEnv, API_INTERNAL_URL: apiUrl },
+          // API_URL/APP_URL públicos: o console grava o cookie do state no Path do callback da API.
+          env: { ...testEnv, API_INTERNAL_URL: apiUrl, API_URL: apiUrl, APP_URL: appUrl },
           reuseExistingServer: !ci,
         },
       ],

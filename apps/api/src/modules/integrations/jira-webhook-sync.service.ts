@@ -3,11 +3,15 @@
 // Exportado para a feature 003, que chama `sync` quando o conjunto de projetos com chave do Jira muda.
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { integrationsRepo, type DbClient } from "@issue-pilot/db";
-import { isIntegrationError, jiraProjectFilter } from "@issue-pilot/integrations";
+import {
+  isIntegrationError,
+  jiraProjectFilter,
+  withJiraWebhookLock,
+  type RedisLockClient,
+} from "@issue-pilot/integrations";
 import type { AppConfig } from "../../config.js";
 import { APP_CONFIG, DB_CLIENT, REDIS } from "../../infra/tokens.js";
 import { IntegrationCredentialsService } from "./integration-credentials.service.js";
-import { withRedisLock, type RedisLockClient } from "./redis-lock.js";
 
 export interface JiraWebhookSyncResult {
   action: "none" | "registered" | "removed" | "skipped";
@@ -30,11 +34,11 @@ export class JiraWebhookSyncService {
   }
 
   /**
-   * Trava do webhook de uma integração no Redis. A sincronização e o desconectar passam por ela, para um não
-   * registrar ou apagar webhooks no meio do outro.
+   * Trava do webhook de uma integração no Redis (`withJiraWebhookLock`, a mesma do worker). A sincronização,
+   * o desconectar e a renovação passam por ela, para um não registrar, apagar ou renovar no meio do outro.
    */
   withWebhookLock<T>(integrationId: string, fn: () => Promise<T>): Promise<T> {
-    return withRedisLock(this.redis, `lock:jira-webhook-sync:${integrationId}`, fn);
+    return withJiraWebhookLock(this.redis, integrationId, fn);
   }
 
   /**

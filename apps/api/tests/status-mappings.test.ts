@@ -1,5 +1,5 @@
 // T20: status do Jira e mapeamento de status (RF-006).
-import { statusMappingListSchema } from "@issue-pilot/contracts";
+import { INTEGRATION_MESSAGES, statusMappingListSchema } from "@issue-pilot/contracts";
 import { ISSUE_STATES } from "@issue-pilot/domain";
 import { projectsRepo } from "@issue-pilot/db";
 import { uuidv7 } from "uuidv7";
@@ -8,7 +8,9 @@ import {
   call,
   createTestApp,
   eventsOf,
+  oauthCallback,
   seedTenant,
+  startOAuth,
   type SeededTenant,
   type TestApp,
 } from "./helpers.js";
@@ -31,21 +33,8 @@ const newTenant = () =>
   });
 
 async function connectJira(tenant: SeededTenant, code = "fake-ok") {
-  const res = await call<{ authorizeUrl: string }>(
-    t.baseUrl,
-    "POST",
-    "/integrations/jira/oauth/start",
-    {
-      token: tenant.users.admin!.token,
-    },
-  );
-  const state = new URL(res.body.authorizeUrl).searchParams.get("state")!;
-  await fetch(
-    `${t.baseUrl}/integrations/jira/oauth/callback?${new URLSearchParams({ code, state })}`,
-    {
-      redirect: "manual",
-    },
-  );
+  const started = await startOAuth(t.baseUrl, tenant.users.admin!.token, "jira");
+  await oauthCallback(t.baseUrl, "jira", { code, state: started.state }, started.cookie);
 }
 
 const getMappings = async (
@@ -116,6 +105,37 @@ describe("Status do issue tracker", () => {
     expect((await call(t.baseUrl, "GET", path, { token: tenant.users.dev!.token })).status).toBe(
       403,
     );
+  });
+});
+
+describe("Mensagens do 424 dos status (segunda revisão, R5)", () => {
+  const RECONNECT = "Não foi possível acessar o Jira. Reconecte a integração.";
+  const UNRESPONSIVE = "O Jira não respondeu. Tente de novo em alguns minutos.";
+
+  it.each([
+    ["fake-revoked", RECONNECT],
+    ["fake-unavailable", UNRESPONSIVE],
+  ])("%s → 424 com a mensagem da spec no GET e no PUT", async (code, message) => {
+    const tenant = await newTenant();
+    await connectJira(tenant, code);
+    const statuses = await call(t.baseUrl, "GET", "/integrations/issue-tracker/statuses", {
+      token: tenant.users.admin!.token,
+    });
+    expect(statuses.status).toBe(424);
+    expect(statuses.body).toMatchObject({ code: "INTEGRATION_UNAVAILABLE", message });
+    const saved = await put(tenant, {
+      mappings: fullMapping({ ready: { externalStatus: "10001" } }),
+    });
+    expect(saved.status).toBe(424);
+    expect(saved.body).toMatchObject({ code: "INTEGRATION_UNAVAILABLE", message });
+  });
+
+  it("sem Jira conectado → 424 com a mensagem da spec", async () => {
+    const tenant = await newTenant();
+    const statuses = await call(t.baseUrl, "GET", "/integrations/issue-tracker/statuses", {
+      token: tenant.users.admin!.token,
+    });
+    expect(statuses.body).toMatchObject({ message: INTEGRATION_MESSAGES.jiraNotConnected });
   });
 });
 
@@ -197,6 +217,96 @@ describe("Mapeamento de status", () => {
     });
     expect(unknown.status).toBe(400);
     expect(unknown.body).toMatchObject({ message: "Status não encontrado no Jira." });
+  });
+
+  describe("Jira fora depois de salvar um status (segunda revisão, B2)", () => {
+    const disconnectJira = async (tenant: SeededTenant) => {
+      const list = await call<{ data: Array<{ id: string; provider: string }> }>(
+        t.baseUrl,
+        "GET",
+        "/integrations",
+        { token: tenant.users.admin!.token },
+      );
+      const jira = list.body.data.find((i) => i.provider === "jira")!;
+      const res = await call(t.baseUrl, "DELETE", `/integrations/${jira.id}`, {
+        token: tenant.users.admin!.token,
+      });
+      expect(res.status).toBe(204);
+    };
+
+    it.each([
+      ["desconectado", disconnectJira],
+      ["com o token revogado", (tenant: SeededTenant) => connectJira(tenant, "fake-revoked")],
+    ])(
+      "Jira %s: mudar só uma label → 200 e o nome gravado fica; status novo → 424",
+      async (_, breakJira) => {
+        const tenant = await newTenant();
+        await connectJira(tenant);
+        const saved = await put(tenant, {
+          mappings: fullMapping({ spec_review: { externalStatus: "10001" } }),
+        });
+        expect(saved.status).toBe(200);
+        await breakJira(tenant);
+
+        const labelOnly = await put(tenant, {
+          mappings: fullMapping({
+            spec_review: { externalStatus: "10001" },
+            ready: { labels: ["ip:ready", "pronta"] },
+          }),
+        });
+        expect(labelOnly.status).toBe(200);
+        const { data } = await getMappings(tenant);
+        expect(data.find((m) => m.state === "spec_review")).toMatchObject({
+          externalStatus: "10001",
+          externalStatusName: "Em análise",
+        });
+        expect(data.find((m) => m.state === "ready")!.labels).toEqual(["ip:ready", "pronta"]);
+
+        const changed = await put(tenant, {
+          mappings: fullMapping({ spec_review: { externalStatus: "10002" } }),
+        });
+        expect(changed.status).toBe(424);
+        const moved = await put(tenant, {
+          mappings: fullMapping({ ready: { externalStatus: "10001" } }),
+        });
+        expect(moved.status).toBe(424);
+        // Nada mudou com os 424.
+        expect((await getMappings(tenant)).data.find((m) => m.state === "ready")!.labels).toEqual([
+          "ip:ready",
+          "pronta",
+        ]);
+      },
+    );
+
+    it("o status salvo vale por escopo: o do padrão não libera o mesmo status no projeto", async () => {
+      const tenant = await newTenant();
+      await connectJira(tenant);
+      const projectId = tenant.projects.Pagamentos!;
+      await put(tenant, { mappings: fullMapping({ spec_review: { externalStatus: "10001" } }) });
+      expect(
+        (
+          await put(tenant, {
+            projectId,
+            mappings: [{ state: "ready", externalStatus: "10002", labels: [] }],
+          })
+        ).status,
+      ).toBe(200);
+      await disconnectJira(tenant);
+
+      const sameInProject = await put(tenant, {
+        projectId,
+        mappings: [{ state: "ready", externalStatus: "10002", labels: ["pronta"] }],
+      });
+      expect(sameInProject.status).toBe(200);
+      const fromTenant = await put(tenant, {
+        projectId,
+        mappings: [
+          { state: "ready", externalStatus: "10002", labels: [] },
+          { state: "spec_review", externalStatus: "10001", labels: [] },
+        ],
+      });
+      expect(fromTenant.status).toBe(424);
+    });
   });
 
   it("mapeamento por projeto sobrepõe o do tenant só nos estados que define", async () => {

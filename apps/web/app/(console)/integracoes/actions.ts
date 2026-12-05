@@ -1,22 +1,41 @@
 "use server";
 
-import type { Integration, IntegrationProvider } from "@issue-pilot/contracts";
+import {
+  OAUTH_BINDING_COOKIE,
+  OAUTH_BINDING_MAX_AGE_SECONDS,
+  oauthBindingCookiePath,
+  type Integration,
+  type IntegrationProvider,
+  type OAuthStartResponse,
+} from "@issue-pilot/contracts";
 import { revalidatePath } from "next/cache";
+import { cookies } from "next/headers";
 import { apiFetch } from "@/lib/api";
+import { appUrl, publicApiUrl } from "@/lib/env";
 
 export type IntegrationActionResult<T = undefined> =
   { ok: true; data: T } | { ok: false; code: string; message: string };
 
 const PATH = "/integracoes";
 
-/** POST /integrations/{provider}/oauth/start: o navegador segue para a URL do fornecedor. */
+/**
+ * POST /integrations/{provider}/oauth/start: grava o cookie que liga o `state` a este navegador (o callback
+ * da API recusa sem ele) e devolve só a URL do fornecedor; o `stateBinding` não chega ao JS da página.
+ */
 export async function startConnectionAction(
   provider: IntegrationProvider,
 ): Promise<IntegrationActionResult<string>> {
-  const result = await apiFetch<{ authorizeUrl: string }>(`/integrations/${provider}/oauth/start`, {
+  const result = await apiFetch<OAuthStartResponse>(`/integrations/${provider}/oauth/start`, {
     method: "POST",
   });
   if (!result.ok) return { ok: false, code: result.error.code, message: result.error.message };
+  (await cookies()).set(OAUTH_BINDING_COOKIE, result.data.stateBinding, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: appUrl().startsWith("https:"),
+    path: oauthBindingCookiePath(publicApiUrl(), provider),
+    maxAge: OAUTH_BINDING_MAX_AGE_SECONDS,
+  });
   return { ok: true, data: result.data.authorizeUrl };
 }
 

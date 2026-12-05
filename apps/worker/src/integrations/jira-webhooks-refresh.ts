@@ -2,13 +2,16 @@
 // registro; renova os que vencem em até 7 dias (seis tentativas antes de vencer, se o Jira estiver fora).
 // Credencial perdida (revogada, sem permissão) → integração `error` + `integration.status_changed`.
 // As chamadas ao Jira ficam fora da transação; as gravações não acontecem numa integração que foi
-// desconectada nesse meio-tempo.
+// desconectada nesse meio-tempo. Cada renovação roda sob a trava do webhook (a mesma da sincronização e do
+// desconectar na API) e relê a linha dentro dela: uma sincronização pode ter acabado de trocar os ids.
 import { appendEvent, integrationsRepo, type DbClient } from "@issue-pilot/db";
 import {
   isIntegrationError,
   jiraAccessTokenFor,
+  withJiraWebhookLock,
   type CredentialVault,
   type IntegrationProviders,
+  type RedisLockClient,
 } from "@issue-pilot/integrations";
 
 export const JIRA_WEBHOOK_REFRESH_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -21,6 +24,8 @@ export interface JiraWebhookRefreshDeps {
   db: DbClient;
   providers: IntegrationProviders;
   vault: CredentialVault;
+  /** Redis da trava do webhook (`withJiraWebhookLock`). */
+  redis: RedisLockClient;
   now?: () => Date;
 }
 
@@ -43,7 +48,18 @@ function accessToken(deps: JiraWebhookRefreshDeps, tenantId: string, integration
   );
 }
 
-async function refreshOne(
+function refreshOne(
+  deps: JiraWebhookRefreshDeps,
+  tenantId: string,
+  integrationId: string,
+): Promise<JiraWebhookRefreshOutcome> {
+  return withJiraWebhookLock(deps.redis, integrationId, () =>
+    refreshUnderLock(deps, tenantId, integrationId),
+  );
+}
+
+/** Sob a trava: a linha é lida aqui dentro, depois de qualquer sincronização em andamento. */
+async function refreshUnderLock(
   deps: JiraWebhookRefreshDeps,
   tenantId: string,
   integrationId: string,
