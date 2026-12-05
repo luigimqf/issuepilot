@@ -25,7 +25,7 @@ Pré-requisitos: Node 22.12+ (`.nvmrc`), pnpm 9.15 (`packageManager`), Docker. C
 | Só banco e Redis (para testes no host) | `docker compose up -d postgres redis` |
 | Desenvolvimento com hot reload | `pnpm dev` (api em :3001, console em :3000) |
 | Testes (precisa de Postgres com bootstrap + migração) | `pnpm test` |
-| Testes de aceite / e2e | `pnpm test:e2e` (compila api e web e sobe as duas) |
+| Testes de aceite / e2e | `pnpm test:e2e` (compila api e web e sobe as duas; com o `docker compose` no ar nas portas 3000/3001: `E2E_WEB_PORT=3100 E2E_API_PORT=3101 pnpm test:e2e`, senão o Playwright reaproveita os servidores do compose) |
 | Lint + typecheck | `pnpm lint && pnpm typecheck` (o lint inclui `prettier --check`) |
 | Formatar | `pnpm format` |
 | Build | `pnpm build` |
@@ -72,7 +72,11 @@ Uma tarefa só está pronta quando lint, typecheck e todos os testes passam e o 
 - Nunca logue `error.message` de erro de banco: a mensagem do Drizzle ("Failed query: … params: …") traz os parâmetros (e-mails, nomes). O `ErrorFilter` usa `describeForLog` (tipo, código do Postgres, pilha).
 - Next 16: o antigo `middleware.ts` é `apps/web/proxy.ts`. Páginas do console dependem da sessão: o layout `(console)` é `force-dynamic` (sem isso o build pré-renderiza a página como estática). O servidor do console chama a API por `API_INTERNAL_URL` (no compose, `http://api:3001/api`).
 
+- Integrações nos testes usam os adapters fake (`INTEGRATIONS_PROVIDER=fake`, só com `NODE_ENV=test`); o cenário vem do `code` do callback (`fake-ok`, `fake-revoked`, `fake-missing-scopes`, `fake-not-owner`…). No e2e o estado do fake vive no processo da API: para simular o fornecedor, reescreva a query do callback com `page.route` (ver `tests/acceptance/steps/integracoes.steps.ts`), não tente mexer no fake pelo teste.
+- O banco local do compose é o mesmo dos testes: há centenas de tenants e integrações de teste (tokens fake). Scripts manuais contra fornecedores reais devem filtrar pelo tenant certo; o job `jira.webhooks.refresh` do worker do compose (modo real) também tenta renovar webhooks de teste perto do vencimento e os marca `error`.
+- Next: constantes exportadas de um módulo `"use client"` chegam ao servidor como referência de cliente (um array vira proxy). Valores compartilhados entre página (servidor) e tela (cliente) vão num arquivo sem a diretiva (ex. `integracoes/connection-results.ts`). O Next tem o próprio `role="alert"` (route announcer): nos testes, filtre `getByRole("alert")` pelo texto.
 - Login com a WorkOS real: o início fica no Route Handler `/auth/sign-in` (gravar o cookie do PKCE na renderização de `/login` dá 500). No painel da WorkOS, além do redirect `APP_URL/auth/callback`, configure o Sign-in endpoint `APP_URL/auth/sign-in`; sem ele, o link do convite volta ao callback sem `state` e a AuthKit recusa ("Missing required auth parameter").
+- Webhook do Jira (app OAuth) chega com `Authorization: Bearer <JWT>` HS256 assinado com o client secret; claims e headers reais estão no Registro da T27 da feature 002.
 
 ## Nunca
 

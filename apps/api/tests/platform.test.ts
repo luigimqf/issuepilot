@@ -1,6 +1,6 @@
 // T14: GET|POST /platform/tenants, PATCH /platform/tenants/{id} com TenantProvisioningService (compensação).
 import { tenantListSchema, tenantSchema } from "@issue-pilot/contracts";
-import { identityRepo } from "@issue-pilot/db";
+import { identityRepo, statusMappingsRepo } from "@issue-pilot/db";
 import { fakeOrganizationId } from "@issue-pilot/integrations";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -38,6 +38,7 @@ async function tenantData(tenantId: string) {
   return t.db.withTenant(tenantId, async (tx) => ({
     roles: await identityRepo.listRoles(tx),
     invitations: await identityRepo.listInvitations(tx),
+    statusMappings: await statusMappingsRepo.listStatusMappings(tx, null),
   }));
 }
 
@@ -63,7 +64,12 @@ describe("Platform Admin cria tenant", () => {
       name: "Acme",
       externalId: tenant.id,
     });
-    const { roles, invitations } = await tenantData(tenant.id);
+    const { roles, invitations, statusMappings } = await tenantData(tenant.id);
+    // Feature 002: o tenant nasce com o mapeamento padrão só com labels `ip:<estado>` (12 estados).
+    expect(statusMappings).toHaveLength(12);
+    expect(
+      statusMappings.every((m) => m.externalStatus === null && m.labels[0] === `ip:${m.state}`),
+    ).toBe(true);
     expect(roles.map((r) => r.key)).toEqual([
       "tenant_admin",
       "tech_lead",
@@ -105,7 +111,8 @@ describe("Platform Admin cria tenant", () => {
       ids.push(...(tenantListSchema.parse(res.body).data ?? []).map((x) => x.id));
     }
     expect(ids).toContain(globex.id);
-    expect(ids).toHaveLength(first.meta!.total);
+    // Outros arquivos de teste criam tenants em paralelo: o total só pode crescer durante a leitura.
+    expect(new Set(ids).size).toBeGreaterThanOrEqual(first.meta!.total);
   });
 });
 

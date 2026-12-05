@@ -12,6 +12,7 @@ import {
   identityRepo,
   isUniqueViolation,
   type DbClient,
+  statusMappingsRepo,
 } from "@issue-pilot/db";
 import {
   BASE_ROLES,
@@ -73,6 +74,8 @@ export class TenantProvisioningService {
           tx,
           ROLE_KEYS.map((key) => ({ id: uuidv7(), tenantId, key, ...BASE_ROLES[key] })),
         );
+        // Mapeamento de status padrão: labels `ip:<estado>` para os 12 estados (spec 002).
+        await statusMappingsRepo.seedDefaultStatusMappings(tx, tenantId, uuidv7);
         await appendEvent(tx, {
           tenantId,
           eventType: "tenant.created",

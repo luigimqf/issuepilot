@@ -94,7 +94,7 @@ Funcionalidade: PR e revisão
 ## Interface
 
 - **Telas/mockups:** nenhuma (CLI + GitHub)
-- **Endpoints (do contrato):** `POST /issues/{issueKey}/approvals`, `GET|POST /issues/{issueKey}/pull-request`, `POST /webhooks/{provider}/{integrationId}`, `POST /issues/{issueKey}/comments`
+- **Endpoints (do contrato):** `POST /issues/{issueKey}/approvals`, `GET|POST /issues/{issueKey}/pull-request`, `POST /webhooks/github`, `POST /issues/{issueKey}/comments`
 - **Entidades afetadas:** `PullRequest`, `Issue`, `DomainEvent`, `WebhookDelivery`
 
 ## Textos da interface

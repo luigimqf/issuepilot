@@ -171,7 +171,8 @@ Sem a variável `DEPLOY_STAGING_ENABLED`, o merge na `main` roda só o CI: nada 
 
 - WorkOS: redirect URI `<APP_URL>/auth/callback` (com staging em HTTP, confira se o ambiente do WorkOS aceita redirect HTTP).
 - Jira (Atlassian): callback `<APP_URL>/api/integrations/jira/oauth/callback`.
-- GitHub App: webhook e callback apontando para `<APP_URL>/api/…` (quando a feature 002 definir as rotas).
+- GitHub App (ADR-0008): Webhook URL `<APP_URL>/api/webhooks/github` com o segredo `GITHUB_APP_WEBHOOK_SECRET`; Callback URL `<APP_URL>/api/integrations/github/oauth/callback` e "Request user authorization (OAuth) during installation" marcado (com ele o Setup URL fica desabilitado e o GitHub volta pelo Callback URL); marque também "Redirect on update". Eventos: push, pull_request, pull_request_review.
+- Jira: o webhook não é configurado à mão; a API registra um por integração em `<API_URL>/webhooks/jira/<id>` ao conectar.
 
 Primeiro deploy: depois disso, um merge na `main` (ou "Deploy staging" → Run workflow) constrói as imagens, roda `db:bootstrap`, as migrações e sobe os serviços.
 

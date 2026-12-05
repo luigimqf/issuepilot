@@ -1,12 +1,12 @@
 "use client";
 
-import { Home, Users } from "lucide-react";
+import { GitCompareArrows, Home, Plug, Users } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/cn";
 import type { MenuItem } from "@/lib/menu";
 
-const ICONS = { home: Home, users: Users } as const;
+const ICONS = { home: Home, users: Users, plug: Plug, map: GitCompareArrows } as const;
 
 export function NavLink({ item }: { item: MenuItem }) {
   const pathname = usePathname();
@@ -21,7 +21,7 @@ export function NavLink({ item }: { item: MenuItem }) {
         active && "bg-muted font-medium text-foreground",
       )}
     >
-      <Icon className="size-4" aria-hidden />
+      <Icon className="size-4 shrink-0" aria-hidden />
       {item.label}
     </Link>
   );

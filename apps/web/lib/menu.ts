@@ -9,7 +9,7 @@ import {
 export interface MenuItem {
   href: string;
   label: string;
-  icon: "home" | "users";
+  icon: "home" | "users" | "plug" | "map";
   /** Permissão no tenant inteiro exigida para ver o item; nulo = todos. */
   permission: Permission | null;
 }
@@ -18,6 +18,13 @@ export interface MenuItem {
 export const MENU: readonly MenuItem[] = [
   { href: "/", label: "Início", icon: "home", permission: null },
   { href: "/usuarios", label: "Usuários e papéis", icon: "users", permission: "users.manage" },
+  { href: "/integracoes", label: "Integrações", icon: "plug", permission: "integrations.manage" },
+  {
+    href: "/mapeamento-de-status",
+    label: "Mapeamento de status",
+    icon: "map",
+    permission: "status_mappings.manage",
+  },
 ];
 
 export function menuFor(permissions: readonly EffectivePermission[]): MenuItem[] {

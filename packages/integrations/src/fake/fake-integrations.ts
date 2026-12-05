@@ -1,0 +1,477 @@
+// Adapters fake de integração: só para testes (NODE_ENV=test; a fábrica recusa em outro ambiente).
+// Tudo fica em memória num `FakeIntegrationsState` compartilhado pelos fakes, para o teste conferir o que
+// aconteceu (webhooks registrados, apps desinstalados, comentários, transições).
+//
+// Cenários vêm do `code` que volta ao callback (a URL de autorização do fake aponta direto para o callback
+// com `code=fake-ok`; o teste troca o código para outro cenário):
+// - Jira: `fake-ok`, `fake-missing-scopes` (sem `manage:jira-webhook`), `fake-revoked` (conecta, mas o
+//   token já nasce revogado), `fake-unavailable` (conecta, mas as chamadas seguintes encontram o Jira fora
+//   do ar), `fake-multiple-sites` (a conta autorizou dois sites: acme e beta), `fake-error` (fornecedor fora
+//   do ar já na troca do code). "Cancelado" é `error=access_denied`
+//   no callback e não chega ao adapter.
+// - GitHub: `fake-ok`, `fake-not-owner` (instalação não é do usuário), `fake-error`. "Pedido enviado" é
+//   `setup_action=request` e "instalação em uso" é decidido pela API com o banco.
+import { randomInt, randomUUID } from "node:crypto";
+import type {
+  GitAuthProvider,
+  GitInstallation,
+  IssueTrackerAuthProvider,
+  IssueTrackerSite,
+  OAuthTokens,
+} from "../auth/integration-auth-provider.js";
+import { IntegrationError } from "../errors.js";
+import type {
+  GitConnection,
+  GitFile,
+  GitProvider,
+  GitProviderFactory,
+  GitRepository,
+  PullRequest,
+  ReviewComment,
+  ReviewStatus,
+} from "../git/git-provider.js";
+import type {
+  IssueFilters,
+  IssueTrackerConnection,
+  IssueTrackerProvider,
+  IssueTrackerProviderFactory,
+  RegisteredWebhooks,
+  TemplateValidation,
+  TrackerIssue,
+  TrackerStatus,
+  TrackerUser,
+} from "../issue-tracker/issue-tracker-provider.js";
+import { missingMarkdownSections } from "../issue-tracker/template-sections.js";
+import { GITHUB_REQUIRED_PERMISSIONS, JIRA_REQUIRED_SCOPES } from "../required-access.js";
+
+const WEBHOOK_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const TOKEN_TTL_MS = 60 * 60 * 1000;
+
+export const FAKE_JIRA_SITE: IssueTrackerSite = {
+  id: "fake-cloud-acme",
+  url: "https://acme.atlassian.net",
+  name: "acme",
+};
+/** Segundo site, só no cenário `fake-multiple-sites`. */
+export const FAKE_JIRA_SECOND_SITE: IssueTrackerSite = {
+  id: "fake-cloud-beta",
+  url: "https://beta.atlassian.net",
+  name: "beta",
+};
+export const FAKE_GITHUB_ACCOUNT = "acme";
+
+export const FAKE_JIRA_STATUSES: TrackerStatus[] = [
+  { id: "10000", name: "A fazer", category: "todo" },
+  { id: "10001", name: "Em análise", category: "in_progress" },
+  { id: "10002", name: "Revisão técnica", category: "in_progress" },
+  { id: "3", name: "Em andamento", category: "in_progress" },
+  { id: "10003", name: "Concluído", category: "done" },
+];
+
+export interface FakeWebhook {
+  id: string;
+  siteId: string;
+  url: string;
+  filter: string;
+  expiresAt: Date;
+}
+
+export interface FakeIntegrationsOptions {
+  /** Callback do Jira (`JIRA_OAUTH_REDIRECT_URI`). */
+  jiraRedirectUri: string;
+  /** Callback do GitHub (`<API_URL>/integrations/github/oauth/callback`). */
+  githubRedirectUri: string;
+  now?: () => Date;
+}
+
+/** Estado compartilhado pelos fakes; os testes leem e preparam por aqui. */
+export class FakeIntegrationsState {
+  /** Relógio do fake (os testes podem adiantar junto com o do serviço). */
+  now: () => Date;
+  readonly webhooks: FakeWebhook[] = [];
+  readonly issues = new Map<string, TrackerIssue>();
+  readonly comments: Array<{ siteId: string; key: string; id: string; body: string }> = [];
+  /** Status por projeto; projeto ausente usa os status do site. */
+  readonly projectStatuses = new Map<string, TrackerStatus[]>();
+  siteStatuses: TrackerStatus[] = [...FAKE_JIRA_STATUSES];
+  /** Sites cujo token foi revogado depois de conectar. */
+  readonly revokedSites = new Set<string>();
+  readonly refreshes: string[] = [];
+  readonly installations = new Map<string, { accountLogin: string; uninstalled: boolean }>();
+  readonly repositories = new Map<string, GitRepository[]>();
+  readonly files = new Map<string, GitFile>();
+  readonly branches = new Set<string>();
+  readonly pullRequests = new Map<string, PullRequest & { reviews: ReviewStatus[] }>();
+  readonly reviewComments = new Map<string, ReviewComment[]>();
+
+  constructor(now: () => Date = () => new Date()) {
+    this.now = now;
+  }
+
+  /** Prepara uma tarefa num site. */
+  seedIssue(siteId: string, issue: TrackerIssue): void {
+    this.issues.set(`${siteId}/${issue.key}`, { ...issue, labels: [...issue.labels] });
+  }
+
+  webhooksFor(siteId: string): FakeWebhook[] {
+    return this.webhooks.filter((w) => w.siteId === siteId);
+  }
+}
+
+interface ParsedToken {
+  scenario: string;
+  generation: number;
+}
+
+function parseToken(prefix: string, token: string): ParsedToken | null {
+  const match = new RegExp(`^${prefix}:([a-z-]+):(\\d+)$`).exec(token);
+  return match ? { scenario: match[1]!, generation: Number(match[2]) } : null;
+}
+
+function scenarioFromCode(code: string): string {
+  if (!code.startsWith("fake-")) throw new IntegrationError("invalid_response", "Código inválido.");
+  return code.slice("fake-".length);
+}
+
+function callbackUrl(base: string, params: Record<string, string>): string {
+  const url = new URL(base);
+  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+  return url.toString();
+}
+
+// ── Jira ──
+
+export class FakeIssueTrackerAuthProvider implements IssueTrackerAuthProvider {
+  readonly requiredScopes = JIRA_REQUIRED_SCOPES;
+
+  constructor(
+    private readonly state: FakeIntegrationsState,
+    private readonly redirectUri: string,
+  ) {}
+
+  authorizationUrl(state: string): string {
+    return callbackUrl(this.redirectUri, { code: "fake-ok", state });
+  }
+
+  async exchangeCode(code: string): Promise<{ tokens: OAuthTokens; sites: IssueTrackerSite[] }> {
+    const scenario = scenarioFromCode(code);
+    if (scenario === "error") throw new IntegrationError("unavailable", "Jira fora do ar (fake).");
+    if (!["ok", "missing-scopes", "revoked", "unavailable", "multiple-sites"].includes(scenario)) {
+      throw new IntegrationError("invalid_response", "Cenário desconhecido.");
+    }
+    const scopes =
+      scenario === "missing-scopes"
+        ? JIRA_REQUIRED_SCOPES.filter((s) => s !== "manage:jira-webhook")
+        : [...JIRA_REQUIRED_SCOPES];
+    const sites =
+      scenario === "multiple-sites"
+        ? [{ ...FAKE_JIRA_SITE }, { ...FAKE_JIRA_SECOND_SITE }]
+        : [{ ...FAKE_JIRA_SITE }];
+    return { tokens: this.tokens(scenario, 1, scopes), sites };
+  }
+
+  async refresh(refreshToken: string): Promise<OAuthTokens> {
+    const parsed = parseToken("fake-refresh", refreshToken);
+    if (!parsed || parsed.scenario === "revoked") {
+      throw new IntegrationError("revoked", "Refresh token recusado.");
+    }
+    this.state.refreshes.push(refreshToken);
+    return this.tokens(parsed.scenario, parsed.generation + 1, [...JIRA_REQUIRED_SCOPES]);
+  }
+
+  private tokens(scenario: string, generation: number, scopes: string[]): OAuthTokens {
+    return {
+      accessToken: `fake-access:${scenario}:${generation}`,
+      refreshToken: `fake-refresh:${scenario}:${generation}`,
+      expiresAt: new Date(this.state.now().getTime() + TOKEN_TTL_MS),
+      scopes,
+    };
+  }
+}
+
+export class FakeIssueTracker implements IssueTrackerProvider {
+  constructor(
+    private readonly state: FakeIntegrationsState,
+    private readonly connection: IssueTrackerConnection,
+  ) {}
+
+  private guard(): void {
+    const token = parseToken("fake-access", this.connection.accessToken);
+    if (
+      !token ||
+      token.scenario === "revoked" ||
+      this.state.revokedSites.has(this.connection.siteId)
+    ) {
+      throw new IntegrationError("revoked", "Token revogado.");
+    }
+    if (token.scenario === "unavailable") {
+      throw new IntegrationError("unavailable", "Jira fora do ar (fake).");
+    }
+  }
+
+  private issueKey(key: string): string {
+    return `${this.connection.siteId}/${key}`;
+  }
+
+  private issue(key: string): TrackerIssue {
+    const issue = this.state.issues.get(this.issueKey(key));
+    if (!issue) throw new IntegrationError("not_found", "Tarefa não encontrada.");
+    return issue;
+  }
+
+  async testConnection(): Promise<TrackerUser> {
+    this.guard();
+    return { accountId: "fake-account", displayName: "Admin Acme", email: null };
+  }
+
+  async listStatuses(projectKey?: string): Promise<TrackerStatus[]> {
+    this.guard();
+    if (projectKey === undefined) return [...this.state.siteStatuses];
+    const statuses = this.state.projectStatuses.get(projectKey);
+    return [...(statuses ?? this.state.siteStatuses)];
+  }
+
+  async listAssignedIssues(
+    user: { accountId: string },
+    filters: IssueFilters = {},
+  ): Promise<TrackerIssue[]> {
+    this.guard();
+    const prefix = `${this.connection.siteId}/`;
+    return [...this.state.issues.entries()]
+      .filter(([id]) => id.startsWith(prefix))
+      .map(([, issue]) => issue)
+      .filter((issue) => issue.assignee?.accountId === user.accountId)
+      .filter((issue) => !filters.projectKeys || filters.projectKeys.includes(issue.projectKey))
+      .filter((issue) => !filters.labels || filters.labels.every((l) => issue.labels.includes(l)))
+      .filter((issue) => !filters.statusIds || filters.statusIds.includes(issue.status.id));
+  }
+
+  async getIssue(key: string): Promise<TrackerIssue> {
+    this.guard();
+    return { ...this.issue(key) };
+  }
+
+  async addComment(key: string, body: string): Promise<{ id: string }> {
+    this.guard();
+    this.issue(key);
+    const id = randomUUID();
+    this.state.comments.push({ siteId: this.connection.siteId, key, id, body });
+    return { id };
+  }
+
+  async transition(key: string, statusId: string): Promise<void> {
+    this.guard();
+    const issue = this.issue(key);
+    const status = (
+      this.state.projectStatuses.get(issue.projectKey) ?? this.state.siteStatuses
+    ).find((s) => s.id === statusId);
+    if (!status) throw new IntegrationError("transition_unavailable", "Status indisponível.");
+    issue.status = { id: status.id, name: status.name };
+  }
+
+  async setLabels(key: string, labels: string[]): Promise<void> {
+    this.guard();
+    this.issue(key).labels = [...labels];
+  }
+
+  validateTemplate(issue: TrackerIssue, requiredSections: string[]): TemplateValidation {
+    return { missingSections: missingMarkdownSections(issue.description, requiredSections) };
+  }
+
+  async registerWebhook(input: { url: string; filter: string }): Promise<RegisteredWebhooks> {
+    this.guard();
+    const webhook: FakeWebhook = {
+      id: String(randomInt(1, 2 ** 31)),
+      siteId: this.connection.siteId,
+      url: input.url,
+      filter: input.filter,
+      expiresAt: new Date(this.state.now().getTime() + WEBHOOK_TTL_MS),
+    };
+    this.state.webhooks.push(webhook);
+    return { ids: [webhook.id], expiresAt: webhook.expiresAt };
+  }
+
+  async refreshWebhooks(ids: string[]): Promise<{ expiresAt: Date }> {
+    this.guard();
+    const expiresAt = new Date(this.state.now().getTime() + WEBHOOK_TTL_MS);
+    for (const webhook of this.state.webhooksFor(this.connection.siteId)) {
+      if (ids.includes(webhook.id)) webhook.expiresAt = expiresAt;
+    }
+    return { expiresAt };
+  }
+
+  async deleteWebhooks(ids: string[]): Promise<void> {
+    this.guard();
+    for (let i = this.state.webhooks.length - 1; i >= 0; i--) {
+      const webhook = this.state.webhooks[i]!;
+      if (webhook.siteId === this.connection.siteId && ids.includes(webhook.id)) {
+        this.state.webhooks.splice(i, 1);
+      }
+    }
+  }
+}
+
+// ── GitHub ──
+
+export class FakeGitAuthProvider implements GitAuthProvider {
+  readonly requiredPermissions = GITHUB_REQUIRED_PERMISSIONS;
+
+  constructor(
+    private readonly state: FakeIntegrationsState,
+    private readonly redirectUri: string,
+  ) {}
+
+  installUrl(state: string): string {
+    // Id aleatório: o banco de teste guarda dados entre execuções e a instalação é única entre tenants.
+    return callbackUrl(this.redirectUri, {
+      code: "fake-ok",
+      installation_id: String(randomInt(100_000_000, 2 ** 31)),
+      setup_action: "install",
+      state,
+    });
+  }
+
+  async verifyInstallationOwner(code: string, installationId: string): Promise<void> {
+    const scenario = scenarioFromCode(code);
+    if (scenario === "error")
+      throw new IntegrationError("unavailable", "GitHub fora do ar (fake).");
+    if (scenario === "not-owner") {
+      throw new IntegrationError("not_installation_owner", "A instalação não é do usuário.");
+    }
+    if (scenario !== "ok") throw new IntegrationError("invalid_response", "Cenário desconhecido.");
+    if (!this.state.installations.has(installationId)) {
+      this.state.installations.set(installationId, {
+        accountLogin: FAKE_GITHUB_ACCOUNT,
+        uninstalled: false,
+      });
+    }
+  }
+
+  async getInstallation(installationId: string): Promise<GitInstallation> {
+    const installation = this.state.installations.get(installationId);
+    if (!installation || installation.uninstalled) {
+      throw new IntegrationError("not_found", "Instalação não encontrada.");
+    }
+    return {
+      id: installationId,
+      accountLogin: installation.accountLogin,
+      accountType: "Organization",
+      grantedPermissions: [
+        "contents:write",
+        "contents:read",
+        "pull_requests:write",
+        "pull_requests:read",
+        "metadata:read",
+      ],
+    };
+  }
+
+  async uninstall(installationId: string): Promise<void> {
+    const installation = this.state.installations.get(installationId);
+    if (!installation || installation.uninstalled) {
+      throw new IntegrationError("not_found", "Instalação não encontrada.");
+    }
+    installation.uninstalled = true;
+  }
+}
+
+export class FakeGitProvider implements GitProvider {
+  constructor(
+    private readonly state: FakeIntegrationsState,
+    private readonly connection: GitConnection,
+  ) {}
+
+  private guard(): void {
+    const installation = this.state.installations.get(this.connection.installationId);
+    if (!installation || installation.uninstalled) {
+      throw new IntegrationError("revoked", "App desinstalado.");
+    }
+  }
+
+  private repo(fullName: string): GitRepository {
+    const repo = (this.state.repositories.get(this.connection.installationId) ?? []).find(
+      (r) => r.fullName === fullName,
+    );
+    if (!repo) throw new IntegrationError("not_found", "Repositório não encontrado.");
+    return repo;
+  }
+
+  private pr(repo: string, number: number) {
+    const pr = this.state.pullRequests.get(`${repo}#${number}`);
+    if (!pr) throw new IntegrationError("not_found", "PR não encontrado.");
+    return pr;
+  }
+
+  async listRepositories(): Promise<GitRepository[]> {
+    this.guard();
+    return [...(this.state.repositories.get(this.connection.installationId) ?? [])];
+  }
+
+  async getFile(repo: string, path: string, ref: string): Promise<GitFile | null> {
+    this.guard();
+    this.repo(repo);
+    return this.state.files.get(`${repo}@${ref}:${path}`) ?? null;
+  }
+
+  async createBranch(repo: string, input: { name: string; fromRef: string }): Promise<void> {
+    this.guard();
+    this.repo(repo);
+    this.state.branches.add(`${repo}@${input.name}`);
+  }
+
+  async openPullRequest(
+    repo: string,
+    input: { title: string; body: string; head: string; base: string; draft: boolean },
+  ): Promise<PullRequest> {
+    this.guard();
+    this.repo(repo);
+    const number =
+      [...this.state.pullRequests.keys()].filter((k) => k.startsWith(`${repo}#`)).length + 1;
+    const pr: PullRequest = {
+      number,
+      url: `https://github.com/${repo}/pull/${number}`,
+      draft: input.draft,
+      state: "open",
+      head: input.head,
+      base: input.base,
+    };
+    this.state.pullRequests.set(`${repo}#${number}`, { ...pr, reviews: [] });
+    return pr;
+  }
+
+  async markReadyForReview(repo: string, number: number): Promise<void> {
+    this.guard();
+    this.pr(repo, number).draft = false;
+  }
+
+  async getReviewStatus(repo: string, number: number): Promise<ReviewStatus> {
+    this.guard();
+    const { reviews } = this.pr(repo, number);
+    if (reviews.includes("changes_requested")) return "changes_requested";
+    return reviews.includes("approved") ? "approved" : "pending";
+  }
+
+  async listReviewComments(repo: string, number: number): Promise<ReviewComment[]> {
+    this.guard();
+    this.pr(repo, number);
+    return [...(this.state.reviewComments.get(`${repo}#${number}`) ?? [])];
+  }
+}
+
+// ── Conjunto ──
+
+export class FakeIntegrations {
+  readonly state: FakeIntegrationsState;
+  readonly issueTrackerAuth: FakeIssueTrackerAuthProvider;
+  readonly gitAuth: FakeGitAuthProvider;
+  readonly issueTracker: IssueTrackerProviderFactory;
+  readonly git: GitProviderFactory;
+
+  constructor(options: FakeIntegrationsOptions) {
+    this.state = new FakeIntegrationsState(options.now);
+    this.issueTrackerAuth = new FakeIssueTrackerAuthProvider(this.state, options.jiraRedirectUri);
+    this.gitAuth = new FakeGitAuthProvider(this.state, options.githubRedirectUri);
+    this.issueTracker = { create: (connection) => new FakeIssueTracker(this.state, connection) };
+    this.git = { create: (connection) => new FakeGitProvider(this.state, connection) };
+  }
+}

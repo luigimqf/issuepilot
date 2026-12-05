@@ -743,6 +743,7 @@ paths:
     get:
       tags: [integrations]
       summary: Listar integrações (sem credenciais)
+      description: Qualquer usuário do tenant (a tela de Mapeamento de status, aberta também pelo PO, precisa saber se o Jira está conectado). Conectar, testar e desconectar exigem `integrations.manage`.
       operationId: listIntegrations
       x-feature: 002-integracoes
       responses:
@@ -787,9 +788,17 @@ paths:
         - $ref: "#/components/parameters/Provider"
         - { name: code, in: query, schema: { type: string } }
         - { name: state, in: query, required: true, schema: { type: string } }
-        - { name: installation_id, in: query, schema: { type: string } }
+        - { name: installation_id, in: query, schema: { type: string }, description: "GitHub; não é confiável sozinho: a posse é conferida com o token do usuário (code)" }
+        - { name: setup_action, in: query, schema: { type: string, enum: [install, update, request] }, description: GitHub }
+        - { name: error, in: query, schema: { type: string }, description: "Jira: access_denied quando o usuário cancela" }
       responses:
-        "302": { description: Redireciona para a tela de Integrações com o resultado }
+        "302":
+          description: |
+            Redireciona para `<APP_URL>/integracoes?resultado=<r>&fornecedor=<provider>`. Valores de `resultado`:
+            `conectado`, `cancelado`, `escopos` (conectada, mas com escopos faltando), `instalacao_em_uso` (GitHub:
+            instalação ligada a outro tenant), `pedido_enviado` (GitHub: `setup_action=request`), `varios_sites`
+            (Jira: a conta tem acesso a mais de um site e nenhum deles é o já conectado no tenant; nada é gravado)
+            e `erro` (state inválido, fornecedor fora do ar, posse não confirmada ou quem iniciou perdeu o acesso).
   /integrations/{integrationId}/test:
     post:
       tags: [integrations]
@@ -808,10 +817,15 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "424": { $ref: "#/components/responses/IntegrationUnavailable" }
   /integrations/{integrationId}:
     delete:
       tags: [integrations]
       summary: Desconectar integração (apaga credenciais)
+      description: |
+        GitHub: desinstala o app da organização antes de marcar desconectada; se a desinstalação falhar (exceto
+        instalação já removida no GitHub), devolve 424 e nada muda. Jira: a falha ao apagar o webhook não impede
+        desconectar (o webhook expira em até 30 dias).
       operationId: disconnectIntegration
       x-permission: integrations.manage
       x-feature: 002-integracoes
@@ -822,6 +836,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "424": { $ref: "#/components/responses/IntegrationUnavailable" }
   /integrations/git/repositories:
     get:
       tags: [integrations]
@@ -854,12 +869,13 @@ paths:
   /integrations/issue-tracker/statuses:
     get:
       tags: [integrations]
-      summary: Listar status disponíveis no issue tracker para um projeto
+      summary: Listar status disponíveis no issue tracker (de um projeto ou, sem projectKey, de todo o site)
+      description: Sem `projectKey`, devolve todos os status do site (usado no mapeamento padrão do tenant, que não tem projeto).
       operationId: listIssueTrackerStatuses
       x-permission: status_mappings.manage
       x-feature: 002-integracoes
       parameters:
-        - { name: projectKey, in: query, required: true, schema: { type: string } }
+        - { name: projectKey, in: query, required: false, schema: { type: string } }
       responses:
         "200":
           description: Status
@@ -896,9 +912,14 @@ paths:
                 properties:
                   data: { type: array, items: { $ref: "#/components/schemas/StatusMapping" } }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
     put:
       tags: [integrations]
       summary: Substituir o mapeamento (padrão do tenant ou de um projeto)
+      description: |
+        Substitui todas as linhas do escopo. Sem `projectId` (padrão do tenant), `mappings` precisa trazer os 12
+        estados, um de cada; com `projectId`, só os estados que o projeto sobrepõe (os outros herdam do tenant).
+        Cada estado precisa de um status ou de ao menos uma label.
       operationId: putStatusMappings
       x-permission: status_mappings.manage
       x-feature: 002-integracoes
@@ -911,7 +932,7 @@ paths:
               required: [mappings]
               properties:
                 projectId: { type: [string, "null"], format: uuid }
-                mappings: { type: array, items: { $ref: "#/components/schemas/StatusMapping" } }
+                mappings: { type: array, maxItems: 12, items: { $ref: "#/components/schemas/StatusMapping" } }
       responses:
         "200":
           description: Salvo
@@ -924,6 +945,7 @@ paths:
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   # ───────────── issue-templates ─────────────
   /issue-templates:
@@ -1895,17 +1917,25 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
 
   # ───────────── webhooks ─────────────
-  /webhooks/{provider}/{integrationId}:
+  # Uma rota por fornecedor (ADR-0008): o GitHub App tem uma única URL e um único segredo de webhook para todas as
+  # instalações; o Jira registra um webhook por integração (URL com o integrationId) assinado pelo app OAuth.
+  # Em ambos, a assinatura é verificada sobre o corpo cru antes de qualquer leitura do banco.
+  /webhooks/github:
     post:
       tags: [webhooks]
-      summary: Receber eventos do Jira (tarefa criada/atualizada) e do GitHub (push no branch padrão, PR aprovado, mudanças pedidas, mergeado, fechado)
-      description: Assinatura verificada com o segredo da integração; idempotente por id de entrega.
-      operationId: receiveWebhook
+      summary: Receber eventos do GitHub App (push no branch padrão, PR aprovado, mudanças pedidas, mergeado, fechado, ciclo de vida da instalação)
+      description: |
+        URL única do GitHub App, configurada no registro do app (`<API_URL>/webhooks/github`).
+        Assinatura: `X-Hub-Signature-256` = `sha256=` + HMAC-SHA256 hex do corpo cru com `GITHUB_APP_WEBHOOK_SECRET`,
+        comparada em tempo constante. O tenant vem de `installation.id` do payload (→ `integrations.external_account_id`).
+        Idempotente por `X-GitHub-Delivery`. Instalação sem integração ativa: entrega ignorada (200), sem gravar nada.
+      operationId: receiveGithubWebhook
       security: []
       x-feature: 009-workflow-sync
       parameters:
-        - $ref: "#/components/parameters/Provider"
-        - $ref: "#/components/parameters/IntegrationId"
+        - { name: X-Hub-Signature-256, in: header, required: true, schema: { type: string, pattern: "^sha256=[0-9a-f]{64}$" } }
+        - { name: X-GitHub-Event, in: header, required: true, schema: { type: string } }
+        - { name: X-GitHub-Delivery, in: header, required: true, schema: { type: string } }
       requestBody:
         required: true
         content:
@@ -1913,7 +1943,32 @@ paths:
             schema: { type: object, additionalProperties: true }
       responses:
         "202": { description: Aceito (processado de forma assíncrona) }
-        "200": { description: Entrega repetida; ignorada }
+        "200": { description: Entrega repetida ou sem integração ativa; ignorada }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /webhooks/jira/{integrationId}:
+    post:
+      tags: [webhooks]
+      summary: Receber eventos do Jira (tarefa criada/atualizada)
+      description: |
+        URL registrada pela API no site do Jira ao conectar (`<WEBHOOK_BASE_URL>/webhooks/jira/{integrationId}`).
+        Assinatura: JWT no header `Authorization: Bearer`, assinado com `JIRA_OAUTH_CLIENT_SECRET` (webhooks de apps
+        OAuth 2.0 da Atlassian). O tenant vem do `integrationId` da rota. Idempotente por `X-Atlassian-Webhook-Identifier`.
+        Integração inexistente ou desconectada: entrega ignorada (200), sem gravar nada.
+      operationId: receiveJiraWebhook
+      security: []
+      x-feature: 009-workflow-sync
+      parameters:
+        - $ref: "#/components/parameters/IntegrationId"
+        - { name: Authorization, in: header, required: true, schema: { type: string } }
+        - { name: X-Atlassian-Webhook-Identifier, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "202": { description: Aceito (processado de forma assíncrona) }
+        "200": { description: Entrega repetida ou sem integração ativa; ignorada }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
 components:
@@ -2207,18 +2262,31 @@ components:
         kind: { $ref: "#/components/schemas/IntegrationKind" }
         provider: { $ref: "#/components/schemas/IntegrationProvider" }
         status: { type: string, enum: [connected, error, disconnected] }
-        externalAccount: { type: string }
+        externalAccount: { type: string, description: "Jira: URL do site; GitHub: login da organização ou conta" }
         grantedScopes: { type: array, items: { type: string } }
         missingScopes: { type: array, items: { type: string } }
         lastTestedAt: { type: [string, "null"], format: date-time }
         lastTestError: { type: [string, "null"] }
+        connectedAt: { type: string, format: date-time, description: "última conexão (ou reconexão)" }
+        connectedBy:
+          type: object
+          required: [id, name]
+          description: quem conectou (ou reconectou) por último
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
     StatusMapping:
       type: object
       required: [state, labels]
+      description: |
+        Em GET, um item por estado (mapeamento efetivo): com projectId, a sobreposição do projeto ou, sem ela, o padrão do tenant.
+        Em PUT, `externalStatusName` e `source` são ignorados.
       properties:
         state: { $ref: "#/components/schemas/IssueState" }
-        externalStatus: { type: [string, "null"] }
-        labels: { type: array, items: { type: string, maxLength: 100 } }
+        externalStatus: { type: [string, "null"], description: "id do status no issue tracker; nulo = só labels" }
+        externalStatusName: { type: [string, "null"], readOnly: true, description: "nome do status quando o mapeamento foi salvo" }
+        labels: { type: array, maxItems: 20, items: { type: string, maxLength: 100 } }
+        source: { type: string, enum: [tenant, project], readOnly: true, description: "de onde vem o mapeamento efetivo" }
 
     # ── issue-templates ──
     IssueTemplateField:

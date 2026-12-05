@@ -1,8 +1,8 @@
 # Feature 002 — Integrações (Jira, GitHub) e mapeamento de status
 
 - **Requisitos do PRD:** RF-005, RF-006
-- **Status:** pronta para aprovação (decisões fechadas em 2026-12-01)
-- **Aprovada por / em:** —
+- **Status:** concluída (2026-12-04)
+- **Aprovada por / em:** Luigi, 2026-12-04
 
 ## Objetivo
 
@@ -16,7 +16,8 @@ Permitir que o Tenant Admin conecte Jira e GitHub por OAuth/instalação, sem li
   - `GitProvider`: `listRepositories`, `getFile(repo, path, ref)`, `createBranch`, `openPullRequest({ draft })`, `markReadyForReview`, `getReviewStatus`, `listReviewComments`.
   - `WebhookHandler`: `verify(request)`, `toDomainEvents(payload)`.
 - Adapters `jira` (OAuth 2.0 3LO da Atlassian) e `github` (GitHub App).
-- Criptografia de credenciais por tenant (envelope encryption) e registro de webhooks.
+- Criptografia de credenciais por tenant (envelope encryption).
+- Webhook do Jira filtrado pelos projetos mapeados (`project IN (<chaves>)`): registrado ao conectar se já houver projeto com chave do Jira, refeito quando esse conjunto muda (a feature 003 aciona) e renovado antes de expirar (30 dias).
 - Tela **Integrações**: conectar, testar conexão, desconectar.
 - Tela **Mapeamento de status**: para cada um dos 12 estados, escolher status do Jira e/ou labels; padrão do tenant e sobreposição por projeto.
 - Fakes dos adapters para testes.
@@ -61,6 +62,31 @@ Funcionalidade: Integrações e mapeamento de status
     Quando clico em "Conectar GitHub" e instalo o app na organização "acme"
     Então a integração GitHub aparece como "Conectada"
 
+  Cenário: Instalação do GitHub já conectada a outro tenant
+    Dado que a instalação do GitHub App na organização "acme" já está conectada a outro tenant
+    Quando instalo o app na organização "acme" pelo meu tenant
+    Então volto à tela de Integrações com "Esta instalação do GitHub já está conectada a outra conta do issue-pilot."
+    E nenhuma integração GitHub é gravada no meu tenant
+
+  Cenário: Pedido de instalação do GitHub aguardando o dono da organização
+    Dado que não sou dono da organização "acme" no GitHub
+    Quando clico em "Conectar GitHub" e peço a instalação do app
+    Então volto à tela de Integrações com "Pedido enviado ao dono da organização no GitHub. Depois da aprovação, clique em Conectar GitHub de novo."
+    E a integração GitHub continua não conectada
+
+  Cenário: Desconectar o GitHub desinstala o app
+    Dado o GitHub conectado na organização "acme"
+    Quando clico em "Desconectar" e confirmo
+    Então o app do issue-pilot é desinstalado da organização "acme"
+    E a integração aparece como "Desconectada"
+    E um evento "integration.disconnected" é gravado
+
+  Cenário: Webhook do Jira só para projetos mapeados
+    Dado o Jira conectado
+    E os projetos "PAG" e "CRM" mapeados no tenant
+    Quando o webhook do Jira é registrado
+    Então o filtro do webhook é "project IN (PAG, CRM)"
+
   Cenário: Apenas admin conecta
     Dado que sou PO
     Quando chamo POST /integrations/jira/oauth/start
@@ -76,6 +102,17 @@ Funcionalidade: Integrações e mapeamento de status
     Quando tento salvar "quality_check" sem status e sem label
     Então vejo "Escolha um status ou informe ao menos uma label."
 
+  Cenário: Mapeamento padrão do tenant precisa dos 12 estados
+    Quando salvo o mapeamento padrão do tenant só com "spec_review"
+    Então recebo 400 com a mensagem "O mapeamento padrão precisa ter os 12 estados."
+    E o mapeamento padrão continua com os 12 estados
+
+  Cenário: Conta do Jira com acesso a mais de um site
+    Dado que minha conta do Jira tem acesso a dois sites e nenhum está conectado no tenant
+    Quando clico em "Conectar Jira" e autorizo no Jira
+    Então volto à tela de Integrações com "Sua conta do Jira tem acesso a mais de um site. Remova o acesso do issue-pilot aos outros sites em id.atlassian.com e conecte de novo."
+    E nenhuma integração Jira é gravada no meu tenant
+
   Cenário: Mapeamento por projeto sobrepõe o do tenant
     Dado o padrão do tenant "spec_review" → "Em análise"
     E o projeto "Pagamentos" com "spec_review" → "Revisão técnica"
@@ -85,7 +122,7 @@ Funcionalidade: Integrações e mapeamento de status
 
 ## Interface
 
-- **Telas/mockups:** `design/telas/integracoes.html`, `design/telas/mapeamento-de-status.html` (a criar)
+- **Telas/mockups:** `design/telas/integracoes.html`, `design/telas/mapeamento-de-status.html` (aprovados em 2026-12-04)
 - **Endpoints (do contrato):** `GET /integrations`, `POST /integrations/{provider}/oauth/start`, `GET /integrations/{provider}/oauth/callback`, `POST /integrations/{integrationId}/test`, `DELETE /integrations/{integrationId}`, `GET /integrations/issue-tracker/statuses`, `GET|PUT /status-mappings`
 - **Entidades afetadas:** `Integration`, `StatusMapping`, `DomainEvent`
 
@@ -102,8 +139,24 @@ Funcionalidade: Integrações e mapeamento de status
 | Escopos faltando | Faltam permissões: {escopos}. Reconecte e aceite todas as permissões. |
 | Botão desconectar | Desconectar |
 | Confirmação desconectar | A pipeline vai parar de sincronizar com o {Fornecedor}. Deseja continuar? |
+| Confirmação desconectar (GitHub) | A pipeline vai parar de sincronizar com o GitHub e o app do issue-pilot será desinstalado da organização {organização}. Deseja continuar? |
+| Instalação em uso (GitHub) | Esta instalação do GitHub já está conectada a outra conta do issue-pilot. |
+| Pedido de instalação (GitHub) | Pedido enviado ao dono da organização no GitHub. Depois da aprovação, clique em Conectar GitHub de novo. |
 | Mapeamento salvo | Mapeamento salvo. |
 | Mapeamento inválido | Escolha um status ou informe ao menos uma label. |
+| Falha ao conectar (`resultado=erro`) | Não foi possível conectar o {Fornecedor}. Tente de novo. |
+| Teste de conexão ok | Conexão com o {Fornecedor} funcionando. |
+| Fornecedor fora do ar (424) | O {Fornecedor} não respondeu. Tente de novo em alguns minutos. |
+| Título da confirmação de desconexão | Desconectar {Fornecedor}? |
+| Botão reconectar (integração com erro) | Reconectar |
+| Ajuda do mapeamento | Para cada estado da pipeline, escolha o status do Jira e as labels que o issue-pilot coloca na tarefa. Cada estado precisa de um status ou de ao menos uma label. |
+| Mapeamento sem Jira conectado | Conecte o Jira para escolher os status. |
+| Status desconhecido no Jira | Status não encontrado no Jira. |
+| Label inválida | Label inválida: sem espaços e com até 100 caracteres. |
+| Labels demais | No máximo 20 labels por estado. |
+| Estado repetido | Estado repetido. |
+| Mapeamento padrão incompleto | O mapeamento padrão precisa ter os 12 estados. |
+| Vários sites do Jira (`resultado=varios_sites`) | Sua conta do Jira tem acesso a mais de um site. Remova o acesso do issue-pilot aos outros sites em id.atlassian.com e conecte de novo. |
 | Rótulos dos estados | Aguardando PO (needs_info) · Pronta (ready) · Gerando spec (spec_generating) · Revisão do plano (spec_review) · Plano aprovado (spec_approved) · Implementando (implementing) · Verificando qualidade (quality_check) · Revisão da implementação (impl_review) · PR em rascunho (pr_draft) · Em code review (in_code_review) · Concluída (done) · Escalada (escalated) |
 
 ## Decisões registradas
@@ -111,7 +164,19 @@ Funcionalidade: Integrações e mapeamento de status
 - Só Jira Cloud no MVP (OAuth 2.0 3LO).
 - Q13: credenciais criptografadas com AWS KMS (envelope encryption, chave de dados por tenant).
 - Estados exibidos no mapeamento como "nome pt-BR (técnico)", ex. "Revisão do plano (spec_review)".
-- O webhook do Jira é registrado na conexão e assina criação e edição de tarefas (consumidos na feature 010); o GitHub App assina push, pull_request e pull_request_review.
+- O webhook do Jira assina criação e edição de tarefas (consumidos na feature 010), filtrado por `project IN (<chaves dos projetos mapeados>)`: webhooks dinâmicos do Jira não aceitam `labels` no JQL, e sem filtro chegariam tarefas de projetos fora da pipeline. Sem projeto mapeado, não há webhook; a 003 aciona o novo registro quando o conjunto muda (decisão do Luigi, 2026-12-04). O GitHub App assina push, pull_request e pull_request_review.
+- Uma instalação do GitHub App pertence a um só tenant; instalação já conectada a outro tenant é recusada (decisão do Luigi, 2026-12-04).
+- `setup_action=request` (membro sem permissão pede a instalação) não conecta; mostra o aviso de pedido enviado (decisão do Luigi, 2026-12-04).
+- Desconectar o GitHub desinstala o app da organização pela API (`DELETE /app/installations/{id}`), porque o acesso de um GitHub App dura enquanto ele estiver instalado (decisão do Luigi, 2026-12-04).
+- Na 002 a sobreposição do mapeamento por projeto existe na API e nos testes; o seletor de projeto da tela chega com a 003, dona de `GET /projects` (decisão do Luigi, 2026-12-04).
+- Rotas de webhook (ADR-0008, decidido em 2026-12-04 ao aprovar a spec): o GitHub App entrega em `POST /webhooks/github` (URL e segredo únicos do app; tenant pela instalação); o Jira entrega em `POST /webhooks/jira/{integrationId}` (webhook registrado por integração, JWT assinado pelo app OAuth). Os webhooks do Jira expiram em 30 dias e o worker os renova. O processamento das entregas continua na feature 009.
+
+- Na implementação (2026-12-04, textos aprovados com os mockups): desconectar o GitHub com falha na desinstalação (exceto instalação já removida) devolve 424 e não muda nada, porque marcar desconectada com o app instalado deixaria o acesso aberto; no Jira, a falha ao apagar o webhook não impede desconectar (o webhook expira em até 30 dias e entregas para integração desconectada são ignoradas). Escolher status sem Jira conectado ou com o Jira inacessível devolve 424; id de status que o Jira não lista devolve 400.
+- `Integration` expõe `connectedAt` e `connectedBy {id, name}` para a tela mostrar "Conectada por" (coluna `integrations.connected_at`, migração 0003).
+- O Jira entrega os webhooks com `Authorization: Bearer <JWT>` (HS256 com o client secret; claims anotadas no Registro da T27 para a 009).
+- Na revisão (2026-12-04, decidido pelo Luigi): o `PUT /status-mappings` do padrão do tenant exige os 12 estados (400 "O mapeamento padrão precisa ter os 12 estados."); o de projeto continua aceitando só os estados que sobrepõe. Até 20 labels por estado.
+- Na revisão (2026-12-04, decidido pelo Luigi): a Atlassian devolve todos os sites que a pessoa já autorizou para o app. Na reconexão vale o site já conectado no tenant; com um só site, ele; com mais de um e nenhum já conectado, nada é gravado e o console mostra o aviso de vários sites (`resultado=varios_sites`).
+- Na revisão (2026-12-04): o callback só conecta se quem iniciou continua ativo, com `integrations.manage` e com o tenant ativo; senão `resultado=erro`. Desconectar o Jira e sincronizar o webhook usam a mesma trava, e a sincronização e a renovação de webhooks só gravam em integração não desconectada (o webhook criado no meio de uma desconexão é apagado).
 
 ## Perguntas em aberto
 

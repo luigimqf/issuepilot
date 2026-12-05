@@ -95,7 +95,7 @@ Funcionalidade: Máquina de estados e sincronização
 ## Interface
 
 - **Telas/mockups:** nenhuma
-- **Endpoints (do contrato):** `POST /issues/{issueKey}/transitions`, `POST /issues/{issueKey}/comments`, `POST /webhooks/{provider}/{integrationId}`
+- **Endpoints (do contrato):** `POST /issues/{issueKey}/transitions`, `POST /issues/{issueKey}/comments`, `POST /webhooks/jira/{integrationId}`, `POST /webhooks/github`
 - **Entidades afetadas:** `Issue`, `DomainEvent`, `StatusMapping` (leitura), `WebhookDelivery`
 
 ## Textos da interface

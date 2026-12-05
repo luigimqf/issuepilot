@@ -17,9 +17,16 @@ export type IdentityEventType =
   | "user.reactivated"
   | "user.issue_tracker_account_updated";
 
+/** Tipos de evento da feature 002 (integrações e mapeamento de status). */
+export type IntegrationEventType =
+  | "integration.connected"
+  | "integration.disconnected"
+  | "integration.status_changed"
+  | "status_mapping.updated";
+
 export interface NewDomainEvent {
   tenantId: string;
-  eventType: IdentityEventType | (string & {});
+  eventType: IdentityEventType | IntegrationEventType | (string & {});
   actorType: ActorType;
   /** `users.id`, nome do agente ou do provedor; nulo para o Platform Admin/sistema. */
   actorId: string | null;

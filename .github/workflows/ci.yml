@@ -45,7 +45,8 @@ jobs:
       IDENTITY_PROVIDER: fake
       PLATFORM_ADMIN_TOKEN: ci-only-platform-token
       KMS_PROVIDER: local
-      LOCAL_MASTER_KEY: ci-only-not-a-secret-0123456789abcdef
+      # 32 bytes em base64 ("ci-only-not-a-secret-0123456789a"); não é segredo, só vale no CI.
+      LOCAL_MASTER_KEY: Y2ktb25seS1ub3QtYS1zZWNyZXQtMDEyMzQ1Njc4OWE=
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

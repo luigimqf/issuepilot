@@ -18,6 +18,11 @@ export interface LoginUserLookup {
   status: "active" | "deactivated";
 }
 
+export interface IntegrationRef {
+  tenantId: string;
+  integrationId: string;
+}
+
 export interface DbClient {
   /**
    * Conexão crua, sem tenant: o RLS não devolve nenhuma linha de negócio por ela.
@@ -32,6 +37,8 @@ export interface DbClient {
   resolveTenantByWorkosOrg(workosOrganizationId: string): Promise<TenantLookup | null>;
   /** Login: usuário do tenant pelo id do WorkOS (função SECURITY DEFINER, devolve o mínimo). */
   findUserForLogin(tenantId: string, workosUserId: string): Promise<LoginUserLookup | null>;
+  /** Worker: integrações do Jira cujo webhook vence até `before` (função SECURITY DEFINER, devolve o mínimo). */
+  listJiraWebhooksDueForRefresh(before: Date): Promise<IntegrationRef[]>;
   close(): Promise<void>;
 }
 
@@ -87,6 +94,11 @@ export function createDbClient(url: string, options: { max?: number } = {}): DbC
       const [row] = await client<{ user_id: string; status: LoginUserLookup["status"] }[]>`
         select user_id::text, status from find_user_for_login(${tenantId}, ${workosUserId})`;
       return row ? { userId: row.user_id, status: row.status } : null;
+    },
+    listJiraWebhooksDueForRefresh: async (before) => {
+      const rows = await client<{ tenant_id: string; integration_id: string }[]>`
+        select tenant_id::text, integration_id::text from jira_webhooks_due_for_refresh(${before.toISOString()})`;
+      return rows.map((r) => ({ tenantId: r.tenant_id, integrationId: r.integration_id }));
     },
     close: () => client.end(),
   };

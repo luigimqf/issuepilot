@@ -155,6 +155,38 @@ export class World {
     return person;
   }
 
+  /**
+   * Conecta uma integração pela API, como o navegador faria: POST .../oauth/start e GET na URL de
+   * autorização do adapter fake (que aponta direto para o callback). `query` troca parâmetros da volta
+   * (ex. `code: "fake-revoked"`, `installation_id`). Devolve o `resultado` e a query usada.
+   */
+  async connectIntegration(
+    tenant: TenantFixture,
+    provider: "jira" | "github",
+    query: Record<string, string | null> = {},
+  ): Promise<{ resultado: string | null; params: URLSearchParams }> {
+    const started = await this.call<{ authorizeUrl: string }>(
+      "POST",
+      `/integrations/${provider}/oauth/start`,
+      { token: tenant.people.admin!.token },
+    );
+    if (started.status !== 200) {
+      throw new Error(`Início da conexão falhou: ${JSON.stringify(started.body)}`);
+    }
+    const url = new URL(started.body.authorizeUrl);
+    for (const [key, value] of Object.entries(query)) {
+      if (value === null) url.searchParams.delete(key);
+      else url.searchParams.set(key, value);
+    }
+    const back = await this.request.fetch(url.toString(), {
+      maxRedirects: 0,
+      failOnStatusCode: false,
+    });
+    const location = back.headers()["location"];
+    const resultado = location ? new URL(location).searchParams.get("resultado") : null;
+    return { resultado, params: url.searchParams };
+  }
+
   /** Abre o console com a sessão (fake) da pessoa. */
   async signIn(page: Page, person: Person): Promise<void> {
     await page

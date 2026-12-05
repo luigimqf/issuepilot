@@ -27,7 +27,7 @@
 - **Prompt injection:** conteúdo de tarefas, comentários e documentos tratado como dado, delimitado e nunca concatenado a instruções.
 - **Segredos fora do LLM:** varredura de segredos em todo contexto servido pela API/MCP e antes de qualquer chamada à Claude API ou à Voyage.
 - **Menor privilégio:** tokens de integração com escopo mínimo; o dev só vê tarefas e projetos aos quais tem acesso.
-- **Webhooks:** assinatura verificada (segredo da integração) e idempotência por id de entrega.
+- **Webhooks:** assinatura verificada com o segredo do app de cada fornecedor (GitHub: HMAC-SHA256 com o segredo do GitHub App; Jira: JWT assinado com o client secret do app OAuth) antes de ler o banco, e idempotência por id de entrega (ADR-0008).
 - **Limite de requisições (rate limit):** 600 req/min por token; 10 req/min por IP nos endpoints de device flow.
 - **Auditoria:** toda transição de estado, checkpoint aprovado, versão de spec, feedback (aceito, recusado, mudança de escopo, override), resultado de gate, pedido e decisão de override, decisão de mudança de escopo, mudança de regra, de papel, de integração, de mapeamento e de configuração do tenant, emissão e revogação de token de CLI. Registro: quem (inclusive agente e em nome de quem), o quê, quando, em qual versão da spec, com qual regra citada.
 

@@ -37,6 +37,7 @@ erDiagram
     PROJECT ||--|| PROJECT_PROFILE : "tem"
     PROJECT ||--o{ REPOSITORY : "tem"
     TENANT ||--o{ INTEGRATION : "conecta"
+    TENANT ||--o| TENANT_DATA_KEY : "cifra com"
     TENANT ||--o{ STATUS_MAPPING : "configura"
     TENANT ||--o{ ISSUE_TEMPLATE : "define"
     TENANT ||--o{ RULE : "define"
@@ -271,18 +272,36 @@ Token opaco do plugin/MCP server (ADR-0005). Códigos de device flow são efême
 | kind | integration_kind | sim | |
 | provider | integration_provider | sim | |
 | status | integration_status | sim | |
-| external_account | text | sim | Jira: URL do site; GitHub: id da instalação |
-| granted_scopes | text[] | sim | |
-| encrypted_credentials | bytea | sim | envelope encryption com chave por tenant; nunca sai da API |
-| encryption_key_ref | text | sim | referência da chave no KMS (Q13) |
-| webhook_secret_encrypted | bytea | não | |
+| external_account | text | sim | exibição. Jira: URL do site; GitHub: login da organização ou conta |
+| external_account_id | text | sim | Jira: `cloudId` do site; GitHub: id da instalação (roteia o webhook, ADR-0008) |
+| granted_scopes | text[] | sim | Jira: escopos OAuth; GitHub: permissões da instalação (`contents:write` etc.) |
+| encrypted_credentials | bytea | não | AES-256-GCM com a chave de dados do tenant (`tenant_data_keys`); nunca sai da API. Jira: access e refresh token; GitHub: nulo (tokens de instalação são emitidos na hora com a chave do app) |
+| webhook_external_ids | text[] | sim | padrão `[]`. Jira: ids devolvidos pelo registro do webhook; GitHub: vazio (webhook é do app) |
+| webhook_expires_at | timestamptz | não | Jira: expiração do webhook (30 dias); o worker renova antes de vencer |
+| webhook_jql | text | não | Jira: filtro registrado (`project IN (...)`); nulo = sem webhook (nenhum projeto mapeado) |
 | last_tested_at | timestamptz | não | |
 | last_test_error | text | não | mensagem sem dados sensíveis |
-| connected_by | uuid | sim | FK `users` |
+| connected_by | uuid | sim | FK `users`; quem conectou ou reconectou por último |
+| connected_at | timestamptz | sim | UTC; última conexão ou reconexão (o `updated_at` muda a cada teste) |
 | created_at, updated_at | timestamptz | sim | UTC |
 
-**Índices:** `(tenant_id, kind)` único (uma integração por tipo no MVP).
-**Quem pode ler/escrever:** `integrations.manage`; a API nunca devolve `encrypted_credentials`.
+**Índices:** `(tenant_id, kind)` único (uma integração por tipo no MVP); `(provider, external_account_id)` único **entre tenants** onde `provider = 'github'` e `status <> 'disconnected'` (uma instalação roteia para um só tenant).
+**Quem pode ler/escrever:** leitura (sem credenciais, `GET /integrations`): qualquer usuário do tenant (a tela de Mapeamento de status precisa saber se o Jira está conectado); conectar, testar e desconectar: `integrations.manage`. A API nunca devolve `encrypted_credentials`.
+**Lookup sem tenant (ADR-0008):** o webhook do GitHub chega sem tenant; a função `SECURITY DEFINER` `integration_by_github_installation(installation_id)` devolve só `(tenant_id, integration_id)` de integração não desconectada, com policy própria (padrão de `security_definer_lookup`). Criada na feature 009.
+**Renovação de webhooks sem tenant:** o worker acha as integrações do Jira a renovar com a função `SECURITY DEFINER` `jira_webhooks_due_for_refresh(before)`, que devolve só `(tenant_id, integration_id)` (feature 002).
+
+### TenantDataKey (`tenant_data_keys`)
+
+Chave de dados por tenant para envelope encryption (Q13).
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| tenant_id | uuid | sim | PK e FK |
+| encrypted_data_key | bytea | sim | chave AES-256 cifrada pela chave-mestra (KMS `GenerateDataKey`; local: `LOCAL_MASTER_KEY`) |
+| master_key_ref | text | sim | ARN/alias da chave no KMS, ou `local` |
+| created_at | timestamptz | sim | UTC |
+
+**Regra:** criada na primeira credencial gravada do tenant; a chave em claro só existe em memória durante a operação. Rotação da chave-mestra não exige recriptografar credenciais (só a chave de dados).
 
 ### StatusMapping (`status_mappings`)
 
@@ -292,12 +311,13 @@ Token opaco do plugin/MCP server (ADR-0005). Códigos de device flow são efême
 | tenant_id | uuid | sim | FK |
 | project_id | uuid | não | nulo = padrão do tenant; projeto sobrepõe |
 | state | issue_state | sim | |
-| external_status | text | não | nulo = só labels |
+| external_status | text | não | id do status no issue tracker; nulo = só labels |
+| external_status_name | text | não | nome do status no momento do save (exibição; o nome pode mudar no Jira) |
 | labels | text[] | sim | padrão `[]` |
 | created_at, updated_at | timestamptz | sim | UTC |
 
 **Índices:** único `(tenant_id, coalesce(project_id, uuid_nil), state)`.
-**Regra:** `external_status` ou ao menos uma label.
+**Regra:** `external_status` ou ao menos uma label (até 20 labels de até 100 caracteres). O padrão do tenant tem sempre os 12 estados (seed na criação do tenant; o `PUT` do escopo do tenant exige os 12); o projeto guarda só os estados que sobrepõe.
 
 ### IssueTemplate (`issue_templates`)
 
@@ -645,9 +665,9 @@ Avisos de consistência calculados no worker (ADR-0007) e exibidos na saúde da 
 | Campo | Tipo | Obrigatório | Regras |
 |---|---|---|---|
 | id | uuid | sim | |
-| tenant_id | uuid | sim | FK (resolvido pelo segredo/rota do webhook) |
+| tenant_id | uuid | sim | FK. GitHub: pela instalação (`installation.id` → `integrations.external_account_id`); Jira: pelo `integrationId` da rota (ADR-0008) |
 | provider | integration_provider | sim | |
-| delivery_id | text | sim | id do provedor; único por `(tenant_id, provider)` (idempotência) |
+| delivery_id | text | sim | GitHub: `X-GitHub-Delivery`; Jira: `X-Atlassian-Webhook-Identifier`; único por `(tenant_id, provider)` (idempotência) |
 | event_type | text | sim | |
 | status | text | sim | `received` / `processed` / `ignored` / `failed` |
 | error | text | não | |

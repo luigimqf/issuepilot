@@ -16,6 +16,8 @@ Permitir que Admin e Tech Lead criem projetos ligados a um projeto do Jira, vinc
 - Leitura do `CLAUDE.md` do branch padrão via `GitProvider.getFile` e cálculo de `claude_md_status` (`missing`, `invalid`, `valid`) com seções faltando; revalidação no push ao branch padrão.
 - Tela **Projetos e repositórios**.
 - Filtragem de projetos por acesso (atribuição no tenant ou no projeto).
+- Ao criar um projeto, mudar sua `issueTrackerProjectKey` ou arquivá-lo, acionar a sincronização do webhook do Jira da feature 002 (filtro `project IN (<chaves dos projetos mapeados>)`).
+- Seletor de projeto na tela **Mapeamento de status** (a sobreposição por projeto já existe na API desde a 002).
 
 **Não inclui**
 - Perfil do projeto (feature 004).

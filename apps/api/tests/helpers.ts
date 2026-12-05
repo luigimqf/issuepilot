@@ -8,13 +8,17 @@ import {
   eventsRepo,
   identityRepo,
   projectsRepo,
+  statusMappingsRepo,
   type DbClient,
 } from "@issue-pilot/db";
 import { BASE_ROLES, ROLE_KEYS, type RoleKey } from "@issue-pilot/domain";
 import {
+  createIntegrationProviders,
   encodeFakeSessionToken,
   FakeIdentityProvider,
   fakeOrganizationId,
+  type FakeIntegrations,
+  type IntegrationProviders,
 } from "@issue-pilot/integrations";
 import { uuidv7 } from "uuidv7";
 import { AppModule } from "../src/app.module.js";
@@ -26,6 +30,8 @@ export interface TestApp {
   app: INestApplication;
   baseUrl: string;
   fake: FakeIdentityProvider;
+  /** Estado dos adapters fake de Jira/GitHub (webhooks registrados, apps desinstalados...). */
+  integrations: FakeIntegrations;
   db: DbClient;
   close(): Promise<void>;
 }
@@ -34,9 +40,14 @@ export async function createTestApp(
   options: { controllers?: Type[]; fake?: FakeIdentityProvider } = {},
 ): Promise<TestApp> {
   const fake = options.fake ?? new FakeIdentityProvider();
+  const integrations: IntegrationProviders = createIntegrationProviders({
+    INTEGRATIONS_PROVIDER: "fake",
+    NODE_ENV: "test",
+    API_URL: process.env.API_URL,
+  });
   const db = createDbClient(process.env.DATABASE_URL!, { max: 4 });
   const moduleRef = await Test.createTestingModule({
-    imports: [AppModule.register({ identityProvider: fake, db })],
+    imports: [AppModule.register({ identityProvider: fake, integrations, db })],
     controllers: options.controllers ?? [],
   }).compile();
   const app = configureApp(moduleRef.createNestApplication({ logger: false }));
@@ -46,6 +57,7 @@ export async function createTestApp(
     app,
     baseUrl,
     fake,
+    integrations: integrations.fake!,
     db,
     close: async () => {
       await app.close();
@@ -103,6 +115,7 @@ export async function seedTenant(db: DbClient, spec: SeedSpec): Promise<SeededTe
       tx,
       ROLE_KEYS.map((key) => ({ id: roleIds[key], tenantId: id, key, ...BASE_ROLES[key] })),
     );
+    await statusMappingsRepo.seedDefaultStatusMappings(tx, id, uuidv7);
   });
 
   await db.withTenant(id, async (tx) => {

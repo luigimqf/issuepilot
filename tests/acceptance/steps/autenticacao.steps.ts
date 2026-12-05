@@ -37,5 +37,6 @@ When("acesso o console", async ({ world, page }) => {
 });
 
 Then("vejo {string}", async ({ page }, text: string) => {
-  await expect(page.getByText(text, { exact: true })).toBeVisible();
+  // O mesmo texto pode aparecer no alerta do topo e junto do campo (ex. mapeamento inválido).
+  await expect(page.getByText(text, { exact: true }).first()).toBeVisible();
 });

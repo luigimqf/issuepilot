@@ -1,0 +1,32 @@
+import { integrationProviderSchema, type Integration } from "@issue-pilot/contracts";
+import { can } from "@issue-pilot/domain";
+import { apiFetch } from "@/lib/api";
+import { loadMe } from "@/lib/me";
+import { isConnectionResult } from "./connection-results";
+import { IntegrationsScreen } from "./integrations-screen";
+
+export const metadata = { title: "Integrações — issue-pilot" };
+
+type SearchParams = Promise<Record<string, string | string[] | undefined>>;
+
+/** Tela Integrações (RF-005; mockup design/telas/integracoes.html). */
+export default async function IntegrationsPage({ searchParams }: { searchParams: SearchParams }) {
+  const result = await loadMe();
+  if (result.kind !== "ok") return null;
+  if (!can(result.me.permissions, "integrations.manage")) {
+    return <p className="text-muted-foreground">Você não tem permissão para esta ação.</p>;
+  }
+
+  const integrations = await apiFetch<{ data: Integration[] }>("/integrations");
+  if (!integrations.ok) throw new Error("Não foi possível carregar as integrações.");
+
+  // Volta do fornecedor: /integracoes?resultado=<...>&fornecedor=<jira|github> (contrato do callback).
+  const params = await searchParams;
+  const fornecedor = integrationProviderSchema.safeParse(params.fornecedor);
+  const outcome =
+    isConnectionResult(params.resultado) && fornecedor.success
+      ? { result: params.resultado, provider: fornecedor.data }
+      : null;
+
+  return <IntegrationsScreen integrations={integrations.data.data} outcome={outcome} />;
+}
