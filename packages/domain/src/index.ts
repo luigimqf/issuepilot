@@ -5,3 +5,6 @@ export * from "./identity/permissions.js";
 export * from "./identity/rules.js";
 export * from "./integrations/connection.js";
 export * from "./integrations/status-mapping.js";
+export * from "./projects/access.js";
+export * from "./projects/claude-md.js";
+export * from "./projects/project.js";

@@ -1,12 +1,18 @@
 "use client";
 
-import { GitCompareArrows, Home, Plug, Users } from "lucide-react";
+import { FolderGit2, GitCompareArrows, Home, Plug, Users } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/cn";
 import type { MenuItem } from "@/lib/menu";
 
-const ICONS = { home: Home, users: Users, plug: Plug, map: GitCompareArrows } as const;
+const ICONS = {
+  home: Home,
+  users: Users,
+  plug: Plug,
+  folder: FolderGit2,
+  map: GitCompareArrows,
+} as const;
 
 export function NavLink({ item }: { item: MenuItem }) {
   const pathname = usePathname();

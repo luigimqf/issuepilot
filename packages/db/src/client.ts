@@ -39,6 +39,10 @@ export interface DbClient {
   findUserForLogin(tenantId: string, workosUserId: string): Promise<LoginUserLookup | null>;
   /** Worker: integrações do Jira cujo webhook vence até `before` (função SECURITY DEFINER, devolve o mínimo). */
   listJiraWebhooksDueForRefresh(before: Date): Promise<IntegrationRef[]>;
+  /** Webhook do GitHub: tenant e integração não desconectada da instalação (função SECURITY DEFINER). */
+  findGithubInstallation(installationId: string): Promise<IntegrationRef | null>;
+  /** Worker: integrações do Jira conectadas, para a reconciliação do webhook (função SECURITY DEFINER). */
+  listConnectedJiraIntegrations(): Promise<IntegrationRef[]>;
   close(): Promise<void>;
 }
 
@@ -98,6 +102,16 @@ export function createDbClient(url: string, options: { max?: number } = {}): DbC
     listJiraWebhooksDueForRefresh: async (before) => {
       const rows = await client<{ tenant_id: string; integration_id: string }[]>`
         select tenant_id::text, integration_id::text from jira_webhooks_due_for_refresh(${before.toISOString()})`;
+      return rows.map((r) => ({ tenantId: r.tenant_id, integrationId: r.integration_id }));
+    },
+    findGithubInstallation: async (installationId) => {
+      const [row] = await client<{ tenant_id: string; integration_id: string }[]>`
+        select tenant_id::text, integration_id::text from integration_by_github_installation(${installationId})`;
+      return row ? { tenantId: row.tenant_id, integrationId: row.integration_id } : null;
+    },
+    listConnectedJiraIntegrations: async () => {
+      const rows = await client<{ tenant_id: string; integration_id: string }[]>`
+        select tenant_id::text, integration_id::text from jira_integrations_connected()`;
       return rows.map((r) => ({ tenantId: r.tenant_id, integrationId: r.integration_id }));
     },
     close: () => client.end(),

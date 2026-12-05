@@ -12,8 +12,9 @@ import {
   MAX_LABELS_PER_STATE,
   normalizeLabels,
 } from "@issue-pilot/domain";
-import { AlertCircle, X } from "lucide-react";
+import { AlertCircle, Undo2, X } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState, useTransition, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { ToastProvider, useToast } from "@/components/ui/toast";
@@ -28,22 +29,42 @@ const HELP =
 export type JiraAvailability =
   { kind: "available" } | { kind: "disconnected" } | { kind: "unavailable"; message: string };
 
+const SCOPE_HELP = "Estados sem configuração própria seguem o padrão da empresa.";
+
+export interface ScopeProject {
+  id: string;
+  name: string;
+  key: string | null;
+}
+
 interface Row {
   state: IssueState;
   externalStatus: string | null;
   externalStatusName: string | null;
   labels: string[];
+  /** No escopo de projeto: o estado é sobreposto pelo projeto (senão segue o padrão da empresa). */
+  own: boolean;
 }
 
-const toRows = (mappings: StatusMapping[]): Row[] =>
-  mappings.map((m) => ({
-    state: m.state,
-    externalStatus: m.externalStatus ?? null,
-    externalStatusName: m.externalStatusName ?? null,
-    labels: m.labels,
-  }));
+const toRow = (m: StatusMapping): Row => ({
+  state: m.state,
+  externalStatus: m.externalStatus ?? null,
+  externalStatusName: m.externalStatusName ?? null,
+  labels: m.labels,
+  own: m.source === "project",
+});
+
+const toRows = (mappings: StatusMapping[]): Row[] => mappings.map(toRow);
+
+const projectLabel = (p: ScopeProject) => `Projeto: ${p.name}${p.key ? ` (${p.key})` : ""}`;
 
 interface Props {
+  projects: ScopeProject[];
+  /** Projeto do escopo; `null` = padrão da empresa. */
+  projectId: string | null;
+  /** Padrão da empresa (para "Usar o padrão" voltar aos valores herdados). */
+  tenantMappings: StatusMapping[];
+  /** Mapeamento efetivo do escopo. */
   mappings: StatusMapping[];
   statuses: IssueTrackerStatus[];
   jira: JiraAvailability;
@@ -58,8 +79,18 @@ export function StatusMappingScreen(props: Props) {
   );
 }
 
-function Screen({ mappings, statuses, jira, canManageIntegrations }: Props) {
+function Screen({
+  projects,
+  projectId,
+  tenantMappings,
+  mappings,
+  statuses,
+  jira,
+  canManageIntegrations,
+}: Props) {
   const toast = useToast();
+  const router = useRouter();
+  const inProject = projectId !== null;
   const [pending, startTransition] = useTransition();
   const [saved, setSaved] = useState(() => toRows(mappings));
   const [rows, setRows] = useState(saved);
@@ -72,10 +103,19 @@ function Screen({ mappings, statuses, jira, canManageIntegrations }: Props) {
     setRowErrors(({ [state]: _cleared, ...rest }) => rest);
   };
 
+  /** "Personalizar" parte dos valores herdados; "Usar o padrão" volta aos do padrão da empresa. */
+  const setOwn = (state: IssueState, own: boolean) => {
+    const inherited = tenantMappings.find((m) => m.state === state);
+    update(state, own || !inherited ? { own } : { ...toRow(inherited), own: false });
+  };
+
+  // No projeto só vão as sobreposições; no padrão da empresa, os 12 estados.
+  const toSave = inProject ? rows.filter((r) => r.own) : rows;
+
   const save = () => {
     // Mesma regra do domínio e da API: status ou ao menos uma label em cada estado.
     const missing = Object.fromEntries(
-      rows
+      toSave
         .filter((r) => !r.externalStatus && r.labels.length === 0)
         .map((r) => [r.state, INTEGRATION_MESSAGES.invalidMapping]),
     );
@@ -87,12 +127,13 @@ function Screen({ mappings, statuses, jira, canManageIntegrations }: Props) {
     setError(null);
     startTransition(async () => {
       const result = await saveStatusMappingsAction(
-        rows.map(({ state, externalStatus, labels }) => ({ state, externalStatus, labels })),
+        toSave.map(({ state, externalStatus, labels }) => ({ state, externalStatus, labels })),
+        projectId,
       );
       if (!result.ok) {
         setError(result.message);
         const index = /^mappings\.(\d+)/.exec(result.field ?? "")?.[1];
-        const row = index !== undefined ? rows[Number(index)] : undefined;
+        const row = index !== undefined ? toSave[Number(index)] : undefined;
         if (row) setRowErrors({ [row.state]: result.message });
         return;
       }
@@ -115,6 +156,37 @@ function Screen({ mappings, statuses, jira, canManageIntegrations }: Props) {
         <h1 className="text-xl font-semibold">Mapeamento de status</h1>
         <p className="mt-1 text-muted-foreground">{HELP}</p>
       </div>
+
+      {projects.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-end gap-x-4 gap-y-1">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="escopo" className="text-sm font-medium">
+              Escopo
+            </label>
+            <select
+              id="escopo"
+              className={cn(fieldClass, "h-9 min-w-[240px] px-2.5")}
+              value={projectId ?? ""}
+              disabled={pending}
+              onChange={(e) =>
+                router.push(
+                  e.target.value
+                    ? `/mapeamento-de-status?projeto=${e.target.value}`
+                    : "/mapeamento-de-status",
+                )
+              }
+            >
+              <option value="">Padrão da empresa</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {projectLabel(p)}
+                </option>
+              ))}
+            </select>
+          </div>
+          {inProject && <p className="mb-2 text-sm text-muted-foreground">{SCOPE_HELP}</p>}
+        </div>
+      )}
 
       {jira.kind === "disconnected" && (
         <div
@@ -149,6 +221,7 @@ function Screen({ mappings, statuses, jira, canManageIntegrations }: Props) {
                 <th className="px-4 py-2.5 font-medium">Estado</th>
                 <th className="px-4 py-2.5 font-medium">Status do Jira</th>
                 <th className="px-4 py-2.5 font-medium">Labels</th>
+                {inProject && <th className="px-4 py-2.5 font-medium">Origem</th>}
               </tr>
             </thead>
             <tbody>
@@ -158,8 +231,10 @@ function Screen({ mappings, statuses, jira, canManageIntegrations }: Props) {
                   row={row}
                   statuses={statuses}
                   statusesEnabled={jira.kind === "available"}
+                  inProject={inProject}
                   error={rowErrors[row.state]}
                   onChange={(patch) => update(row.state, patch)}
+                  onOwnChange={(own) => setOwn(row.state, own)}
                 />
               ))}
             </tbody>
@@ -200,15 +275,21 @@ function MappingRow({
   row,
   statuses,
   statusesEnabled,
+  inProject,
   error,
   onChange,
+  onOwnChange,
 }: {
   row: Row;
   statuses: IssueTrackerStatus[];
   statusesEnabled: boolean;
+  inProject: boolean;
   error: string | undefined;
   onChange: (patch: Partial<Row>) => void;
+  onOwnChange: (own: boolean) => void;
 }) {
+  // No projeto, o estado herdado fica só leitura até "Personalizar".
+  const inherited = inProject && !row.own;
   const [draft, setDraft] = useState("");
   const [labelError, setLabelError] = useState<string | null>(null);
   const label = ISSUE_STATE_LABELS[row.state];
@@ -253,7 +334,11 @@ function MappingRow({
   return (
     <tr
       aria-label={`${label} (${row.state})`}
-      className={cn("border-b border-border last:border-b-0", error && "bg-danger/5")}
+      className={cn(
+        "border-b border-border last:border-b-0",
+        error && "bg-danger/5",
+        inherited && "text-muted-foreground",
+      )}
     >
       <td className="px-4 py-2.5 align-top">
         <div className="flex flex-col">
@@ -265,7 +350,7 @@ function MappingRow({
         <select
           aria-label={`Status do Jira para ${label}`}
           className={cn(fieldClass, "h-9 min-w-[180px] px-2.5")}
-          disabled={!statusesEnabled}
+          disabled={!statusesEnabled || inherited}
           value={row.externalStatus ?? ""}
           onChange={(e) => {
             const id = e.target.value || null;
@@ -297,14 +382,16 @@ function MappingRow({
               className="inline-flex items-center gap-1 rounded-full border border-border px-2 font-mono text-[11px]"
             >
               {l}
-              <button
-                type="button"
-                aria-label={`Remover label ${l}`}
-                className="text-muted-foreground hover:text-foreground"
-                onClick={() => onChange({ labels: row.labels.filter((x) => x !== l) })}
-              >
-                <X className="size-3" aria-hidden />
-              </button>
+              {!inherited && (
+                <button
+                  type="button"
+                  aria-label={`Remover label ${l}`}
+                  className="text-muted-foreground hover:text-foreground"
+                  onClick={() => onChange({ labels: row.labels.filter((x) => x !== l) })}
+                >
+                  <X className="size-3" aria-hidden />
+                </button>
+              )}
             </span>
           ))}
           <input
@@ -312,6 +399,7 @@ function MappingRow({
             aria-label={`Adicionar label para ${label}`}
             aria-invalid={message ? true : undefined}
             aria-describedby={message ? errorId : undefined}
+            disabled={inherited}
             className="h-6.5 min-w-20 flex-1 border-0 bg-transparent px-1 text-sm outline-none"
             placeholder={row.labels.length === 0 ? `ip:${row.state}` : undefined}
             value={draft}
@@ -330,6 +418,36 @@ function MappingRow({
           </span>
         )}
       </td>
+      {inProject && (
+        <td className="px-4 py-2.5 align-top whitespace-nowrap">
+          {row.own ? (
+            <>
+              <span className="mr-1 text-sm font-medium text-foreground">Definido no projeto</span>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label={`Voltar ao padrão em ${label}`}
+                onClick={() => onOwnChange(false)}
+              >
+                <Undo2 aria-hidden />
+                Usar o padrão
+              </Button>
+            </>
+          ) : (
+            <>
+              <span className="mr-1 text-sm">Padrão da empresa</span>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label={`Personalizar ${label}`}
+                onClick={() => onOwnChange(true)}
+              >
+                Personalizar
+              </Button>
+            </>
+          )}
+        </td>
+      )}
     </tr>
   );
 }

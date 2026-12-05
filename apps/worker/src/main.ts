@@ -28,6 +28,8 @@ const queues = createQueues({
   providers: createIntegrationProviders(process.env),
   vault: new CredentialVault(new LazyMasterKeyProvider(masterKey)),
   redis: connection,
+  // Mesma base da API (apps/api/src/config.ts): a URL do webhook do Jira precisa ser idêntica.
+  webhookBaseUrl: (process.env.WEBHOOK_BASE_URL || process.env.API_URL || "").replace(/\/+$/, ""),
 });
 
 for (const { name, schedulers = [] } of queues) {

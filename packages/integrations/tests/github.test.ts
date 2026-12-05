@@ -297,6 +297,19 @@ describe("GithubGitProvider", () => {
     expect(await git.getFile("acme/pagamentos", "nao.md", "main")).toBeNull();
   });
 
+  it("commit atual de um branch; branch ausente é not_found", async () => {
+    const { git } = provider({
+      "GET /repos/acme/pagamentos/git/ref/heads/main": () =>
+        json(200, { ref: "refs/heads/main", object: { sha: "b".repeat(40), type: "commit" } }),
+      "GET /repos/acme/pagamentos/git/ref/heads/feat/x": () =>
+        json(200, { ref: "refs/heads/feat/x", object: { sha: "c".repeat(40), type: "commit" } }),
+      "GET /repos/acme/pagamentos/git/ref/heads/sumiu": () => json(404, { message: "Not Found" }),
+    });
+    expect(await git.getBranchHead("acme/pagamentos", "main")).toBe("b".repeat(40));
+    expect(await git.getBranchHead("acme/pagamentos", "feat/x")).toBe("c".repeat(40));
+    expect(await errorCode(git.getBranchHead("acme/pagamentos", "sumiu"))).toBe("not_found");
+  });
+
   it("cria branch a partir do sha do ref de origem", async () => {
     const { git, calls } = provider({
       "GET /repos/acme/pagamentos/git/ref/heads/main": () =>

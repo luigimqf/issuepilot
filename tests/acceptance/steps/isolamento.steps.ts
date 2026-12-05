@@ -1,14 +1,29 @@
 // RF-001 — Isolamento multi-tenant.
+import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
-import { Given, pending, Then, When } from "./fixtures.js";
+import { Given, Then, When, type World } from "./fixtures.js";
 
 Given(
   "os tenants {string} e {string}, cada um com um projeto e um usuário Tenant Admin",
   async ({ world }, first: string, second: string) => {
-    await world.createTenant(first, { projects: [`Projeto ${first}`] });
-    await world.createTenant(second, { projects: [`Projeto ${second}`] });
+    for (const name of [first, second]) {
+      const tenant = await world.createTenant(name, { projects: [`Projeto ${name}`] });
+      await seedRepositoryAndDelivery(world, tenant.id, Object.values(tenant.projects)[0]!);
+    }
   },
 );
+
+/** Uma linha em `repositories` e uma em `webhook_deliveries` por tenant, para o esquema de RLS. */
+async function seedRepositoryAndDelivery(world: World, tenantId: string, projectId: string) {
+  const suffix = randomUUID();
+  await world.sql.begin(async (tx) => {
+    await tx`select set_config('app.tenant_id', ${tenantId}, true)`;
+    await tx`insert into repositories (id, tenant_id, project_id, provider, external_id, full_name, default_branch)
+      values (${randomUUID()}, ${tenantId}, ${projectId}, 'github', ${suffix}, ${`acme/${suffix}`}, 'main')`;
+    await tx`insert into webhook_deliveries (id, tenant_id, provider, delivery_id, event_type, status)
+      values (${randomUUID()}, ${tenantId}, 'github', ${suffix}, 'push', 'processed')`;
+  });
+}
 
 Given("que estou autenticado como Tenant Admin de {string}", async ({ world }, name: string) => {
   world.meTenant = world.tenants[name]!;
@@ -40,10 +55,21 @@ Then("recebo {int} com code {string}", async ({ world }, status: number, code: s
   expect(world.last?.body).toMatchObject({ code });
 });
 
-// Dependem da API de projetos (feature 003).
-When("listo os projetos", pending("feature 003"));
-Then("vejo apenas o projeto de {string}", pending("feature 003", 1));
-When("peço o projeto de {string} pelo id", pending("feature 003", 1));
+// Projetos (API da feature 003).
+When("listo os projetos", async ({ world }) => {
+  await world.call("GET", "/projects", { token: world.me!.token });
+});
+
+Then("vejo apenas o projeto de {string}", async ({ world }, name: string) => {
+  expect(world.last?.status).toBe(200);
+  const { data } = world.last!.body as { data: Array<{ id: string }> };
+  expect(data.map((p) => p.id)).toEqual(Object.values(world.tenants[name]!.projects));
+});
+
+When("peço o projeto de {string} pelo id", async ({ world }, name: string) => {
+  const [projectId] = Object.values(world.tenants[name]!.projects);
+  await world.call("GET", `/projects/${projectId}`, { token: world.me!.token });
+});
 
 Given(
   "uma conexão com o papel {string} sem {string} definido",

@@ -130,16 +130,25 @@ export class GithubGitProvider implements GitProvider {
     return { path: file.path ?? path, ref, content, sha: file.sha };
   }
 
+  async getBranchHead(repo: string, branch: string): Promise<string> {
+    const ref = await this.call<{ object?: { sha?: string } }>(
+      "GET",
+      `${repoPath(repo)}/git/ref/heads/${branch.split("/").map(encodeURIComponent).join("/")}`,
+    );
+    const sha = ref?.object?.sha;
+    if (!sha) throw new IntegrationError("not_found", "Branch não encontrado.");
+    return sha;
+  }
+
   async createBranch(repo: string, input: { name: string; fromRef: string }): Promise<void> {
     const sha = /^[0-9a-f]{40}$/.test(input.fromRef)
       ? input.fromRef
-      : (
-          await this.call<{ object?: { sha?: string } }>(
-            "GET",
-            `${repoPath(repo)}/git/ref/heads/${input.fromRef.split("/").map(encodeURIComponent).join("/")}`,
-          )
-        ).object?.sha;
-    if (!sha) throw new IntegrationError("not_found", "Ref de origem não encontrado.");
+      : await this.getBranchHead(repo, input.fromRef).catch((error: unknown) => {
+          if (error instanceof IntegrationError && error.code === "not_found") {
+            throw new IntegrationError("not_found", "Ref de origem não encontrado.");
+          }
+          throw error;
+        });
     await this.call("POST", `${repoPath(repo)}/git/refs`, { ref: `refs/heads/${input.name}`, sha });
   }
 

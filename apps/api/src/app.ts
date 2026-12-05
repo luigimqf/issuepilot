@@ -34,6 +34,8 @@ export async function createApp(
     logger: logger ?? new ConsoleLogger({ json: true }),
     // Erro na inicialização (ex. IDENTITY_PROVIDER=fake fora de teste) rejeita em vez de abortar o processo.
     abortOnError: false,
+    // Corpo cru para verificar a assinatura dos webhooks (POST /webhooks/github).
+    rawBody: true,
   });
   return configureApp(app);
 }

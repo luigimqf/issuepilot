@@ -9,7 +9,7 @@ import {
 export interface MenuItem {
   href: string;
   label: string;
-  icon: "home" | "users" | "plug" | "map";
+  icon: "home" | "users" | "plug" | "folder" | "map";
   /** Permissão no tenant inteiro exigida para ver o item; nulo = todos. */
   permission: Permission | null;
 }
@@ -19,6 +19,8 @@ export const MENU: readonly MenuItem[] = [
   { href: "/", label: "Início", icon: "home", permission: null },
   { href: "/usuarios", label: "Usuários e papéis", icon: "users", permission: "users.manage" },
   { href: "/integracoes", label: "Integrações", icon: "plug", permission: "integrations.manage" },
+  // Todos os papéis: a lista de projetos é filtrada pelo acesso (feature 003).
+  { href: "/projetos", label: "Projetos", icon: "folder", permission: null },
   {
     href: "/mapeamento-de-status",
     label: "Mapeamento de status",

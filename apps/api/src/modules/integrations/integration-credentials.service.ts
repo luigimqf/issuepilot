@@ -24,7 +24,10 @@ export class IntegrationCredentialsService {
   ) {}
 
   /** Issue tracker da integração com um token válido (renovado se preciso). */
-  async issueTracker(tenantId: string, integration: IntegrationRow): Promise<IssueTrackerProvider> {
+  async issueTracker(
+    tenantId: string,
+    integration: Pick<IntegrationRow, "id" | "externalAccountId">,
+  ): Promise<IssueTrackerProvider> {
     const accessToken = await this.jiraAccessToken(tenantId, integration.id);
     return this.providers.issueTracker.create({
       siteId: integration.externalAccountId,

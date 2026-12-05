@@ -28,16 +28,25 @@ Given("que sou Tech Lead", async ({ world, page }) => {
   await world.signIn(page, world.me);
 });
 
-// A tela só oferece "Tenant inteiro" até a API de projetos (feature 003).
-When("convido {string} como Developer no projeto {string}", pending("feature 003", 2));
-
-async function invite(page: Page, email: string) {
+async function invite(page: Page, email: string, scope?: { role: string; project: string }) {
   await page.goto("/usuarios");
   await page.getByRole("button", { name: "Convidar pessoa" }).click();
   const dialog = page.getByRole("dialog", { name: "Convidar pessoa" });
   await dialog.getByLabel("E-mail corporativo").fill(email);
+  if (scope) {
+    await dialog.getByLabel("Papel").selectOption({ label: scope.role });
+    await dialog.getByLabel("Projeto").selectOption({ label: scope.project });
+  }
   await dialog.getByRole("button", { name: "Enviar convite" }).click();
 }
+
+When(
+  "convido {string} como Developer no projeto {string}",
+  async ({ world, page }, email: string, project: string) => {
+    world.data.invitedEmail = email;
+    await invite(page, email, { role: "Developer", project });
+  },
+);
 
 When("convido {string}", async ({ page }, email: string) => {
   await invite(page, email);

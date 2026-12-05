@@ -77,6 +77,8 @@ export type {
 } from "./webhooks/webhook-handler.js";
 export {
   FAKE_GITHUB_ACCOUNT,
+  FAKE_GITHUB_COMMITS,
+  FAKE_GITHUB_REPOSITORIES,
   FAKE_JIRA_SECOND_SITE,
   FAKE_JIRA_SITE,
   FAKE_JIRA_STATUSES,
@@ -151,3 +153,11 @@ export {
   type RedisLockClient,
   type RedisLockOptions,
 } from "./jira/jira-webhook-lock.js";
+export {
+  jiraWebhookUrl,
+  syncJiraWebhook,
+  type JiraWebhookIntegration,
+  type JiraWebhookStore,
+  type JiraWebhookSyncDeps,
+  type JiraWebhookSyncResult,
+} from "./jira/jira-webhook-sync.js";

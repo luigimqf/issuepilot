@@ -176,3 +176,32 @@ for (const theme of ["light", "dark"] as const) {
     }
   });
 }
+
+// T25 (feature 003): papel restrito mostra o nome do projeto; o campo Projeto oferece só os ativos.
+test("papel restrito mostra o nome do projeto; arquivado some do campo Projeto", async ({
+  page,
+  request,
+}) => {
+  const world = new World(request, db, sql);
+  const tenant = await world.createTenant("Acme", { projects: ["Pagamentos", "Legado"] });
+  const dev = await world.addPerson(tenant, "dev", "developer", "Pagamentos");
+  const archived = await world.call("PATCH", `/projects/${tenant.projects.Legado}`, {
+    token: tenant.people.admin!.token,
+    body: { name: "Legado", archived: true },
+  });
+  expect(archived.status).toBe(200);
+  await world.signIn(page, tenant.people.admin!);
+  await page.goto("/usuarios");
+
+  const row = page
+    .getByRole("region", { name: "Pessoas" })
+    .getByRole("row", { name: new RegExp(dev.email) });
+  await expect(row).toContainText("Developer· Pagamentos");
+  await expect(
+    row.getByRole("button", { name: "Remover papel Developer em Pagamentos" }),
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: "Convidar pessoa" }).click();
+  const projeto = page.getByRole("dialog", { name: "Convidar pessoa" }).getByLabel("Projeto");
+  await expect(projeto.getByRole("option")).toHaveText(["Tenant inteiro", "Pagamentos"]);
+});

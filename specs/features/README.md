@@ -2,8 +2,8 @@
 
 Fatias verticais em ordem de implementação. Todas as decisões foram fechadas em 2026-12-01; nenhuma spec tem pergunta em aberto.
 
-- **001:** spec aprovada, `plan.md` e `tasks.md` prontos: é a próxima a implementar.
-- **002–015:** spec pronta para aprovação; `plan.md` e `tasks.md` são escritos (P4b/P4c) quando chegar a vez, já com o código real das anteriores.
+- **001, 002 e 003:** concluídas.
+- **004–015:** spec pronta para aprovação; `plan.md` e `tasks.md` são escritos (P4b/P4c) quando chegar a vez, já com o código real das anteriores.
 
 | # | Feature | Requisitos | Depende de | Entrega |
 |---|---|---|---|---|
