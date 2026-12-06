@@ -1,6 +1,8 @@
 // Eventos de domínio (contracts/modelo-de-dados.md › DomainEvent). Gravados append-only, na mesma
 // transação da mudança que descrevem. O payload nunca leva dados sensíveis (tokens, segredos).
 
+import type { IssueTemplateEventType } from "../issue-templates/template.js";
+import type { ProfileEventType, RepositoryProfileEventType } from "../profiles/profile.js";
 import type { ProjectEventType } from "../projects/project.js";
 
 export type ActorType = "user" | "agent" | "system" | "webhook";
@@ -28,7 +30,14 @@ export type IntegrationEventType =
 
 export interface NewDomainEvent {
   tenantId: string;
-  eventType: IdentityEventType | IntegrationEventType | ProjectEventType | (string & {});
+  eventType:
+    | IdentityEventType
+    | IntegrationEventType
+    | ProjectEventType
+    | ProfileEventType
+    | RepositoryProfileEventType
+    | IssueTemplateEventType
+    | (string & {});
   actorType: ActorType;
   /** `users.id`, nome do agente ou do provedor; nulo para o Platform Admin/sistema. */
   actorId: string | null;

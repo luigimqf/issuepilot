@@ -5,7 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Mockup · Projetos e repositórios — issue-pilot</title>
     <!--
-      Mockup da feature 003 (RF-004): tela Projetos e repositórios (o perfil do projeto entra na 004).
+      Mockup da feature 003 (RF-004): tela Projetos e repositórios. A seção "Perfil do projeto" (RF-007) é da
+      feature 004 e usa os textos de specs/features/004-perfil-empresa-templates/spec.md; os textos novos dela
+      levam o selo "proposto (004)".
       Textos da tabela "Textos da interface" de specs/features/003-projetos-repositorios/spec.md.
       Textos marcados com o selo "proposto" NÃO estão na spec e precisam de aprovação.
       CSS base de usuarios-e-papeis.html (tokens de design/tokens.json, claro e escuro).
@@ -221,6 +223,47 @@
       .alert.info { border-left-color: var(--primary); }
       a { color: var(--primary); }
       .dialog.wide { width: min(560px, 100%); }
+
+      /* Perfis e templates (feature 004) */
+      textarea {
+        padding: 0.5rem 0.625rem; border: 1px solid var(--border); border-radius: var(--radius-md);
+        background: var(--background); width: 100%; font: inherit; color: inherit; resize: vertical;
+      }
+      textarea:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+      fieldset.group { padding: 0.5rem 1rem 1rem; min-width: 0; }
+      fieldset.group legend, fieldset.tfield legend { font-size: 15px; font-weight: 600; padding: 0 0.375rem; }
+      fieldset.group > .help { margin: 0 0 0.75rem; }
+      .rows { display: flex; flex-direction: column; }
+      .pair { display: grid; grid-template-columns: 1fr 2fr auto; gap: 0.75rem; align-items: start; }
+      .single { display: grid; grid-template-columns: 1fr auto; gap: 0.75rem; align-items: start; }
+      .pair > .btn, .single > .btn { margin-top: 1.625rem; }
+      .pair .field, .single .field { margin-bottom: 0.75rem; }
+      .empty.slim { padding: 0.75rem 0; text-align: left; }
+      .form-actions { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
+      .defs { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; margin: 0.5rem 0 1rem; }
+      .defs dt { font-weight: 500; }
+      .defs dd { margin: 0; color: var(--muted-foreground); }
+      #readonly h2 { margin-top: 1rem; }
+      #readonly h2:first-child { margin-top: 0; }
+      fieldset.tfield { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 0.5rem 0.875rem 0.75rem; margin: 0 0 0.875rem; min-width: 0; }
+      fieldset.tfield legend { font-size: 13px; }
+      .check { display: inline-flex; gap: 0.375rem; align-items: center; font-weight: 400; margin-bottom: 0.875rem; }
+      .dialog.tall { width: min(680px, 100%); max-height: calc(100vh - 2rem); display: flex; flex-direction: column; }
+      .dialog.tall .body { overflow: auto; }
+      .mock-note { margin-top: 2rem; border: 1px dashed var(--border); border-radius: var(--radius-md); padding: 0.5rem 0.75rem; font-size: 12px; }
+      .mock-note pre { font-family: var(--font-mono); background: var(--muted); padding: 0.75rem; border-radius: var(--radius-sm); overflow: auto; }
+      .profile { border-top: 1px solid var(--border); }
+      .profile > button.toggle { width: 100%; display: flex; align-items: center; gap: 0.5rem; padding: 0.625rem 1rem; border: 0; background: none; cursor: pointer; font-weight: 500; text-align: left; }
+      .profile .panel { padding: 0 1rem 1rem; }
+      .profile .defs { grid-template-columns: minmax(140px, max-content) 1fr; }
+      h3.sub { font-size: 13px; font-weight: 600; margin: 1.25rem 0 0.25rem; }
+      .repo-profiles { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-md); }
+      .repo-profiles li { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+      .repo-profiles li:last-child { border-bottom: 0; }
+      @media (max-width: 760px) {
+        .pair { grid-template-columns: 1fr auto; }
+        .pair .field:nth-child(2) { grid-column: 1; }
+      }
     </style>
   </head>
   <body>
@@ -234,6 +277,7 @@
       <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
       <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></symbol>
       <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></symbol>
     </svg>
 
     <div class="mock-bar" role="toolbar" aria-label="Controles do mockup (não fazem parte da tela)">
@@ -251,6 +295,12 @@
       <button data-state="desvincular">Desvincular</button>
       <button data-state="sucesso">Mensagens de sucesso</button>
       <button data-state="developer">Visão do Developer</button>
+      <button data-state="perfil">Perfil do projeto (004)</button>
+      <button data-state="editar-perfil">Editar perfil (004)</button>
+      <button data-state="perfil-salvo">Perfil salvo (004)</button>
+      <button data-state="editar-perfil-repo">Perfil do repositório (004)</button>
+      <button data-state="perfil-repo-salvo">Perfil do repositório salvo (004)</button>
+      <button data-state="perfil-repo-padrao">Voltou ao perfil do projeto (004)</button>
       <span style="margin-left: 1rem">Tema:</span>
       <button data-theme-choice="light" aria-pressed="true">Claro</button>
       <button data-theme-choice="dark">Escuro</button>
@@ -300,6 +350,14 @@
             </div>
           </div>
           <div class="empty" style="padding: 1.25rem 1rem">Nenhum repositório vinculado.<span class="proposed">proposto</span></div>
+          <!-- Perfil do projeto (feature 004): ainda sem nada salvo -->
+          <div class="profile">
+            <button class="toggle" aria-expanded="false" aria-controls="perfil-crm" data-profile-toggle><svg class="icon"><use href="#i-chevron" /></svg>Perfil do projeto</button>
+            <div class="panel" id="perfil-crm" hidden>
+              <p class="subtle" style="margin-top: 0">Nenhuma informação ainda. Informe a stack, os comandos e as convenções para que entrem nas specs deste projeto.<span class="proposed">proposto (004)</span></p>
+              <button class="btn btn-sm" data-admin data-open="editar-perfil">Editar perfil</button>
+            </div>
+          </div>
         </section>
 
         <!-- Projeto: Legado (arquivado) -->
@@ -323,6 +381,17 @@
             </table>
           </div>
           <p class="help" style="padding: 0 1rem 0.75rem">Projeto arquivado: os repositórios continuam vinculados e o Jira deixa de enviar eventos das tarefas LEG.<span class="proposed">proposto</span></p>
+          <!-- Perfil do projeto (feature 004): projeto arquivado mostra o perfil, sem a ação de editar -->
+          <div class="profile">
+            <button class="toggle" aria-expanded="false" aria-controls="perfil-leg" data-profile-toggle><svg class="icon"><use href="#i-chevron" /></svg>Perfil do projeto</button>
+            <div class="panel" id="perfil-leg" hidden>
+              <dl class="defs">
+                <dt>Stack</dt><dd>PHP 7 + Laravel</dd>
+                <dt>Comando de teste</dt><dd class="mono">composer test</dd>
+              </dl>
+              <p class="help" style="margin: 0">Desarquive o projeto para editar o perfil.<span class="proposed">proposto (004)</span></p>
+            </div>
+          </div>
         </section>
 
         <!-- Projeto: Pagamentos -->
@@ -369,6 +438,45 @@
               </tbody>
             </table>
           </div>
+          <!-- Perfil do projeto (feature 004): preenchido -->
+          <div class="profile">
+            <button class="toggle" aria-expanded="false" aria-controls="perfil-pag" data-profile-toggle><svg class="icon"><use href="#i-chevron" /></svg>Perfil do projeto<span class="proposed">proposto (004)</span></button>
+            <div class="panel" id="perfil-pag" hidden>
+              <dl class="defs">
+                <dt>Stack<span class="proposed">proposto (004)</span></dt><dd>Node 20 + NestJS</dd>
+                <dt>Comando de teste<span class="proposed">proposto (004)</span></dt><dd class="mono">pnpm test</dd>
+                <dt>Comando de lint<span class="proposed">proposto (004)</span></dt><dd class="mono">pnpm lint</dd>
+                <dt>Comando de typecheck<span class="proposed">proposto (004)</span></dt><dd class="subtle">Não informado<span class="proposed">proposto (004)</span></dd>
+                <dt>Comando de build<span class="proposed">proposto (004)</span></dt><dd class="mono">pnpm build</dd>
+                <dt>Convenção de branch<span class="proposed">proposto (004)</span></dt><dd class="mono">feat/{issueKey}-{slug}</dd>
+                <dt>Convenção de commit<span class="proposed">proposto (004)</span></dt><dd>Conventional Commits</dd>
+                <dt>Convenção de PR<span class="proposed">proposto (004)</span></dt><dd class="subtle">Não informado</dd>
+              </dl>
+              <button class="btn btn-sm" data-admin data-open="editar-perfil">Editar perfil<span class="proposed">proposto (004)</span></button>
+              <h3 class="sub">Repositórios<span class="proposed">proposto (004)</span></h3>
+              <p class="help" style="margin: 0 0 0.5rem">Um repositório com stack diferente pode ter o próprio perfil. Ele substitui a stack e os comandos do projeto por inteiro; as convenções continuam as do projeto.<span class="proposed">proposto (004)</span></p>
+              <ul class="repo-profiles">
+                <li>
+                  <div><span class="mono">acme/payments</span> <span class="badge">Usa o perfil do projeto<span class="proposed">proposto (004)</span></span></div>
+                  <div class="actions"><button class="btn btn-ghost btn-sm" data-admin data-open="editar-perfil-repo" aria-label="Personalizar perfil de acme/payments">Personalizar perfil<span class="proposed">proposto (004)</span></button></div>
+                </li>
+                <li>
+                  <div>
+                    <span class="mono">acme/web</span> <span class="badge"><span class="dot"></span>Perfil próprio<span class="proposed">proposto (004)</span></span>
+                    <div class="subtle" style="margin-top: 0.25rem">Next.js · teste <span class="mono">pnpm test</span> · lint <span class="mono">pnpm lint</span> · typecheck <span class="mono">pnpm typecheck</span> · build <span class="mono">pnpm build</span></div>
+                  </div>
+                  <div class="actions">
+                    <button class="btn btn-ghost btn-sm" data-admin data-open="editar-perfil-repo" aria-label="Editar o perfil de acme/web">Editar<span class="proposed">proposto (004)</span></button>
+                    <button class="btn btn-ghost btn-sm" data-admin data-open="perfil-repo-padrao" aria-label="Usar o perfil do projeto em acme/web">Usar o perfil do projeto<span class="proposed">proposto (004)</span></button>
+                  </div>
+                </li>
+                <li>
+                  <div><span class="mono">acme/legacy</span> <span class="badge">Usa o perfil do projeto</span></div>
+                  <div class="actions"><button class="btn btn-ghost btn-sm" data-admin data-open="editar-perfil-repo" aria-label="Personalizar perfil de acme/legacy">Personalizar perfil</button></div>
+                </li>
+              </ul>
+            </div>
+          </div>
         </section>
 
         <div class="empty card" data-show="vazio" style="padding: 2.5rem 1rem">
@@ -378,6 +486,82 @@
         </div>
       </main>
     </div>
+
+    <!-- ───────────── Diálogo: perfil do projeto (feature 004) ───────────── -->
+    <div class="overlay" id="profile-dialog" hidden>
+      <div class="dialog wide tall" role="dialog" aria-modal="true" aria-labelledby="profile-title">
+        <header>
+          <h2 id="profile-title">Perfil do projeto<span class="proposed">proposto (004)</span></h2>
+          <p class="subtle" style="margin: 0.25rem 0 0">Projeto Pagamentos<span class="proposed">proposto (004)</span></p>
+        </header>
+        <div class="body">
+          <div class="field">
+            <label for="pp-stack">Stack<span class="proposed">proposto (004)</span></label>
+            <textarea id="pp-stack" rows="2" maxlength="2000">Node 20 + NestJS</textarea>
+            <span class="help">Linguagem, framework e o que mais a IA precisa saber sobre a base de código.<span class="proposed">proposto (004)</span></span>
+          </div>
+          <div class="row">
+            <div class="field"><label for="pp-test">Comando de teste<span class="proposed">proposto (004)</span></label><input type="text" id="pp-test" class="mono" maxlength="500" value="pnpm test" /></div>
+            <div class="field"><label for="pp-lint">Comando de lint<span class="proposed">proposto (004)</span></label><input type="text" id="pp-lint" class="mono" maxlength="500" value="pnpm lint" /></div>
+          </div>
+          <div class="row">
+            <div class="field"><label for="pp-type">Comando de typecheck<span class="proposed">proposto (004)</span></label><input type="text" id="pp-type" class="mono" maxlength="500" /></div>
+            <div class="field"><label for="pp-build">Comando de build<span class="proposed">proposto (004)</span></label><input type="text" id="pp-build" class="mono" maxlength="500" value="pnpm build" /></div>
+          </div>
+          <p class="help" style="margin: -0.5rem 0 1rem">Os comandos são rodados na raiz do repositório, na máquina do dev.<span class="proposed">proposto (004)</span></p>
+          <div class="row">
+            <div class="field"><label for="pp-branch">Convenção de branch<span class="proposed">proposto (004)</span></label><input type="text" id="pp-branch" class="mono" maxlength="500" value="feat/{issueKey}-{slug}" /></div>
+            <div class="field"><label for="pp-commit">Convenção de commit<span class="proposed">proposto (004)</span></label><input type="text" id="pp-commit" maxlength="500" value="Conventional Commits" /></div>
+          </div>
+          <div class="field" style="margin-bottom: 0">
+            <label for="pp-pr">Convenção de PR<span class="proposed">proposto (004)</span></label>
+            <textarea id="pp-pr" rows="2" maxlength="2000"></textarea>
+            <span class="help">O que é próprio deste projeto. O padrão de PR da empresa fica em Perfil da empresa.<span class="proposed">proposto (004)</span></span>
+          </div>
+        </div>
+        <footer>
+          <button class="btn" data-close>Cancelar</button>
+          <button class="btn btn-primary" data-open="perfil-salvo">Salvar perfil<span class="proposed">proposto (004)</span></button>
+        </footer>
+      </div>
+    </div>
+
+    <div class="toast" role="status" data-show="perfil-salvo"><svg class="icon" style="color: var(--success)"><use href="#i-check" /></svg>Perfil do projeto salvo.</div>
+
+    <!-- ───────────── Diálogo: perfil do repositório (feature 004, adendo) ───────────── -->
+    <div class="overlay" id="repo-profile-dialog" hidden>
+      <div class="dialog wide tall" role="dialog" aria-modal="true" aria-labelledby="repo-profile-title">
+        <header>
+          <h2 id="repo-profile-title">Perfil do repositório<span class="proposed">proposto (004)</span></h2>
+          <p class="subtle" style="margin: 0.25rem 0 0"><span class="mono">acme/web</span> · Projeto Pagamentos<span class="proposed">proposto (004)</span></p>
+        </header>
+        <div class="body">
+          <div class="alert info">
+            <svg class="icon" style="color: var(--primary); margin-top: 2px"><use href="#i-alert" /></svg>
+            <div>Este perfil substitui a stack e os comandos do projeto neste repositório. O que ficar em branco aqui não é preenchido com o valor do projeto.<span class="proposed">proposto (004)</span></div>
+          </div>
+          <div class="field">
+            <label for="rp-stack">Stack</label>
+            <textarea id="rp-stack" rows="2" maxlength="2000">Next.js</textarea>
+          </div>
+          <div class="row">
+            <div class="field"><label for="rp-test">Comando de teste</label><input type="text" id="rp-test" class="mono" maxlength="500" value="pnpm test" /></div>
+            <div class="field"><label for="rp-lint">Comando de lint</label><input type="text" id="rp-lint" class="mono" maxlength="500" value="pnpm lint" /></div>
+          </div>
+          <div class="row">
+            <div class="field"><label for="rp-type">Comando de typecheck</label><input type="text" id="rp-type" class="mono" maxlength="500" value="pnpm typecheck" /></div>
+            <div class="field"><label for="rp-build">Comando de build</label><input type="text" id="rp-build" class="mono" maxlength="500" value="pnpm build" /></div>
+          </div>
+        </div>
+        <footer>
+          <button class="btn" data-close>Cancelar</button>
+          <button class="btn btn-primary" data-open="perfil-repo-salvo">Salvar perfil</button>
+        </footer>
+      </div>
+    </div>
+
+    <div class="toast" role="status" data-show="perfil-repo-salvo"><svg class="icon" style="color: var(--success)"><use href="#i-check" /></svg>Perfil do repositório salvo.</div>
+    <div class="toast" role="status" data-show="perfil-repo-padrao"><svg class="icon" style="color: var(--success)"><use href="#i-check" /></svg>O repositório voltou a usar o perfil do projeto.</div>
 
     <!-- ───────────── Diálogo: novo / editar projeto ───────────── -->
     <div class="overlay" id="project-dialog" hidden>
@@ -479,12 +663,19 @@
       const project = document.getElementById("project-dialog");
       const link = document.getElementById("link-dialog");
       const unlink = document.getElementById("unlink-dialog");
+      const profile = document.getElementById("profile-dialog");
 
       function setState(state) {
         document.querySelectorAll("[data-state]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.state === state)));
         project.hidden = !["novo", "novo-erro", "editar"].includes(state);
         link.hidden = !["vincular", "vincular-erro", "sem-github"].includes(state);
         unlink.hidden = state !== "desvincular";
+        profile.hidden = state !== "editar-perfil";
+        document.getElementById("repo-profile-dialog").hidden = state !== "editar-perfil-repo";
+        // Seção "Perfil do projeto" (004): aberta nos estados de perfil.
+        setProfileOpen(
+          ["perfil", "editar-perfil", "perfil-salvo", "editar-perfil-repo", "perfil-repo-salvo", "perfil-repo-padrao"].includes(state),
+        );
         const editing = state === "editar";
         document.getElementById("project-title").firstChild.textContent = editing ? "Editar projeto" : "Novo projeto";
         document.getElementById("project-submit").firstChild.textContent = editing ? "Salvar" : "Criar projeto";
@@ -505,6 +696,13 @@
         document.getElementById("avatar").textContent = dev ? "AR" : "LS";
       }
 
+      function setProfileOpen(open) {
+        document.querySelectorAll("[data-profile-toggle]").forEach((button) => {
+          button.setAttribute("aria-expanded", String(open));
+          document.getElementById(button.getAttribute("aria-controls")).hidden = !open;
+        });
+      }
+
       function setTheme(theme) {
         root.dataset.theme = theme;
         document.querySelectorAll("[data-theme-choice]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.themeChoice === theme)));
@@ -514,6 +712,13 @@
       document.querySelectorAll("[data-theme-choice]").forEach((b) => b.addEventListener("click", () => setTheme(b.dataset.themeChoice)));
       document.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => setState(b.dataset.open)));
       document.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => setState("lista")));
+      document.querySelectorAll("[data-profile-toggle]").forEach((button) =>
+        button.addEventListener("click", () => {
+          const open = button.getAttribute("aria-expanded") !== "true";
+          button.setAttribute("aria-expanded", String(open));
+          document.getElementById(button.getAttribute("aria-controls")).hidden = !open;
+        }),
+      );
       document.getElementById("show-archived").addEventListener("change", (e) => setState(e.target.checked ? "arquivados" : "lista"));
       document.getElementById("toggle-proposed").addEventListener("click", (e) => {
         const show = document.body.classList.toggle("hide-proposed") === false;

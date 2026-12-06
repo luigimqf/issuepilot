@@ -1,6 +1,10 @@
 "use server";
 
-import type { AvailableGitRepository } from "@issue-pilot/contracts";
+import type {
+  AvailableGitRepository,
+  ProjectProfile,
+  RepositoryProfile,
+} from "@issue-pilot/contracts";
 import { revalidatePath } from "next/cache";
 import { apiFetch } from "@/lib/api";
 
@@ -64,4 +68,46 @@ export async function listAvailableRepositoriesAction(): Promise<
   );
   if (result.ok) return { ok: true, data: result.data.data };
   return { ok: false, code: result.error.code, message: result.error.message };
+}
+
+// ── Perfil do projeto e dos repositórios (feature 004) ──
+
+export interface ProjectProfiles {
+  project: ProjectProfile;
+  /** Perfil técnico efetivo de cada repositório do projeto, pelo id. */
+  repositories: Record<string, RepositoryProfile>;
+}
+
+/** Carregados quando a seção "Perfil do projeto" é aberta. */
+export async function loadProjectProfilesAction(
+  projectId: string,
+  repositoryIds: string[],
+): Promise<{ ok: true; data: ProjectProfiles } | { ok: false; message: string }> {
+  const [project, ...repositories] = await Promise.all([
+    apiFetch<ProjectProfile>(`/projects/${projectId}/profile`),
+    ...repositoryIds.map((id) => apiFetch<RepositoryProfile>(`/repositories/${id}/profile`)),
+  ]);
+  if (!project.ok) return { ok: false, message: project.error.message };
+  const byId: Record<string, RepositoryProfile> = {};
+  for (const [index, result] of repositories.entries()) {
+    if (!result.ok) return { ok: false, message: result.error.message };
+    byId[repositoryIds[index]!] = result.data;
+  }
+  return { ok: true, data: { project: project.data, repositories: byId } };
+}
+
+export async function saveProjectProfileAction(projectId: string, input: ProjectProfile) {
+  return mutate(`/projects/${projectId}/profile`, "PUT", input);
+}
+
+export async function saveRepositoryProfileAction(
+  repositoryId: string,
+  input: Omit<RepositoryProfile, "source">,
+) {
+  return mutate(`/repositories/${repositoryId}/profile`, "PUT", input);
+}
+
+/** O repositório volta a usar o perfil do projeto. */
+export async function resetRepositoryProfileAction(repositoryId: string) {
+  return mutate(`/repositories/${repositoryId}/profile`, "DELETE");
 }

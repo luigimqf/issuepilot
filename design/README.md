@@ -12,14 +12,14 @@ Console web (o dev usa só o CLI). Princípios de UX: nenhuma configuração exi
 |---|---|---|---|
 | Início / Saúde da configuração | `design/telas/saude-da-configuracao.html` | RF-012 | a fazer |
 | Onboarding guiado | `design/telas/onboarding.html` | RF-013 | a fazer |
-| Perfil da empresa | `design/telas/perfil-da-empresa.html` | RF-007 | a fazer |
+| Perfil da empresa | `design/telas/perfil-da-empresa.html` | RF-007 | aprovado e implementado (feature 004) |
 | Usuários e papéis (com Configurações da pipeline) | `design/telas/usuarios-e-papeis.html` | RF-003 | aprovado e implementado (feature 001) |
 | Integrações | `design/telas/integracoes.html` | RF-005 | aprovado (feature 002) |
 | Mapeamento de status | `design/telas/mapeamento-de-status.html` | RF-006 | aprovado e implementado (feature 002; seletor de projeto na 003) |
-| Templates de tarefa | `design/telas/templates-de-tarefa.html` | RF-008 | a fazer |
+| Templates de tarefa | `design/telas/templates-de-tarefa.html` | RF-008 | aprovado e implementado (feature 004) |
 | Regras | `design/telas/regras.html` | RF-009 | a fazer |
 | Base de conhecimento | `design/telas/base-de-conhecimento.html` | RF-010 | a fazer |
-| Projetos e repositórios (com perfil do projeto) | `design/telas/projetos.html` | RF-004, RF-007 | aprovado e implementado (feature 003; o perfil do projeto entra na 004) |
+| Projetos e repositórios (com perfil do projeto) | `design/telas/projetos.html` | RF-004, RF-007 | aprovado e implementado (feature 003; perfil do projeto e dos repositórios na 004) |
 | Aprovações pendentes (overrides + mudanças de escopo) | `design/telas/aprovacoes-pendentes.html` | RF-019, RF-020 | a fazer |
 | Auditoria | `design/telas/auditoria.html` | RF-025 | a fazer |
 | Ativar CLI (código do device flow) | `design/telas/ativar-cli.html` | RF-011 | a fazer |

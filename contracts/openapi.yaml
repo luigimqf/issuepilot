@@ -579,6 +579,9 @@ paths:
     get:
       tags: [projects]
       summary: Ver perfil do projeto
+      description: |
+        Quem enxerga o projeto lê (sem acesso → 404). Sem perfil salvo, todos os campos vêm nulos. A stack e os
+        comandos valem para os repositórios sem perfil próprio (ver `/repositories/{repositoryId}/profile`).
       operationId: getProjectProfile
       x-feature: 004-perfil-empresa-templates
       parameters:
@@ -594,6 +597,9 @@ paths:
     put:
       tags: [projects]
       summary: Salvar perfil do projeto
+      description: |
+        `projects.manage` no tenant inteiro ou no próprio projeto. O corpo substitui o perfil inteiro (chave ausente
+        ou texto vazio = nulo); a linha é criada no primeiro salvamento. Projeto arquivado é aceito.
       operationId: putProjectProfile
       x-permission: projects.manage
       x-feature: 004-perfil-empresa-templates
@@ -732,12 +738,78 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "424": { $ref: "#/components/responses/IntegrationUnavailable" }
+  /repositories/{repositoryId}/profile:
+    get:
+      tags: [projects]
+      summary: Ver o perfil técnico efetivo do repositório
+      description: |
+        Quem enxerga o projeto do repositório lê (sem acesso → 404). Devolve a stack e os comandos que valem para o
+        repositório: os do perfil próprio (`source: repository`) ou, sem ele, os do perfil do projeto
+        (`source: project`). O perfil próprio substitui a parte técnica do projeto por inteiro, sem herança campo a
+        campo. As convenções de branch, commit e PR ficam só no perfil do projeto.
+      operationId: getRepositoryProfile
+      x-feature: 004-perfil-empresa-templates
+      parameters:
+        - $ref: "#/components/parameters/RepositoryId"
+      responses:
+        "200":
+          description: Perfil efetivo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RepositoryProfile" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [projects]
+      summary: Salvar o perfil próprio do repositório
+      description: |
+        `projects.manage` no tenant inteiro ou no projeto do repositório (sem acesso ao projeto → 404). O corpo
+        substitui o perfil próprio inteiro (chave ausente ou texto vazio = nulo); a linha é criada no primeiro
+        salvamento. Projeto arquivado é aceito.
+      operationId: putRepositoryProfile
+      x-permission: projects.manage
+      x-feature: 004-perfil-empresa-templates
+      parameters:
+        - $ref: "#/components/parameters/RepositoryId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RepositoryProfileInput" }
+      responses:
+        "200":
+          description: Salvo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RepositoryProfile" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [projects]
+      summary: Remover o perfil próprio do repositório (volta ao perfil do projeto)
+      description: |
+        `projects.manage` no tenant inteiro ou no projeto do repositório (sem acesso ao projeto → 404). Repositório sem
+        perfil próprio também recebe 204.
+      operationId: deleteRepositoryProfile
+      x-permission: projects.manage
+      x-feature: 004-perfil-empresa-templates
+      parameters:
+        - $ref: "#/components/parameters/RepositoryId"
+      responses:
+        "204": { description: Removido }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   # ───────────── company-profile ─────────────
   /company-profile:
     get:
       tags: [company-profile]
       summary: Ver perfil da empresa
+      description: |
+        Qualquer usuário do tenant lê. Sem perfil salvo, a resposta é o perfil vazio (textos nulos, listas vazias).
       operationId: getCompanyProfile
       x-feature: 004-perfil-empresa-templates
       responses:
@@ -750,6 +822,9 @@ paths:
     put:
       tags: [company-profile]
       summary: Salvar perfil da empresa
+      description: |
+        `company_profile.manage` no tenant inteiro. O corpo substitui o perfil inteiro (chave ausente = nulo ou lista
+        vazia; texto vazio = nulo); a linha é criada no primeiro salvamento.
       operationId: putCompanyProfile
       x-permission: company_profile.manage
       x-feature: 004-perfil-empresa-templates
@@ -1005,6 +1080,11 @@ paths:
     get:
       tags: [issue-templates]
       summary: Listar templates de tarefa
+      description: |
+        Qualquer usuário do tenant lê. Sem `projectId`: os templates padrão do tenant (`projectId` nulo). Com
+        `projectId`: o template efetivo de cada tipo para o projeto, isto é, a sobreposição do projeto ou, sem ela, o
+        padrão do tenant; o `projectId` de cada item diz de onde ele vem (nulo = herdado do tenant). Tipo sem template
+        em nenhum dos dois escopos não aparece. Projeto inexistente ou sem acesso → 404.
       operationId: listIssueTemplates
       x-feature: 004-perfil-empresa-templates
       parameters:
@@ -1018,10 +1098,19 @@ paths:
                 type: object
                 properties:
                   data: { type: array, items: { $ref: "#/components/schemas/IssueTemplate" } }
+        "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
     post:
       tags: [issue-templates]
       summary: Criar template de tarefa
+      description: |
+        `issue_templates.manage` no escopo do template: no tenant inteiro para o padrão do tenant (`projectId` nulo);
+        no tenant inteiro ou no próprio projeto para a sobreposição. Sem a permissão em nenhum escopo → 403; projeto do
+        corpo inexistente ou sem acesso → 404. Um template por tipo e escopo (409 CONFLICT: "Já existe um template
+        para {tipo} neste escopo. Edite o existente."). Validação (400): "Adicione ao menos um campo.", "Cada campo
+        precisa de uma chave única." e "Cada campo precisa de um rótulo único." (rótulo comparado sem diferenciar
+        maiúsculas e sem os espaços das pontas). Projeto arquivado é aceito. O template nasce na versão 1.
       operationId: createIssueTemplate
       x-permission: issue_templates.manage
       x-feature: 004-perfil-empresa-templates
@@ -1039,11 +1128,16 @@ paths:
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
   /issue-templates/{templateId}:
     put:
       tags: [issue-templates]
       summary: Editar template (incrementa a versão)
+      description: |
+        `issue_templates.manage` no escopo do template gravado (como no POST). `issueType` e `projectId` não mudam na
+        edição: valor diferente do gravado → 400. A versão só sobe quando os campos mudam; salvar sem alteração
+        devolve o template como está. Mesmas validações de campos do POST.
       operationId: updateIssueTemplate
       x-permission: issue_templates.manage
       x-feature: 004-perfil-empresa-templates
@@ -1067,6 +1161,9 @@ paths:
     delete:
       tags: [issue-templates]
       summary: Remover template
+      description: |
+        `issue_templates.manage` no escopo do template gravado. Exclusão física. Remover o padrão do tenant não remove
+        as sobreposições dos projetos; remover a sobreposição faz o projeto voltar ao padrão do tenant.
       operationId: deleteIssueTemplate
       x-permission: issue_templates.manage
       x-feature: 004-perfil-empresa-templates
@@ -2275,6 +2372,25 @@ components:
         branchConvention: { type: [string, "null"], maxLength: 500 }
         commitConvention: { type: [string, "null"], maxLength: 500 }
         prConvention: { type: [string, "null"], maxLength: 2000 }
+    RepositoryProfile:
+      type: object
+      required: [source]
+      description: perfil técnico efetivo de um repositório
+      properties:
+        stack: { type: [string, "null"], maxLength: 2000 }
+        testCommand: { type: [string, "null"], maxLength: 500 }
+        lintCommand: { type: [string, "null"], maxLength: 500 }
+        typecheckCommand: { type: [string, "null"], maxLength: 500 }
+        buildCommand: { type: [string, "null"], maxLength: 500 }
+        source: { type: string, enum: [project, repository], description: "de onde vem o perfil efetivo" }
+    RepositoryProfileInput:
+      type: object
+      properties:
+        stack: { type: [string, "null"], maxLength: 2000 }
+        testCommand: { type: [string, "null"], maxLength: 500 }
+        lintCommand: { type: [string, "null"], maxLength: 500 }
+        typecheckCommand: { type: [string, "null"], maxLength: 500 }
+        buildCommand: { type: [string, "null"], maxLength: 500 }
     Repository:
       type: object
       required: [id, projectId, provider, fullName, defaultBranch, claudeMd]
@@ -2302,15 +2418,27 @@ components:
         companyDescription: { type: [string, "null"], maxLength: 5000 }
         domainGlossary:
           type: array
+          maxItems: 200
           items:
             type: object
             required: [term, definition]
             properties:
-              term: { type: string }
-              definition: { type: string }
-        definitionOfReady: { type: array, items: { type: object, required: [criterion], properties: { criterion: { type: string } } } }
-        definitionOfDone: { type: array, items: { type: object, required: [criterion], properties: { criterion: { type: string } } } }
+              term: { type: string, minLength: 1, maxLength: 120 }
+              definition: { type: string, minLength: 1, maxLength: 1000 }
+        definitionOfReady:
+          type: array
+          maxItems: 50
+          items: { $ref: "#/components/schemas/DefinitionCriterion" }
+        definitionOfDone:
+          type: array
+          maxItems: 50
+          items: { $ref: "#/components/schemas/DefinitionCriterion" }
         prStandard: { type: [string, "null"], maxLength: 5000 }
+    DefinitionCriterion:
+      type: object
+      required: [criterion]
+      properties:
+        criterion: { type: string, minLength: 1, maxLength: 300 }
 
     # ── integrations ──
     Integration:
@@ -2353,26 +2481,27 @@ components:
       type: object
       required: [key, label, required]
       properties:
-        key: { type: string, pattern: "^[a-z][a-z0-9_]*$" }
-        label: { type: string }
+        key: { type: string, pattern: "^[a-z][a-z0-9_]*$", maxLength: 60 }
+        label: { type: string, minLength: 1, maxLength: 120, description: "uma linha só; vira o título `## <rótulo>` da seção na descrição da tarefa" }
         required: { type: boolean }
-        help: { type: [string, "null"] }
-        example: { type: [string, "null"] }
+        help: { type: [string, "null"], maxLength: 500 }
+        example: { type: [string, "null"], maxLength: 2000 }
     IssueTemplate:
-      allOf:
-        - $ref: "#/components/schemas/IssueTemplateInput"
-        - type: object
-          required: [id, version]
-          properties:
-            id: { type: string, format: uuid }
-            version: { type: integer }
+      type: object
+      required: [id, issueType, fields, version]
+      properties:
+        id: { type: string, format: uuid }
+        projectId: { type: [string, "null"], format: uuid, description: "nulo = padrão do tenant" }
+        issueType: { $ref: "#/components/schemas/IssueType" }
+        fields: { type: array, minItems: 1, maxItems: 50, items: { $ref: "#/components/schemas/IssueTemplateField" } }
+        version: { type: integer, minimum: 1 }
     IssueTemplateInput:
       type: object
       required: [issueType, fields]
       properties:
         projectId: { type: [string, "null"], format: uuid }
         issueType: { $ref: "#/components/schemas/IssueType" }
-        fields: { type: array, minItems: 1, items: { $ref: "#/components/schemas/IssueTemplateField" } }
+        fields: { type: array, minItems: 1, maxItems: 50, items: { $ref: "#/components/schemas/IssueTemplateField" } }
 
     # ── rules ──
     Rule:

@@ -49,6 +49,10 @@ Funcionalidade: Isolamento multi-tenant
       | projects         |
       | repositories     |
       | webhook_deliveries |
+      | company_profiles |
+      | project_profiles |
+      | issue_templates  |
+      | repository_profiles |
       | domain_events    |
 
   Cenário: Evento de auditoria é imutável

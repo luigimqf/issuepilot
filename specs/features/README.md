@@ -2,15 +2,15 @@
 
 Fatias verticais em ordem de implementação. Todas as decisões foram fechadas em 2026-12-01; nenhuma spec tem pergunta em aberto.
 
-- **001, 002 e 003:** concluídas.
-- **004–015:** spec pronta para aprovação; `plan.md` e `tasks.md` são escritos (P4b/P4c) quando chegar a vez, já com o código real das anteriores.
+- **001, 002, 003 e 004:** concluídas.
+- **005–015:** spec pronta para aprovação; `plan.md` e `tasks.md` são escritos (P4b/P4c) quando chegar a vez, já com o código real das anteriores.
 
 | # | Feature | Requisitos | Depende de | Entrega |
 |---|---|---|---|---|
 | 001 | [Multi-tenant, identidade e RBAC](001-tenancy-rbac/spec.md) | RF-001, RF-002, RF-003, RF-026 | esqueleto (P3) | RLS, login WorkOS, 5 papéis, convites, `domain_events` |
 | 002 | [Integrações e mapeamento de status](002-integracoes/spec.md) | RF-005, RF-006 | 001 | adapters Jira/GitHub, credenciais criptografadas, mapeamento |
 | 003 | [Projetos e repositórios](003-projetos-repositorios/spec.md) | RF-004 | 001, 002 | projetos, vínculo de repositórios, status do `CLAUDE.md` |
-| 004 | [Perfis e templates de tarefa](004-perfil-empresa-templates/spec.md) | RF-007, RF-008 | 001, 003 | perfil da empresa/projeto, DoR/DoD, templates |
+| 004 | [Perfis e templates de tarefa](004-perfil-empresa-templates/spec.md) | RF-007, RF-008 | 001, 003 | perfil da empresa, do projeto e do repositório, DoR/DoD, templates |
 | 005 | [Regras](005-regras/spec.md) | RF-009 | 001, 003 | regras versionadas, sugeridas, efetivas por repositório |
 | 006 | [Base de conhecimento](006-base-conhecimento/spec.md) | RF-010 | 001, 003 | upload, ingestão, busca vetorial com citação |
 | 007 | [Login do CLI, MCP server e plugin](007-login-cli-mcp/spec.md) | RF-011 | 001, 003 | device flow, tokens de CLI, MCP server, esqueleto do plugin |

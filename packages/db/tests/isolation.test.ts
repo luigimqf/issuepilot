@@ -27,6 +27,11 @@ type Fixture = {
   projectId: string;
   assignmentId: string;
   invitationId: string;
+  companyProfileId: string;
+  projectProfileId: string;
+  templateId: string;
+  repositoryId: string;
+  repositoryProfileId: string;
   eventId: string;
 };
 
@@ -53,6 +58,11 @@ async function seedTenant(label: string): Promise<Fixture> {
     projectId: randomUUID(),
     assignmentId: randomUUID(),
     invitationId: randomUUID(),
+    companyProfileId: randomUUID(),
+    projectProfileId: randomUUID(),
+    templateId: randomUUID(),
+    repositoryId: randomUUID(),
+    repositoryProfileId: randomUUID(),
     eventId: "",
   };
   await app.begin(async (tx) => {
@@ -77,6 +87,20 @@ async function seedTenant(label: string): Promise<Fixture> {
       insert into invitations (id, tenant_id, email, roles, status, invited_by, expires_at)
       values (${f.invitationId}, ${f.tenantId}, ${`ana@${label}.com`}, ${tx.json([{ roleKey: "developer" }])},
               'pending', ${f.userId}, now() + interval '7 days')`;
+    await tx`insert into company_profiles (id, tenant_id) values (${f.companyProfileId}, ${f.tenantId})`;
+    await tx`
+      insert into project_profiles (id, tenant_id, project_id)
+      values (${f.projectProfileId}, ${f.tenantId}, ${f.projectId})`;
+    await tx`
+      insert into issue_templates (id, tenant_id, issue_type, fields, version, created_by)
+      values (${f.templateId}, ${f.tenantId}, 'bug',
+              ${tx.json([{ key: "passos", label: "Passos", required: true }])}, 1, ${f.userId})`;
+    await tx`
+      insert into repositories (id, tenant_id, project_id, provider, external_id, full_name, default_branch)
+      values (${f.repositoryId}, ${f.tenantId}, ${f.projectId}, 'github', ${suffix}, ${`${label}/api-${suffix}`}, 'main')`;
+    await tx`
+      insert into repository_profiles (id, tenant_id, repository_id)
+      values (${f.repositoryProfileId}, ${f.tenantId}, ${f.repositoryId})`;
     const [event] = await tx`
       insert into domain_events (tenant_id, actor_type, actor_id, event_type, payload)
       values (${f.tenantId}, 'user', ${f.userId}, 'role.assigned', ${tx.json({ roleKey: "tenant_admin" })})
@@ -100,6 +124,10 @@ const BUSINESS_TABLES = [
   ["role_assignments", "assignmentId"],
   ["invitations", "invitationId"],
   ["projects", "projectId"],
+  ["company_profiles", "companyProfileId"],
+  ["project_profiles", "projectProfileId"],
+  ["issue_templates", "templateId"],
+  ["repository_profiles", "repositoryProfileId"],
   ["domain_events", "eventId"],
 ] as const;
 

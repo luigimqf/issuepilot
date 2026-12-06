@@ -12,9 +12,10 @@
   ALTER TABLE <t> ENABLE ROW LEVEL SECURITY;
   ALTER TABLE <t> FORCE ROW LEVEL SECURITY;
   CREATE POLICY tenant_isolation ON <t>
-    USING (tenant_id = current_setting('app.tenant_id', true)::uuid)
-    WITH CHECK (tenant_id = current_setting('app.tenant_id', true)::uuid);
+    USING (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
   ```
+  O `nullif` é obrigatório: depois de uma transação com `set_config` local, a mesma conexão devolve `''` (não NULL) e o cast puro quebraria a consulta.
 - A aplicação conecta com o papel `app_user` (sem `BYPASSRLS`, não é dono das tabelas). O cliente de `packages/db` abre toda transação com `SELECT set_config('app.tenant_id', $1, true)`. Sem tenant definido, nenhuma linha é visível.
 - O papel `platform_admin` só tem acesso a `tenants`.
 - Migrações rodam com o papel `migrator` (dono das tabelas).
@@ -36,6 +37,7 @@ erDiagram
     TENANT ||--o{ PROJECT : "tem"
     PROJECT ||--|| PROJECT_PROFILE : "tem"
     PROJECT ||--o{ REPOSITORY : "tem"
+    REPOSITORY ||--o| REPOSITORY_PROFILE : "pode sobrepor"
     TENANT ||--o{ INTEGRATION : "conecta"
     TENANT ||--o| TENANT_DATA_KEY : "cifra com"
     TENANT ||--o{ STATUS_MAPPING : "configura"
@@ -66,7 +68,7 @@ erDiagram
 |---|---|
 | `role_key` | `tenant_admin`, `tech_lead`, `po`, `developer`, `auditor` |
 | `scope_type` | `tenant`, `project`, `repository` |
-| `issue_type` | `feature`, `bug`, `chore`, `spike` |
+| `issue_type` | `feature`, `bug`, `chore`, `spike` (criado no banco na feature 004) |
 | `issue_state` | `needs_info`, `ready`, `spec_generating`, `spec_review`, `spec_approved`, `implementing`, `quality_check`, `impl_review`, `pr_draft`, `in_code_review`, `done`, `escalated` |
 | `checkpoint` | `plan`, `implementation`, `pull_request` |
 | `scope_change_status` | `pending`, `approved`, `rejected`, `resolved_in_tracker` |
@@ -206,12 +208,15 @@ Token opaco do plugin/MCP server (ADR-0005). Códigos de device flow são efême
 |---|---|---|---|
 | id | uuid | sim | |
 | tenant_id | uuid | sim | FK; único |
-| company_description | text | não | |
-| domain_glossary | jsonb | sim | `[{ term, definition }]`; padrão `[]` |
-| definition_of_ready | jsonb | sim | `[{ criterion }]` adicionais aos campos obrigatórios dos templates |
-| definition_of_done | jsonb | sim | `[{ criterion }]` |
-| pr_standard | text | não | padrão de título/descrição de PR |
+| company_description | text | não | até 5000 caracteres |
+| domain_glossary | jsonb | sim | `[{ term, definition }]`; padrão `[]`; até 200 itens; termo de 1 a 120 e definição de 1 a 1000 caracteres |
+| definition_of_ready | jsonb | sim | `[{ criterion }]` adicionais aos campos obrigatórios dos templates; padrão `[]`; até 50 itens de 1 a 300 caracteres |
+| definition_of_done | jsonb | sim | `[{ criterion }]`; padrão `[]`; até 50 itens de 1 a 300 caracteres |
+| pr_standard | text | não | padrão de título/descrição de PR; até 5000 caracteres |
 | created_at, updated_at | timestamptz | sim | UTC |
+
+**Criação:** a linha nasce no primeiro `PUT /company-profile` (não há seed); enquanto ela não existe, o `GET` devolve o perfil vazio. Cada `PUT` substitui o perfil inteiro e gera `company_profile.updated` (feature 004).
+**Quem pode ler/escrever:** qualquer usuário do tenant lê; `company_profile.manage` (tenant inteiro) escreve.
 
 ### Project (`projects`)
 
@@ -235,7 +240,7 @@ Token opaco do plugin/MCP server (ADR-0005). Códigos de device flow são efême
 | id | uuid | sim | |
 | tenant_id | uuid | sim | FK |
 | project_id | uuid | sim | FK; único |
-| stack | text | não | descrição livre |
+| stack | text | não | descrição livre; vale para os repositórios sem perfil próprio (`repository_profiles`), assim como os quatro comandos |
 | test_command | text | não | obrigatório para a saúde ficar ok |
 | lint_command | text | não | idem |
 | typecheck_command | text | não | |
@@ -244,6 +249,32 @@ Token opaco do plugin/MCP server (ADR-0005). Códigos de device flow são efême
 | commit_convention | text | não | ex. Conventional Commits |
 | pr_convention | text | não | |
 | created_at, updated_at | timestamptz | sim | UTC |
+
+**FK:** `(tenant_id, project_id)` → `projects`.
+**Criação:** a linha nasce no primeiro `PUT /projects/{projectId}/profile`; enquanto ela não existe, o `GET` devolve todos os campos nulos. Cada `PUT` substitui o perfil inteiro e gera `project_profile.updated` (feature 004). Projeto arquivado é aceito.
+**Quem pode ler/escrever:** quem enxerga o projeto lê; `projects.manage` (tenant inteiro ou no projeto) escreve.
+
+### RepositoryProfile (`repository_profiles`)
+
+Perfil técnico próprio de um repositório (feature 004): sobrepõe a stack e os comandos do perfil do projeto, por inteiro, para projetos com repositórios de stacks diferentes.
+
+| Campo | Tipo | Obrigatório | Regras |
+|---|---|---|---|
+| id | uuid | sim | |
+| tenant_id | uuid | sim | FK |
+| repository_id | uuid | sim | FK; único |
+| stack | text | não | descrição livre |
+| test_command | text | não | |
+| lint_command | text | não | |
+| typecheck_command | text | não | |
+| build_command | text | não | |
+| created_at, updated_at | timestamptz | sim | UTC |
+
+**FK:** `(tenant_id, repository_id)` → `repositories`, com `ON DELETE CASCADE` (desvincular o repositório apaga o perfil próprio).
+**Criação:** a linha nasce no primeiro `PUT /repositories/{repositoryId}/profile` e some no `DELETE`. Sem linha, o repositório usa a stack e os comandos do perfil do projeto.
+**Regra:** o perfil efetivo do repositório é o próprio, por inteiro, ou o do projeto; não há herança campo a campo. As convenções de branch, commit e PR ficam só em `project_profiles`.
+**Eventos:** `repository_profile.updated` e `repository_profile.removed`.
+**Quem pode ler/escrever:** quem enxerga o projeto do repositório lê; `projects.manage` (tenant inteiro ou no projeto) escreve. Projeto arquivado é aceito.
 
 ### Repository (`repositories`)
 
@@ -331,14 +362,18 @@ Chave de dados por tenant para envelope encryption (Q13).
 |---|---|---|---|
 | id | uuid | sim | |
 | tenant_id | uuid | sim | FK |
-| project_id | uuid | não | nulo = tenant inteiro |
-| issue_type | issue_type | sim | |
-| fields | jsonb | sim | `[{ key, label, required, help?, example? }]`, ao menos 1 |
-| version | int | sim | incrementa a cada edição |
+| project_id | uuid | não | nulo = padrão do tenant; o projeto sobrepõe; não muda depois de criado |
+| issue_type | issue_type | sim | não muda depois de criado |
+| fields | jsonb | sim | `[{ key, label, required, help?, example? }]`, de 1 a 50 |
+| version | int | sim | começa em 1; sobe quando os campos mudam (salvar sem alteração não conta) |
 | created_by | uuid | sim | FK `users` |
 | created_at, updated_at | timestamptz | sim | UTC |
 
-**Índices:** único `(tenant_id, coalesce(project_id, uuid_nil), issue_type)`.
+**Índices:** único `(tenant_id, coalesce(project_id, uuid_nil), issue_type)` (um template por tipo e escopo).
+**FK:** `(tenant_id, project_id)` → `projects`; `(tenant_id, created_by)` → `users`.
+**Regra:** dentro do template, `key` é única e `label` é único sem diferenciar maiúsculas e sem os espaços das pontas (o rótulo vira o título `## <rótulo>` da seção na descrição da tarefa).
+**Exclusão:** física (gera `issue_template.deleted`). Remover o padrão do tenant não remove as sobreposições dos projetos.
+**Quem pode ler/escrever:** qualquer usuário do tenant lê o padrão do tenant; quem enxerga o projeto lê as sobreposições; `issue_templates.manage` escreve no escopo do template (tenant inteiro para o padrão; tenant inteiro ou o próprio projeto para a sobreposição). Projeto arquivado é aceito.
 
 ### Rule (`rules`) e RuleVersion (`rule_versions`)
 
@@ -597,7 +632,7 @@ Log imutável de tudo o que acontece. Alimenta a auditoria e o analytics futuro.
 | actor_type | actor_type | sim | |
 | actor_id | text | não | `users.id`, nome do agente ou do provedor |
 | on_behalf_of_user_id | uuid | não | quando `actor_type = agent`: dev que executou (header `X-Issue-Pilot-Agent`) |
-| event_type | text | sim | ex. `issue.transitioned`, `spec.version_created`, `checkpoint.approved`, `feedback.submitted`, `gate.recorded`, `override.requested`, `override.decided`, `scope_change.decided`, `tenant.settings_updated`, `rule.version_created`, `role.assigned`, `integration.connected`, `cli_token.issued`, `project.created`, `project.updated`, `project.archived`, `project.unarchived`, `repository.linked`, `repository.unlinked`, `repository.claude_md_checked` (só quando status ou seções faltando mudam) |
+| event_type | text | sim | ex. `issue.transitioned`, `spec.version_created`, `checkpoint.approved`, `feedback.submitted`, `gate.recorded`, `override.requested`, `override.decided`, `scope_change.decided`, `tenant.settings_updated`, `rule.version_created`, `role.assigned`, `integration.connected`, `cli_token.issued`, `project.created`, `project.updated`, `project.archived`, `project.unarchived`, `repository.linked`, `repository.unlinked`, `repository.claude_md_checked` (só quando status ou seções faltando mudam), `company_profile.updated`, `project_profile.updated`, `repository_profile.updated`, `repository_profile.removed`, `issue_template.created`, `issue_template.updated`, `issue_template.deleted` |
 | from_state | issue_state | não | em transições |
 | to_state | issue_state | não | em transições |
 | spec_version | int | não | |
@@ -699,5 +734,5 @@ Avisos de consistência calculados no worker (ADR-0007) e exibidos na saúde da 
 
 ## Dados iniciais (seed)
 
-- Ao criar um tenant: os 5 papéis base com as permissões da matriz do PRD §2, `company_profiles` vazio e mapeamento de status padrão só com labels (`ip:<estado>` para cada estado).
+- Ao criar um tenant: os 5 papéis base com as permissões da matriz do PRD §2 e mapeamento de status padrão só com labels (`ip:<estado>` para cada estado).
 - Desenvolvimento local: tenants "Acme" e "Globex" (para testes de isolamento), um usuário por papel em cada um, um projeto com repositório e regras de exemplo do documento de visão ("nunca registrar dados pessoais em logs", "toda rota pública exige autenticação", "migrações precisam ser reversíveis").

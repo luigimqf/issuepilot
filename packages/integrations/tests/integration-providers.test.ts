@@ -395,6 +395,47 @@ describe("missingMarkdownSections", () => {
       "Passos",
     ]);
   });
+
+  // Feature 004: a ajuda e o exemplo do "Copiar modelo" vão como comentário e não contam como conteúdo.
+  it("seção só com comentário conta como ausente (numa linha e em várias)", () => {
+    const text = [
+      "## Passos para reproduzir",
+      "<!-- Descreva o caminho até o erro. -->",
+      "<!-- Exemplo: 1. Abrir o extrato. -->",
+      "",
+      "## Ambiente",
+      "<!-- Produção",
+      "ou homologação. -->",
+      "",
+      "## Critérios de aceite",
+    ].join("\n");
+    expect(
+      missingMarkdownSections(text, ["Passos para reproduzir", "Ambiente", "Critérios de aceite"]),
+    ).toEqual(["Passos para reproduzir", "Ambiente", "Critérios de aceite"]);
+  });
+
+  it("comentário seguido de conteúdo conta como preenchida", () => {
+    const text = "## Passos\n<!-- ajuda -->\n1. Abrir o extrato\n## Ambiente\n<!-- ajuda -->\n";
+    expect(missingMarkdownSections(text, ["Passos", "Ambiente"])).toEqual(["Ambiente"]);
+  });
+
+  it("conteúdo na mesma linha, antes ou depois do comentário, conta como preenchida", () => {
+    const text = "## Passos\n<!-- ajuda --> 1. Abrir\n## Ambiente\nProdução <!-- ajuda -->\n";
+    expect(missingMarkdownSections(text, ["Passos", "Ambiente"])).toEqual([]);
+  });
+
+  it("título dentro de comentário de várias linhas não abre seção", () => {
+    const text = "## Passos\n<!-- veja\n## Ambiente\nfim -->\n## Critérios\nDado, quando, então\n";
+    expect(missingMarkdownSections(text, ["Passos", "Ambiente", "Critérios"])).toEqual([
+      "Passos",
+      "Ambiente",
+    ]);
+  });
+
+  it("comentário sem fechar vale só na própria linha e não esconde o resto", () => {
+    const text = "## Passos\n<!-- esqueci de fechar\n## Ambiente\nProdução\n";
+    expect(missingMarkdownSections(text, ["Passos", "Ambiente"])).toEqual(["Passos"]);
+  });
 });
 
 describe("createIntegrationProviders", () => {

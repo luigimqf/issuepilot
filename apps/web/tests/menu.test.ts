@@ -27,9 +27,17 @@ describe("menu por permissão", () => {
       "Integrações",
       "Projetos",
       "Mapeamento de status",
+      "Perfil da empresa",
+      "Templates de tarefa",
     ]);
-    expect(labelsFor("po")).toEqual(["Início", "Projetos", "Mapeamento de status"]);
-    expect(labelsFor("tech_lead")).toEqual(["Início", "Projetos"]);
+    expect(labelsFor("po")).toEqual([
+      "Início",
+      "Projetos",
+      "Mapeamento de status",
+      "Perfil da empresa",
+      "Templates de tarefa",
+    ]);
+    expect(labelsFor("tech_lead")).toEqual(["Início", "Projetos", "Templates de tarefa"]);
   });
 
   it("users.manage restrito a projeto não basta", () => {
@@ -47,6 +55,37 @@ describe("menu por permissão", () => {
       expect(items.find((i) => i.label === "Projetos")?.href).toBe("/projetos");
     }
     expect(menuFor([]).map((i) => i.label)).toEqual(["Início", "Projetos"]);
+  });
+
+  // Feature 004.
+  it("Perfil da empresa para quem edita (PO e Tenant Admin); Templates para quem gerencia templates", () => {
+    const labelsFor = (role: RoleKey) =>
+      menuFor(
+        BASE_ROLES[role].permissions.map((permission) => ({ permission, projectId: null })),
+      ).map((i) => i.label);
+    for (const role of ["tenant_admin", "po"] as const) {
+      expect(labelsFor(role)).toContain("Perfil da empresa");
+      expect(labelsFor(role)).toContain("Templates de tarefa");
+    }
+    expect(labelsFor("tech_lead")).not.toContain("Perfil da empresa");
+    expect(labelsFor("tech_lead")).toContain("Templates de tarefa");
+    for (const role of ["developer", "auditor"] as const) {
+      expect(labelsFor(role)).toEqual(["Início", "Projetos"]);
+    }
+  });
+
+  it("Templates de tarefa aparece com a permissão em qualquer escopo; Perfil da empresa, só no tenant inteiro", () => {
+    const projectId = "0190a000-0000-7000-8000-000000000001";
+    const restricted = menuFor([
+      { permission: "issue_templates.manage", projectId },
+      { permission: "company_profile.manage", projectId },
+    ]);
+    expect(restricted.map((i) => i.label)).toEqual(["Início", "Projetos", "Templates de tarefa"]);
+    expect(restricted.find((i) => i.label === "Templates de tarefa")?.href).toBe(
+      "/templates-de-tarefa",
+    );
+    const wide = menuFor([{ permission: "company_profile.manage", projectId: null }]);
+    expect(wide.find((i) => i.label === "Perfil da empresa")?.href).toBe("/perfil-da-empresa");
   });
 
   it("rótulo do papel principal", () => {

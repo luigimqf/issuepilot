@@ -9,19 +9,47 @@ Given(
     for (const name of [first, second]) {
       const tenant = await world.createTenant(name, { projects: [`Projeto ${name}`] });
       await seedRepositoryAndDelivery(world, tenant.id, Object.values(tenant.projects)[0]!);
+      await seedProfilesAndTemplate(
+        world,
+        tenant.id,
+        Object.values(tenant.projects)[0]!,
+        tenant.people.admin!.id!,
+      );
     }
   },
 );
 
-/** Uma linha em `repositories` e uma em `webhook_deliveries` por tenant, para o esquema de RLS. */
+/** Uma linha em `repositories`, `repository_profiles` e `webhook_deliveries` por tenant, para o esquema de RLS. */
 async function seedRepositoryAndDelivery(world: World, tenantId: string, projectId: string) {
   const suffix = randomUUID();
+  const repositoryId = randomUUID();
   await world.sql.begin(async (tx) => {
     await tx`select set_config('app.tenant_id', ${tenantId}, true)`;
     await tx`insert into repositories (id, tenant_id, project_id, provider, external_id, full_name, default_branch)
-      values (${randomUUID()}, ${tenantId}, ${projectId}, 'github', ${suffix}, ${`acme/${suffix}`}, 'main')`;
+      values (${repositoryId}, ${tenantId}, ${projectId}, 'github', ${suffix}, ${`acme/${suffix}`}, 'main')`;
+    // Perfil próprio do repositório (feature 004).
+    await tx`insert into repository_profiles (id, tenant_id, repository_id)
+      values (${randomUUID()}, ${tenantId}, ${repositoryId})`;
     await tx`insert into webhook_deliveries (id, tenant_id, provider, delivery_id, event_type, status)
       values (${randomUUID()}, ${tenantId}, 'github', ${suffix}, 'push', 'processed')`;
+  });
+}
+
+/** Uma linha em `company_profiles`, `project_profiles` e `issue_templates` por tenant (feature 004). */
+async function seedProfilesAndTemplate(
+  world: World,
+  tenantId: string,
+  projectId: string,
+  userId: string,
+) {
+  await world.sql.begin(async (tx) => {
+    await tx`select set_config('app.tenant_id', ${tenantId}, true)`;
+    await tx`insert into company_profiles (id, tenant_id) values (${randomUUID()}, ${tenantId})`;
+    await tx`insert into project_profiles (id, tenant_id, project_id)
+      values (${randomUUID()}, ${tenantId}, ${projectId})`;
+    await tx`insert into issue_templates (id, tenant_id, issue_type, fields, version, created_by)
+      values (${randomUUID()}, ${tenantId}, 'bug',
+        ${tx.json([{ key: "passos", label: "Passos", required: true }])}, 1, ${userId})`;
   });
 }
 
