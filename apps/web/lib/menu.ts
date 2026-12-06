@@ -9,9 +9,11 @@ import {
 export interface MenuItem {
   href: string;
   label: string;
-  icon: "home" | "users" | "plug" | "folder" | "map";
+  icon: "home" | "users" | "plug" | "folder" | "map" | "building" | "file";
   /** Permissão no tenant inteiro exigida para ver o item; nulo = todos. */
   permission: Permission | null;
+  /** Basta ter a permissão em algum projeto (a tela mostra só o que o escopo do usuário alcança). */
+  anyScope?: boolean;
 }
 
 /** Menu do console. Cada tela mostra só o que o papel pode ver (design/README.md). */
@@ -27,10 +29,30 @@ export const MENU: readonly MenuItem[] = [
     icon: "map",
     permission: "status_mappings.manage",
   },
+  {
+    href: "/perfil-da-empresa",
+    label: "Perfil da empresa",
+    icon: "building",
+    permission: "company_profile.manage",
+  },
+  // Quem gerencia templates só de um projeto também entra (feature 004).
+  {
+    href: "/templates-de-tarefa",
+    label: "Templates de tarefa",
+    icon: "file",
+    permission: "issue_templates.manage",
+    anyScope: true,
+  },
 ];
 
 export function menuFor(permissions: readonly EffectivePermission[]): MenuItem[] {
-  return MENU.filter((item) => item.permission === null || can(permissions, item.permission));
+  return MENU.filter(
+    (item) =>
+      item.permission === null ||
+      (item.anyScope
+        ? permissions.some((p) => p.permission === item.permission)
+        : can(permissions, item.permission)),
+  );
 }
 
 /** Rótulo do papel principal (o primeiro, na ordem da matriz) para o rodapé do menu. */

@@ -36,6 +36,20 @@
       "when": 1796495942459,
       "tag": "0004_projects_repositories",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796563837380,
+      "tag": "0005_profiles_templates",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796565602162,
+      "tag": "0006_repository_profiles",
+      "breakpoints": true
     }
   ]
 }

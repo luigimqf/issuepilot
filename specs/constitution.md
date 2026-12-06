@@ -43,7 +43,7 @@ Não adicione dependências novas sem justificar no `plan.md` da feature.
 
 ```
 apps/
-  api/          NestJS; um módulo por domínio: identity, projects, workflow, specs, rules, knowledge, integrations, audit, config-health
+  api/          NestJS; um módulo por domínio: identity, projects, company-profile, issue-templates, workflow, specs, rules, knowledge, integrations, audit, config-health
   web/          Next.js; console sem código
   mcp-server/   ferramentas MCP consumidas pelo plugin; chama a API com o token do dev
   worker/       BullMQ: ingestão RAG, sincronização com o issue tracker, webhooks

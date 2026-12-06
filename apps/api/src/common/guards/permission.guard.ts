@@ -24,6 +24,11 @@ export class PermissionGuard implements CanActivate {
     const auth = request.auth;
     if (auth?.kind !== "user") throw ApiError.forbidden();
 
+    if (requirement.anyScope) {
+      if (auth.permissions.some((p) => p.permission === requirement.permission)) return true;
+      throw ApiError.forbidden();
+    }
+
     const projectId = requirement.projectParam
       ? request.params[requirement.projectParam]
       : undefined;

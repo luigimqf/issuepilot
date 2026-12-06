@@ -24,6 +24,7 @@ import {
   updateProjectAction,
   type ActionResult,
 } from "./actions";
+import { ProjectProfileSection } from "./project-profile";
 
 // Textos da spec (specs/features/003-projetos-repositorios/spec.md › Textos da interface) e do mockup aprovado
 // (design/telas/projetos.html).
@@ -305,6 +306,7 @@ function ProjectCard({
             : "."}
         </p>
       )}
+      <ProjectProfileSection project={project} manage={manage} />
     </section>
   );
 }

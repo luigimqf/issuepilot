@@ -16,12 +16,18 @@ export interface PermissionRequirement {
   permission: Permission;
   /** Parâmetro de rota com o id do projeto (permissão com escopo de projeto). */
   projectParam?: string;
+  /**
+   * Basta ter a permissão em algum escopo (tenant inteiro ou qualquer projeto). Para rotas em que o escopo
+   * vem do corpo ou do recurso gravado: o guard barra quem não tem a permissão em lugar nenhum (403 antes da
+   * validação do corpo) e o service confere o escopo exato.
+   */
+  anyScope?: boolean;
 }
 
 /** Permissão exigida pela rota (`x-permission` do contrato). */
 export const RequirePermission = (
   permission: Permission,
-  options: { projectParam?: string } = {},
+  options: { projectParam?: string; anyScope?: boolean } = {},
 ) => SetMetadata(PERMISSION_KEY, { permission, ...options } satisfies PermissionRequirement);
 
 /** Usuário autenticado da requisição (rotas de tenant). */

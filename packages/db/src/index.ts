@@ -54,3 +54,18 @@ export type {
   StatusMappingRow,
   StatusMappingValues,
 } from "./repositories/status-mappings.js";
+export * as companyProfilesRepo from "./repositories/company-profiles.js";
+export type { CompanyProfileRow, CompanyProfileValues } from "./repositories/company-profiles.js";
+export * as projectProfilesRepo from "./repositories/project-profiles.js";
+export type { ProjectProfileRow, ProjectProfileValues } from "./repositories/project-profiles.js";
+export * as issueTemplatesRepo from "./repositories/issue-templates.js";
+export type {
+  IssueTemplateFieldJson,
+  IssueTemplateRow,
+  IssueTypeValue,
+} from "./repositories/issue-templates.js";
+export * as repositoryProfilesRepo from "./repositories/repository-profiles.js";
+export type {
+  RepositoryProfileRow,
+  RepositoryProfileValues,
+} from "./repositories/repository-profiles.js";

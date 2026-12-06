@@ -88,6 +88,15 @@ Uma tarefa só está pronta quando lint, typecheck e todos os testes passam e o 
 - `PATCH /projects/{id}` exige `name` (o schema reaproveita o de criação); chave ausente fica como está, `null` remove.
 - e2e/aceite: depois de clicar numa ação que chama server action (salvar, vincular), espere o diálogo fechar ou o aviso aparecer antes de navegar. Um `page.goto` logo em seguida corta a action.
 - Selos e textos coloridos: verde (`success`) e âmbar (`warning`) sobre branco não passam no contraste do axe em texto pequeno. Ponha a cor na borda, no ícone ou num ponto, e o texto na cor normal.
+- Perfis (feature 004) não têm seed: `company_profiles`, `project_profiles` e `repository_profiles` só ganham linha no primeiro `PUT`; sem linha, o `GET` devolve o perfil vazio. Cada `PUT` substitui o perfil inteiro (chave ausente ou texto vazio = nulo).
+- Perfil do repositório sobrepõe a stack e os comandos do projeto **por inteiro**: campo em branco no perfil próprio não herda do projeto, e um perfil próprio vazio continua sendo próprio. Só o `DELETE /repositories/{id}/profile` devolve o repositório ao perfil do projeto. Quem precisa dos comandos de um repositório lê o perfil efetivo (`resolveRepositoryProfile` ou `GET /repositories/{id}/profile`), nunca o do projeto direto.
+- Permissão cujo escopo vem do corpo ou do recurso gravado (templates de tarefa, perfil do repositório): `@RequirePermission(perm, { anyScope: true })` no controller barra com 403, antes da validação do corpo, quem não tem a permissão em lugar nenhum; o service confere o escopo exato (404 em projeto que o usuário não enxerga, 403 sem a permissão ali). O menu do console tem o mesmo `anyScope` (só Templates de tarefa usa).
+- Template de tarefa: um por tipo e escopo (índice `issue_templates_scope_type_key`; o 23505 vira o 409 da spec). `issueType` e `projectId` não mudam no `PUT`; a versão só sobe quando os campos mudam. `GET /issue-templates?projectId=` devolve o efetivo por tipo, e o `projectId` nulo num item quer dizer "herdado do padrão da empresa".
+- "Copiar modelo" põe a ajuda e o exemplo em comentários `<!-- ... -->`, e `missingMarkdownSections` (`packages/integrations`) ignora comentários: seção só com comentário conta como vazia. Quem mudar um dos dois lados roda o teste "Copiar modelo × leitura das seções" de `apps/api/tests/issue-templates.test.ts`.
+- `ISSUE_TYPES` e `ISSUE_TYPE_LABELS` existem no domínio e em `packages/contracts` (o contrato não depende do domínio); `catalog-parity.test.ts` da API quebra se divergirem.
+- O helper de paridade Zod × OpenAPI (`packages/contracts/tests/parity.ts`) não lê `allOf`: schema que entra em teste de paridade é escrito com as propriedades explícitas.
+- axe (`label-content-name-mismatch`): o `aria-label` de um botão com texto visível precisa conter esse texto ("Personalizar perfil de acme/web", não "Personalizar o perfil de…").
+- e2e com a área de transferência: conceda `clipboard-read` e `clipboard-write` ao contexto e separe as linhas com `/\r?\n/` (no Windows o texto volta com CRLF).
 
 ## Nunca
 

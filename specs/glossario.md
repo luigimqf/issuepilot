@@ -27,6 +27,7 @@
 | Mapeamento de status | `StatusMapping` | Liga cada estado interno a um status e/ou labels da ferramenta de tarefas. | "Estado da tarefa" |
 | Perfil da empresa | `CompanyProfile` | Dados da empresa, glossário de domínio, Definition of Ready e de Done, padrão de PR. | "Perfil do projeto" |
 | Perfil do projeto | `ProjectProfile` | Stack, comandos de teste/lint/typecheck/build e convenções de branch, commit e PR de um projeto. | "Perfil da empresa" |
+| Perfil do repositório | `RepositoryProfile` | Stack e comandos próprios de um repositório, que substituem por inteiro os do perfil do projeto naquele repositório. | "Perfil do projeto" (vale para os repositórios sem perfil próprio) |
 | Template de tarefa | `IssueTemplate` | Formulário por tipo de tarefa (campos, obrigatórios, exemplos) que o PO segue no issue tracker. | "Template do `CLAUDE.md`" |
 | Tipo de tarefa | `IssueType` | `feature`, `bug`, `chore`, `spike`. | "Categoria de regra" |
 | Definition of Ready | `DefinitionOfReady` | Critérios que uma tarefa precisa cumprir para entrar na pipeline. | "Definition of Done" |

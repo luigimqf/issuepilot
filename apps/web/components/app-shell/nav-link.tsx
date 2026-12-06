@@ -1,6 +1,6 @@
 "use client";
 
-import { FolderGit2, GitCompareArrows, Home, Plug, Users } from "lucide-react";
+import { Building2, FileText, FolderGit2, GitCompareArrows, Home, Plug, Users } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/cn";
@@ -12,6 +12,8 @@ const ICONS = {
   plug: Plug,
   folder: FolderGit2,
   map: GitCompareArrows,
+  building: Building2,
+  file: FileText,
 } as const;
 
 export function NavLink({ item }: { item: MenuItem }) {

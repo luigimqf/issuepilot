@@ -7,6 +7,7 @@ import { expect, type Page } from "@playwright/test";
 import { integrationsRepo, projectsRepo } from "@issue-pilot/db";
 import { apiUrl } from "../../e2e/urls.js";
 import { Given, Then, When, type World } from "./fixtures.js";
+import { clickInTemplates } from "./templates.steps.js";
 
 type Provider = "jira" | "github";
 const NAMES: Record<Provider, string> = { jira: "Jira", github: "GitHub" };
@@ -166,6 +167,8 @@ Given("uma integração com Jira cujo token foi revogado", async ({ world }) => 
 });
 
 When("clico em {string}", async ({ world, page }, button: string) => {
+  // "Copiar modelo" (RF-008) é da tela de templates; os demais botões são dos cards de Integrações.
+  if (button === "Copiar modelo") return clickInTemplates(world, page, button);
   if (!new URL(page.url()).pathname.startsWith("/integracoes")) await page.goto("/integracoes");
   const provider = (world.data.provider as Provider | undefined) ?? "jira";
   await card(page, provider).getByRole("button", { name: button }).click();
