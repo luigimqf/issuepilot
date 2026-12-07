@@ -43,6 +43,8 @@ export interface DbClient {
   findGithubInstallation(installationId: string): Promise<IntegrationRef | null>;
   /** Worker: integrações do Jira conectadas, para a reconciliação do webhook (função SECURITY DEFINER). */
   listConnectedJiraIntegrations(): Promise<IntegrationRef[]>;
+  /** Worker: tenants com regra ativa cuja versão atual falta conferir na consistência (função SECURITY DEFINER). */
+  listTenantsWithPendingRuleConsistency(): Promise<string[]>;
   close(): Promise<void>;
 }
 
@@ -113,6 +115,11 @@ export function createDbClient(url: string, options: { max?: number } = {}): DbC
       const rows = await client<{ tenant_id: string; integration_id: string }[]>`
         select tenant_id::text, integration_id::text from jira_integrations_connected()`;
       return rows.map((r) => ({ tenantId: r.tenant_id, integrationId: r.integration_id }));
+    },
+    listTenantsWithPendingRuleConsistency: async () => {
+      const rows = await client<{ tenant_id: string }[]>`
+        select tenant_id::text from tenants_with_pending_rule_consistency()`;
+      return rows.map((r) => r.tenant_id);
     },
     close: () => client.end(),
   };

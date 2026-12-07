@@ -9,7 +9,7 @@ import {
 export interface MenuItem {
   href: string;
   label: string;
-  icon: "home" | "users" | "plug" | "folder" | "map" | "building" | "file";
+  icon: "home" | "users" | "plug" | "folder" | "map" | "building" | "file" | "scale";
   /** Permissão no tenant inteiro exigida para ver o item; nulo = todos. */
   permission: Permission | null;
   /** Basta ter a permissão em algum projeto (a tela mostra só o que o escopo do usuário alcança). */
@@ -43,6 +43,8 @@ export const MENU: readonly MenuItem[] = [
     permission: "issue_templates.manage",
     anyScope: true,
   },
+  // Quem gerencia regras só de um projeto também entra (feature 005).
+  { href: "/regras", label: "Regras", icon: "scale", permission: "rules.manage", anyScope: true },
 ];
 
 export function menuFor(permissions: readonly EffectivePermission[]): MenuItem[] {

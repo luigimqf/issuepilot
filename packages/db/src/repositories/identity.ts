@@ -73,6 +73,12 @@ export async function slugInUse(tx: Tx, slug: string): Promise<boolean> {
   return rows.length > 0;
 }
 
+/** Tenant pelo slug (transação de `withPlatform`: scripts de operação e de desenvolvimento). */
+export async function findTenantBySlug(tx: Tx, slug: string): Promise<TenantRow | null> {
+  const [row] = await tx.select().from(tenants).where(eq(tenants.slug, slug));
+  return row ?? null;
+}
+
 export async function insertTenant(
   tx: Tx,
   values: { id: string; name: string; slug: string; workosOrganizationId: string },

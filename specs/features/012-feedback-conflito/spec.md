@@ -160,6 +160,7 @@ Funcionalidade: Feedback com validação de conflito
 - Q5: `--justify "<motivo>"` para regra warning; a justificativa vai ao comentário no Jira e à auditoria.
 - Q6: validação de conflito no servidor com a Claude API (ADR-0007).
 - Aviso aos aprovadores: comentário no Jira + badge em "Aprovações pendentes" no console; sem e-mail no MVP.
+- Deixado pronto pela 005 (2026-12-06): `GET /rules?effectiveForRepositoryId=` e `rulesRepo.listEffectiveRules` devolvem as regras ativas que valem para um repositório (tenant, projeto e o próprio repositório), com a versão atual; `packages/ai` tem a interface de juiz com saída estruturada, o adapter da Claude API, o fake, `redactSecrets` e o consumo gravado em `ai_usage_records` (`aiUsageRepo`). Nada da validação de conflito do feedback foi implementado na 005.
 
 ## Perguntas em aberto
 

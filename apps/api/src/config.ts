@@ -12,6 +12,8 @@ export interface AppConfig {
   /** Base pública das rotas de webhook (`<base>/webhooks/...`); padrão `apiUrl`. Local: túnel HTTPS. */
   webhookBaseUrl: string;
   masterKey: MasterKeyConfig;
+  /** Prefixo das filas do BullMQ; o worker que consome usa o mesmo (`QUEUE_PREFIX`). */
+  queuePrefix: string;
 }
 
 const trimSlash = (url: string) => url.replace(/\/+$/, "");
@@ -29,5 +31,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     webhookBaseUrl: trimSlash(env.WEBHOOK_BASE_URL || apiUrl),
     // A chave em si só é validada no primeiro uso: a API sobe sem ela e só a criptografia falha.
     masterKey: masterKeyConfigFromEnv(env),
+    queuePrefix: env.QUEUE_PREFIX || "bull",
   };
 }

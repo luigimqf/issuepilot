@@ -16,6 +16,7 @@ import {
 } from "@issue-pilot/integrations";
 import { Redis } from "ioredis";
 import { loadConfig, type AppConfig } from "../config.js";
+import { BullRuleConsistencyQueue, type RuleConsistencyQueue } from "./queues.js";
 import {
   APP_CONFIG,
   CREDENTIAL_VAULT,
@@ -23,6 +24,7 @@ import {
   IDENTITY_PROVIDER,
   INTEGRATION_PROVIDERS,
   REDIS,
+  RULE_CONSISTENCY_QUEUE,
 } from "./tokens.js";
 
 /** Dependências substituíveis (testes injetam os fakes, o próprio DbClient e o Redis). */
@@ -31,6 +33,7 @@ export interface InfraOverrides {
   integrations?: IntegrationProviders;
   db?: DbClient;
   redis?: Redis;
+  ruleConsistencyQueue?: RuleConsistencyQueue;
 }
 
 class InfraLifecycle implements OnApplicationShutdown {
@@ -38,9 +41,11 @@ class InfraLifecycle implements OnApplicationShutdown {
     @Inject(DB_CLIENT) private readonly db: DbClient,
     @Inject(REDIS) private readonly redis: Redis,
     private readonly owned: { db: boolean; redis: boolean },
+    private readonly queue: RuleConsistencyQueue,
   ) {}
 
   async onApplicationShutdown(): Promise<void> {
+    if (this.queue instanceof BullRuleConsistencyQueue) await this.queue.close();
     if (this.owned.db) await this.db.close();
     if (this.owned.redis) this.redis.disconnect();
   }
@@ -87,10 +92,18 @@ export class InfraModule {
             new CredentialVault(new LazyMasterKeyProvider(config.masterKey)),
         },
         {
+          // A fila só conecta no primeiro enfileiramento; com o Redis fora, a regra é salva e o job não entra.
+          provide: RULE_CONSISTENCY_QUEUE,
+          inject: [APP_CONFIG, REDIS],
+          useFactory: (config: AppConfig, redis: Redis): RuleConsistencyQueue =>
+            overrides.ruleConsistencyQueue ??
+            BullRuleConsistencyQueue.forRedis(redis, config.queuePrefix),
+        },
+        {
           provide: InfraLifecycle,
-          inject: [DB_CLIENT, REDIS],
-          useFactory: (db: DbClient, redis: Redis) =>
-            new InfraLifecycle(db, redis, { db: !overrides.db, redis: !overrides.redis }),
+          inject: [DB_CLIENT, REDIS, RULE_CONSISTENCY_QUEUE],
+          useFactory: (db: DbClient, redis: Redis, queue: RuleConsistencyQueue) =>
+            new InfraLifecycle(db, redis, { db: !overrides.db, redis: !overrides.redis }, queue),
         },
       ],
       exports: [
@@ -100,6 +113,7 @@ export class InfraModule {
         IDENTITY_PROVIDER,
         INTEGRATION_PROVIDERS,
         CREDENTIAL_VAULT,
+        RULE_CONSISTENCY_QUEUE,
       ],
     };
   }

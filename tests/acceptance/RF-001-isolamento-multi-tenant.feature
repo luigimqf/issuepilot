@@ -53,6 +53,10 @@ Funcionalidade: Isolamento multi-tenant
       | project_profiles |
       | issue_templates  |
       | repository_profiles |
+      | rules            |
+      | rule_versions    |
+      | consistency_findings |
+      | ai_usage_records |
       | domain_events    |
 
   Cenário: Evento de auditoria é imutável

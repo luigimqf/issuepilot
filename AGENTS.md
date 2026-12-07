@@ -36,6 +36,7 @@ Pré-requisitos: Node 22.12+ (`.nvmrc`), pnpm 9.15 (`packageManager`), Docker. C
 | Validar o contrato | `pnpm contract:check` (YAML, `$ref`, operationIds; também roda nos testes) |
 | Regenerar o tema do console | `pnpm --filter @issue-pilot/web theme:generate` (de `design/tokens.json`; um teste falha se divergir) |
 | Criar tenant (Platform Admin) | `pnpm platform:create-tenant --name <nome> --slug <slug> --admin <email>` (usa `API_URL` e `PLATFORM_ADMIN_TOKEN`) |
+| Regras de exemplo num tenant (só desenvolvimento) | `pnpm db:seed:rules --tenant <slug>` (usa `DATABASE_URL`; pula regra que já existe; recusa `NODE_ENV=production`) |
 
 ## Definição de pronto
 
@@ -97,6 +98,13 @@ Uma tarefa só está pronta quando lint, typecheck e todos os testes passam e o 
 - O helper de paridade Zod × OpenAPI (`packages/contracts/tests/parity.ts`) não lê `allOf`: schema que entra em teste de paridade é escrito com as propriedades explícitas.
 - axe (`label-content-name-mismatch`): o `aria-label` de um botão com texto visível precisa conter esse texto ("Personalizar perfil de acme/web", não "Personalizar o perfil de…").
 - e2e com a área de transferência: conceda `clipboard-read` e `clipboard-write` ao contexto e separe as linhas com `/\r?\n/` (no Windows o texto volta com CRLF).
+- IA no servidor (feature 005): o SDK da Anthropic só entra em `packages/ai` (regra de lint), que não importa `packages/db`; a API não importa `packages/ai`, só enfileira, e a chave fica no worker. `AI_PROVIDER=fake` só sobe com `NODE_ENV=test`; o fake julga pelos títulos de `FAKE_AI_CONFLICTS`. Recusa do modelo, corte por tamanho ou saída fora do formato viram erro (o job tenta de novo).
+- Filas: `QUEUE_PREFIX` (padrão `bull`) separa as filas no mesmo Redis. O e2e usa `e2e` e sobe o próprio worker (`pnpm test:e2e` compila o worker também); sem prefixo próprio, o worker do compose (modo real) pegaria os jobs dos testes.
+- Regras: `rules.scope_id` não tem FK (projeto ou repositório, conforme `scope_type`). Desvincular um repositório arquiva as regras dele na mesma transação (`archiveRepositoryRules` + `rule.archived` com `reason: repository_unlinked`); a regra fica com "Repositório desvinculado". `Rule` não traz o projeto do repositório: quem precisa do escopo resolvido usa `RuleScope` (API) ou a lista de repositórios do projeto (console).
+- Checagem de consistência regra × regra: a API enfileira `rules.consistency.check` **depois** do commit (falha ao enfileirar só loga); a varredura diária `rules.consistency.sweep` (04:30 UTC) reenfileira as regras ativas com `consistency_checked_version` atrás da versão atual. O aviso só aparece na tela ao recarregar; em teste, espere com `expect.poll`/`toPass`, nunca com tempo fixo.
+- `rule_versions` e `ai_usage_records` são somente inserção, como `domain_events` (aqui com REVOKE e o trigger `reject_append_only_change`). Mudar o conteúdo de uma regra é sempre `addRuleVersion`; `PATCH /rules/{id}` sem mudança devolve 200 sem versão, evento nem job, e o escopo não muda depois de criada (400).
+- Tela Regras: aba, filtros e página vêm da query (`?aba=sugeridas&severidade=&categoria=&status=&pagina=`); o que página e tela compartilham fica em `regras/rule-options.ts` (sem `"use client"`). Regras sugeridas só nascem por `rulesRepo.insertSuggestedRule` (não há rota; a 006 grava).
+- axe com o mouse parado num botão primário: o hover (`bg-primary/90`) dá 4,46:1 e o teste falha de forma intermitente. Tire o mouse (`page.mouse.move(0, 0)`) antes de analisar um diálogo logo depois de clicar em "Salvar".
 
 ## Nunca
 

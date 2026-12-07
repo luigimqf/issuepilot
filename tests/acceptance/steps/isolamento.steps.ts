@@ -1,6 +1,7 @@
 // RF-001 — Isolamento multi-tenant.
 import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
+import { aiUsageRepo, consistencyFindingsRepo, rulesRepo } from "@issue-pilot/db";
 import { Given, Then, When, type World } from "./fixtures.js";
 
 Given(
@@ -15,6 +16,7 @@ Given(
         Object.values(tenant.projects)[0]!,
         tenant.people.admin!.id!,
       );
+      await seedRulesAndFindings(world, tenant.id, tenant.people.admin!.id!);
     }
   },
 );
@@ -50,6 +52,47 @@ async function seedProfilesAndTemplate(
     await tx`insert into issue_templates (id, tenant_id, issue_type, fields, version, created_by)
       values (${randomUUID()}, ${tenantId}, 'bug',
         ${tx.json([{ key: "passos", label: "Passos", required: true }])}, 1, ${userId})`;
+  });
+}
+
+/**
+ * Duas regras, um achado de consistência entre elas e um registro de consumo de IA por tenant (feature 005):
+ * linhas em `rules`, `rule_versions`, `consistency_findings` e `ai_usage_records`.
+ */
+async function seedRulesAndFindings(world: World, tenantId: string, userId: string) {
+  await world.db.withTenant(tenantId, async (tx) => {
+    const versionIds: string[] = [];
+    for (const title of ["Logs com CPF", "Sem dados pessoais em logs"]) {
+      const rule = await rulesRepo.insertRule(tx, {
+        id: randomUUID(),
+        versionId: randomUUID(),
+        tenantId,
+        scopeType: "tenant",
+        scopeId: null,
+        title,
+        description: `Descrição de ${title}.`,
+        category: "compliance",
+        severity: "blocker",
+        createdBy: userId,
+      });
+      versionIds.push(rule.currentVersionId);
+    }
+    await consistencyFindingsRepo.insertFinding(tx, {
+      id: randomUUID(),
+      tenantId,
+      kind: "rule_rule",
+      ruleVersionIds: versionIds,
+      explanation: "Uma exige o CPF nos logs e a outra proíbe.",
+    });
+    await aiUsageRepo.insertAiUsage(tx, {
+      id: randomUUID(),
+      tenantId,
+      operation: "consistency_check",
+      provider: "fake",
+      model: "fake",
+      inputTokens: 10,
+      outputTokens: 5,
+    });
   });
 }
 

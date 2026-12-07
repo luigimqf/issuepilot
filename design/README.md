@@ -17,7 +17,7 @@ Console web (o dev usa só o CLI). Princípios de UX: nenhuma configuração exi
 | Integrações | `design/telas/integracoes.html` | RF-005 | aprovado (feature 002) |
 | Mapeamento de status | `design/telas/mapeamento-de-status.html` | RF-006 | aprovado e implementado (feature 002; seletor de projeto na 003) |
 | Templates de tarefa | `design/telas/templates-de-tarefa.html` | RF-008 | aprovado e implementado (feature 004) |
-| Regras | `design/telas/regras.html` | RF-009 | a fazer |
+| Regras | `design/telas/regras.html` | RF-009 | aprovado e implementado (feature 005) |
 | Base de conhecimento | `design/telas/base-de-conhecimento.html` | RF-010 | a fazer |
 | Projetos e repositórios (com perfil do projeto) | `design/telas/projetos.html` | RF-004, RF-007 | aprovado e implementado (feature 003; perfil do projeto e dos repositórios na 004) |
 | Aprovações pendentes (overrides + mudanças de escopo) | `design/telas/aprovacoes-pendentes.html` | RF-019, RF-020 | a fazer |

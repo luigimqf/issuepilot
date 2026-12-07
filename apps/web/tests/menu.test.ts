@@ -13,7 +13,7 @@ describe("menu por permissão", () => {
       { permission: "rules.manage", projectId: null },
       { permission: "pipeline.execute", projectId: null },
     ]);
-    expect(items.map((i) => i.label)).toEqual(["Início", "Projetos"]);
+    expect(items.map((i) => i.label)).toEqual(["Início", "Projetos", "Regras"]);
   });
 
   it("Tenant Admin vê Integrações e Mapeamento de status; PO só o Mapeamento", () => {
@@ -29,6 +29,7 @@ describe("menu por permissão", () => {
       "Mapeamento de status",
       "Perfil da empresa",
       "Templates de tarefa",
+      "Regras",
     ]);
     expect(labelsFor("po")).toEqual([
       "Início",
@@ -37,7 +38,7 @@ describe("menu por permissão", () => {
       "Perfil da empresa",
       "Templates de tarefa",
     ]);
-    expect(labelsFor("tech_lead")).toEqual(["Início", "Projetos", "Templates de tarefa"]);
+    expect(labelsFor("tech_lead")).toEqual(["Início", "Projetos", "Templates de tarefa", "Regras"]);
   });
 
   it("users.manage restrito a projeto não basta", () => {
@@ -86,6 +87,26 @@ describe("menu por permissão", () => {
     );
     const wide = menuFor([{ permission: "company_profile.manage", projectId: null }]);
     expect(wide.find((i) => i.label === "Perfil da empresa")?.href).toBe("/perfil-da-empresa");
+  });
+
+  // Feature 005.
+  it("Regras para quem gerencia regras (Tenant Admin e Tech Lead), em qualquer escopo", () => {
+    const labelsFor = (role: RoleKey) =>
+      menuFor(
+        BASE_ROLES[role].permissions.map((permission) => ({ permission, projectId: null })),
+      ).map((i) => i.label);
+    for (const role of ["tenant_admin", "tech_lead"] as const) {
+      expect(labelsFor(role)).toContain("Regras");
+    }
+    for (const role of ["po", "developer", "auditor"] as const) {
+      expect(labelsFor(role)).not.toContain("Regras");
+    }
+    // Tech Lead restrito a um projeto também entra: a tela mostra as regras que ele alcança.
+    const restricted = menuFor([
+      { permission: "rules.manage", projectId: "0190a000-0000-7000-8000-000000000001" },
+    ]);
+    expect(restricted.map((i) => i.label)).toEqual(["Início", "Projetos", "Regras"]);
+    expect(restricted.find((i) => i.label === "Regras")?.href).toBe("/regras");
   });
 
   it("rótulo do papel principal", () => {
