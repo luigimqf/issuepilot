@@ -80,6 +80,8 @@ services:
     environment:
       <<: *app-env
       API_PORT: "3001"
+      # A IA do servidor roda só no worker (ADR-0007): a chave do .env não chega à api.
+      ANTHROPIC_API_KEY: ""
     ports: ["3001:3001"]
     depends_on:
       migrate:
@@ -104,6 +106,7 @@ services:
     command: pnpm --filter @issue-pilot/web start
     environment:
       <<: *app-env
+      ANTHROPIC_API_KEY: ""
       # O servidor do console fala com a api pela rede do compose (o navegador usa o proxy em :3000).
       API_INTERNAL_URL: http://api:3001/api
     healthcheck:

@@ -5,3 +5,4 @@ export * from "./integrations.js";
 export * from "./projects.js";
 export * from "./profiles.js";
 export * from "./issue-templates.js";
+export * from "./rules.js";

@@ -19,3 +19,18 @@ describe("catálogo de templates de tarefa: domínio = contrato (feature 004)", 
     expect(domain.ISSUE_TYPE_LABELS).toEqual(contracts.ISSUE_TYPE_LABELS);
   });
 });
+
+describe("catálogo de regras: domínio = contrato (feature 005)", () => {
+  it("status, severidades, categorias, escopos e ações de decisão", () => {
+    expect([...domain.RULE_STATUSES]).toEqual([...contracts.RULE_STATUSES]);
+    expect([...domain.RULE_SEVERITIES]).toEqual([...contracts.RULE_SEVERITIES]);
+    expect([...domain.RULE_CATEGORIES]).toEqual([...contracts.RULE_CATEGORIES]);
+    expect([...domain.SCOPE_TYPES]).toEqual([...contracts.SCOPE_TYPES]);
+    expect([...domain.RULE_DECISION_ACTIONS]).toEqual([...contracts.RULE_DECISION_ACTIONS]);
+  });
+
+  it("rótulos de severidade e de categoria", () => {
+    expect(domain.RULE_SEVERITY_LABELS).toEqual(contracts.RULE_SEVERITY_LABELS);
+    expect(domain.RULE_CATEGORY_LABELS).toEqual(contracts.RULE_CATEGORY_LABELS);
+  });
+});

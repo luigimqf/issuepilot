@@ -1,3 +1,9 @@
-// Motor de regras e checagem de conflito
-// Vazio no esqueleto: o conteúdo chega com as features (specs/features/).
-export {};
+// Motor de regras e checagem de conflito.
+export {
+  checkRuleConsistency,
+  RULE_CONSISTENCY_BATCH_SIZE,
+  type RuleConsistencyDeps,
+  type RuleConsistencyResult,
+} from "./consistency.js";
+export { EXAMPLE_RULES, type ExampleRule } from "./examples.js";
+export { seedExampleRules, type SeedExampleRulesResult } from "./seed.js";

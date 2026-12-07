@@ -118,6 +118,7 @@ Funcionalidade: Saúde da configuração
 - D11: template único de `CLAUDE.md` com as 6 seções obrigatórias da feature 003.
 - Checagens bloqueantes: login, tenant ativo, repositório vinculado, Jira e GitHub conectados, `CLAUDE.md` presente com as 6 seções, comando de teste definido, plugin ≥ `PLUGIN_MIN_VERSION` (variável de ambiente da API). Todas as outras são avisos.
 - Conflitos `CLAUDE.md` × regra e regra × regra vêm de `consistency_findings` (worker, ADR-0007) e são avisos.
+- Deixado pronto pela 005 (2026-12-06): `consistency_findings` já tem as colunas dos dois tipos de achado (`rule_rule`, gravado pela 005, e o de `CLAUDE.md` × regra, que a 008 grava); `consistencyFindingsRepo.listOpenFindingsForRules` lê os achados abertos e a tela de Regras já os mostra. A checagem regra × regra roda no worker (`rules.consistency.check` e a varredura diária); nenhuma checagem de saúde foi implementada na 005.
 
 ## Perguntas em aberto
 

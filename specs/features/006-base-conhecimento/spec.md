@@ -105,6 +105,7 @@ Funcionalidade: Base de conhecimento
 - Chunking por seção/título, ~800 tokens, sobreposição de 100.
 - Sem OCR no MVP.
 - Toda chamada à Voyage e à Claude API grava `ai_usage_records`.
+- Deixado pronto pela 005 (2026-12-06): `rulesRepo.insertSuggestedRule` grava a regra `suggested` com `source_document_version_id` (coluna ainda **sem FK**: a 006 cria a tabela de versões de documento e acrescenta a FK). A aba Sugeridas pela IA mostra "Sugerida a partir de um documento da Base de conhecimento."; o nome e a versão do documento entram em `Rule` e nessa linha com a 006. `packages/ai` já tem a fábrica (`createAiClients`, `AI_PROVIDER=fake` só em teste), `redactSecrets` e o registro de consumo (`aiUsageRepo`), e o worker já lê `ANTHROPIC_API_KEY` e `ANTHROPIC_MODEL`.
 
 ## Perguntas em aberto
 

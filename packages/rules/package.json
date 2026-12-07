@@ -23,5 +23,11 @@
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
+  },
+  "dependencies": {
+    "@issue-pilot/ai": "workspace:^",
+    "@issue-pilot/db": "workspace:^",
+    "@issue-pilot/domain": "workspace:^",
+    "uuidv7": "^1.2.1"
   }
 }

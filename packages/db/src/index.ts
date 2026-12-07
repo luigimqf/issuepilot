@@ -69,3 +69,24 @@ export type {
   RepositoryProfileRow,
   RepositoryProfileValues,
 } from "./repositories/repository-profiles.js";
+export * as rulesRepo from "./repositories/rules.js";
+export type {
+  ListRulesOptions,
+  NewRuleValues,
+  RuleCategoryValue,
+  RuleRow,
+  RuleScopeTypeValue,
+  RuleSeverityValue,
+  RuleStatusValue,
+  RuleVersionRow,
+  RuleVersionView,
+  RuleView,
+} from "./repositories/rules.js";
+export * as consistencyFindingsRepo from "./repositories/consistency-findings.js";
+export type {
+  ConsistencyFindingRow,
+  ConsistencyKindValue,
+  OpenRuleFinding,
+} from "./repositories/consistency-findings.js";
+export * as aiUsageRepo from "./repositories/ai-usage.js";
+export type { AiOperationValue, AiUsageRow } from "./repositories/ai-usage.js";

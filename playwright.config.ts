@@ -16,6 +16,11 @@ const testEnv = {
   NODE_ENV: "test",
   IDENTITY_PROVIDER: "fake",
   INTEGRATIONS_PROVIDER: "fake",
+  // IA do servidor com respostas fixas, sem rede (o worker confere a consistência regra × regra).
+  AI_PROVIDER: "fake",
+  // Filas com prefixo próprio: o Redis é o mesmo do docker compose, e o worker de lá (modo real) não pode
+  // consumir os jobs do teste. A API e o worker do e2e usam o mesmo prefixo.
+  QUEUE_PREFIX: "e2e",
   PLATFORM_ADMIN_TOKEN: process.env.PLATFORM_ADMIN_TOKEN,
 };
 
@@ -26,7 +31,7 @@ const acceptanceDir = defineBddConfig({
   outputDir: ".features-gen",
 });
 
-// Por padrão sobe api e web já compiladas (pnpm test:e2e compila antes).
+// Por padrão sobe api, worker e web já compilados (pnpm test:e2e compila antes).
 // Para testar contra o docker compose (proxy que imita o ALB), o compose precisa rodar com
 // NODE_ENV=test e IDENTITY_PROVIDER=fake:
 //   E2E_APP_URL=http://localhost:3000 E2E_API_URL=http://localhost:3000/api pnpm exec playwright test
@@ -57,6 +62,13 @@ export default defineConfig({
             JIRA_OAUTH_REDIRECT_URI: `${apiUrl}/integrations/jira/oauth/callback`,
           },
           reuseExistingServer: !ci,
+        },
+        {
+          // Sem porta HTTP: o Playwright espera a linha "worker pronto" no stdout.
+          command: "pnpm --filter @issue-pilot/worker start",
+          wait: { stdout: /worker pronto/ },
+          env: { ...testEnv, API_URL: apiUrl },
+          reuseExistingServer: false,
         },
         {
           command: `pnpm --filter @issue-pilot/web exec next start --port ${new URL(appUrl).port}`,

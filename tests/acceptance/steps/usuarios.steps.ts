@@ -98,7 +98,10 @@ Then("um evento {string} é gravado", async ({ world }, eventType: string) => {
   const events = await world.db.withTenant(world.meTenant!.id, (tx) =>
     eventsRepo.listEventsByType(tx, eventType),
   );
-  expect(events.length).toBeGreaterThan(0);
+  // Um passo anterior pode dizer de que evento se trata (ex. a regra criada no cenário); sem isso, basta haver um.
+  const expected = world.data.expectedEvent as Record<string, unknown> | undefined;
+  if (expected) expect(events).toContainEqual(expect.objectContaining(expected));
+  else expect(events.length).toBeGreaterThan(0);
 });
 
 Given("um convite pendente para {string}", async ({ world }, email: string) => {

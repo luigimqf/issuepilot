@@ -11,7 +11,12 @@ import {
   statusMappingsRepo,
   type DbClient,
 } from "@issue-pilot/db";
-import { BASE_ROLES, ROLE_KEYS, type RoleKey } from "@issue-pilot/domain";
+import {
+  BASE_ROLES,
+  ROLE_KEYS,
+  type RoleKey,
+  type RuleConsistencyJobData,
+} from "@issue-pilot/domain";
 import {
   createIntegrationProviders,
   encodeFakeSessionToken,
@@ -24,6 +29,21 @@ import { OAUTH_BINDING_COOKIE } from "@issue-pilot/contracts";
 import { uuidv7 } from "uuidv7";
 import { AppModule } from "../src/app.module.js";
 import { configureApp } from "../src/app.js";
+import type { RuleConsistencyQueue } from "../src/infra/queues.js";
+
+/** Fila fake: guarda os jobs que a API enfileiraria para o worker (nenhum teste da API usa o BullMQ). */
+export class FakeRuleConsistencyQueue implements RuleConsistencyQueue {
+  readonly jobs: RuleConsistencyJobData[] = [];
+
+  async enqueue(job: RuleConsistencyJobData): Promise<void> {
+    this.jobs.push(job);
+  }
+
+  /** Jobs de uma regra, na ordem em que entraram. */
+  forRule(ruleId: string): RuleConsistencyJobData[] {
+    return this.jobs.filter((job) => job.ruleId === ruleId);
+  }
+}
 
 export const PLATFORM_TOKEN = process.env.PLATFORM_ADMIN_TOKEN!;
 
@@ -33,6 +53,8 @@ export interface TestApp {
   fake: FakeIdentityProvider;
   /** Estado dos adapters fake de Jira/GitHub (webhooks registrados, apps desinstalados...). */
   integrations: FakeIntegrations;
+  /** Jobs de consistência que a API enfileirou. */
+  ruleQueue: FakeRuleConsistencyQueue;
   db: DbClient;
   close(): Promise<void>;
 }
@@ -47,8 +69,16 @@ export async function createTestApp(
     API_URL: process.env.API_URL,
   });
   const db = createDbClient(process.env.DATABASE_URL!, { max: 4 });
+  const ruleQueue = new FakeRuleConsistencyQueue();
   const moduleRef = await Test.createTestingModule({
-    imports: [AppModule.register({ identityProvider: fake, integrations, db })],
+    imports: [
+      AppModule.register({
+        identityProvider: fake,
+        integrations,
+        db,
+        ruleConsistencyQueue: ruleQueue,
+      }),
+    ],
     controllers: options.controllers ?? [],
   }).compile();
   const app = configureApp(moduleRef.createNestApplication({ logger: false, rawBody: true }));
@@ -59,6 +89,7 @@ export async function createTestApp(
     baseUrl,
     fake,
     integrations: integrations.fake!,
+    ruleQueue,
     db,
     close: async () => {
       await app.close();

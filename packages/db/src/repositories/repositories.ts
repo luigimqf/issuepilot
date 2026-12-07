@@ -25,8 +25,17 @@ export async function insertRepository(
   return row!;
 }
 
-export async function findRepository(tx: Tx, repositoryId: string): Promise<RepositoryRow | null> {
-  const [row] = await tx.select().from(repositories).where(eq(repositories.id, repositoryId));
+/**
+ * O repositório, ou nulo. `lock` trava a linha até o fim da transação: `update` no desvínculo, `share` em quem
+ * grava algo que depende de o repositório continuar existindo (regra de escopo `repository`).
+ */
+export async function findRepository(
+  tx: Tx,
+  repositoryId: string,
+  options: { lock?: "update" | "share" } = {},
+): Promise<RepositoryRow | null> {
+  const query = tx.select().from(repositories).where(eq(repositories.id, repositoryId));
+  const [row] = options.lock ? await query.for(options.lock) : await query;
   return row ?? null;
 }
 

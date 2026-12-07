@@ -2,10 +2,12 @@
 import {
   claudeMdCheckSchema,
   PROJECT_MESSAGES,
+  RULE_MESSAGES,
   repositoryListSchema,
   repositorySchema,
+  ruleSchema,
 } from "@issue-pilot/contracts";
-import { integrationsRepo } from "@issue-pilot/db";
+import { consistencyFindingsRepo, integrationsRepo, rulesRepo } from "@issue-pilot/db";
 import {
   FAKE_GITHUB_REPOSITORIES,
   IntegrationError,
@@ -377,5 +379,191 @@ describe("POST /repositories/{id}/claude-md-check (T16)", () => {
       status: 424,
       body: { message: PROJECT_MESSAGES.githubNotConnected },
     });
+  });
+});
+
+// Feature 005 (T20): o repositório é apagado no desvínculo e as regras dele ficam, arquivadas.
+describe("DELETE /repositories/{id} arquiva as regras do repositório", () => {
+  const rule = (extra: Record<string, unknown>) => ({
+    title: "Nunca registrar dados pessoais em logs",
+    description: "Logs não podem conter CPF.",
+    category: "compliance",
+    severity: "blocker",
+    scopeType: "tenant",
+    ...extra,
+  });
+
+  async function createRule(tenant: SeededTenant, body: Record<string, unknown>) {
+    const res = await call<{ id: string }>(t.baseUrl, "POST", "/rules", {
+      token: tenant.users.admin!.token,
+      body: rule(body),
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    return ruleSchema.parse(res.body);
+  }
+
+  const getRule = async (tenant: SeededTenant, id: string) => {
+    const res = await call(t.baseUrl, "GET", `/rules/${id}`, { token: tenant.users.admin!.token });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return ruleSchema.parse(res.body);
+  };
+
+  it("regras ativas do repositório ficam arquivadas, com um rule.archived por regra; as outras não mudam", async () => {
+    const tenant = await newTenant();
+    await connectGithub(tenant);
+    const web = await linkOk(tenant, "Pagamentos", "acme/web");
+    const payments = await linkOk(tenant, "Pagamentos", "acme/payments");
+    const a = await createRule(tenant, {
+      scopeType: "repository",
+      scopeId: web.id,
+      title: "Regra A",
+    });
+    const b = await createRule(tenant, {
+      scopeType: "repository",
+      scopeId: web.id,
+      title: "Regra B",
+    });
+    const archivedBefore = await createRule(tenant, {
+      scopeType: "repository",
+      scopeId: web.id,
+      title: "Regra C",
+    });
+    await call(t.baseUrl, "POST", `/rules/${archivedBefore.id}/decision`, {
+      token: tenant.users.admin!.token,
+      body: { action: "archive" },
+    });
+    const ofPayments = await createRule(tenant, { scopeType: "repository", scopeId: payments.id });
+    const ofProject = await createRule(tenant, {
+      scopeType: "project",
+      scopeId: tenant.projects.Pagamentos,
+    });
+    const ofTenant = await createRule(tenant, {});
+    // Achado aberto entre uma regra do repositório e a de tenant: some com o arquivamento.
+    await t.db.withTenant(tenant.id, (tx) =>
+      consistencyFindingsRepo.insertFinding(tx, {
+        id: uuidv7(),
+        tenantId: tenant.id,
+        kind: "rule_rule",
+        ruleVersionIds: [a.currentVersionId, ofTenant.currentVersionId],
+        explanation: "Conflito de exemplo.",
+      }),
+    );
+
+    const res = await call(t.baseUrl, "DELETE", `/repositories/${web.id}`, {
+      token: tenant.users.leadPag!.token,
+    });
+    expect(res.status).toBe(204);
+
+    for (const id of [a.id, b.id]) {
+      expect(await getRule(tenant, id)).toMatchObject({
+        status: "archived",
+        scopeType: "repository",
+        scopeId: web.id,
+        // O repositório não existe mais: a regra fica com o id antigo e sem nome.
+        scopeName: null,
+      });
+    }
+    expect((await getRule(tenant, ofPayments.id)).status).toBe("active");
+    expect((await getRule(tenant, ofProject.id)).status).toBe("active");
+    expect(await getRule(tenant, ofTenant.id)).toMatchObject({ status: "active", conflicts: [] });
+
+    const events = await eventsOf(t.db, tenant.id, "rule.archived");
+    // Um da regra arquivada à mão e um por regra arquivada pelo desvínculo.
+    const byUnlink = events.filter((e) => e.payload.reason === "repository_unlinked");
+    expect(byUnlink.map((e) => e.payload.ruleId).sort()).toEqual([a.id, b.id].sort());
+    for (const event of byUnlink) {
+      expect(event).toMatchObject({
+        actorType: "user",
+        actorId: tenant.users.leadPag!.id,
+        projectId: tenant.projects.Pagamentos,
+      });
+      expect(event.payload).toMatchObject({ repositoryId: web.id, repositoryFullName: "acme/web" });
+    }
+    expect(events.filter((e) => e.payload.reason === "manual")).toHaveLength(1);
+    // As versões continuam consultáveis.
+    const versions = await call<{ data: unknown[] }>(t.baseUrl, "GET", `/rules/${a.id}/versions`, {
+      token: tenant.users.admin!.token,
+    });
+    expect(versions.body.data).toHaveLength(1);
+  });
+
+  it("sugeridas do repositório ficam recusadas, com um rule.rejected por regra; não podem mais ser aprovadas", async () => {
+    const tenant = await newTenant();
+    await connectGithub(tenant);
+    const web = await linkOk(tenant, "Pagamentos", "acme/web");
+    const suggestedOf = async (scope: {
+      scopeType: "tenant" | "repository";
+      scopeId: string | null;
+    }) =>
+      t.db.withTenant(tenant.id, (tx) =>
+        rulesRepo.insertSuggestedRule(tx, {
+          id: uuidv7(),
+          versionId: uuidv7(),
+          tenantId: tenant.id,
+          ...scope,
+          title: "Sugerida de exemplo",
+          description: "Sugerida a partir de um documento.",
+          category: "code",
+          severity: "warning",
+          sourceDocumentVersionId: uuidv7(),
+        }),
+      );
+    const ofWeb = await suggestedOf({ scopeType: "repository", scopeId: web.id });
+    const ofTenant = await suggestedOf({ scopeType: "tenant", scopeId: null });
+
+    const res = await call(t.baseUrl, "DELETE", `/repositories/${web.id}`, {
+      token: tenant.users.leadPag!.token,
+    });
+    expect(res.status).toBe(204);
+
+    expect(await getRule(tenant, ofWeb.id)).toMatchObject({
+      status: "rejected",
+      scopeId: web.id,
+      scopeName: null,
+      approvedBy: null,
+    });
+    expect((await getRule(tenant, ofTenant.id)).status).toBe("suggested");
+    const rejected = await eventsOf(t.db, tenant.id, "rule.rejected");
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]).toMatchObject({
+      actorType: "user",
+      actorId: tenant.users.leadPag!.id,
+      projectId: tenant.projects.Pagamentos,
+      ruleVersionIds: [ofWeb.currentVersionId],
+    });
+    expect(rejected[0]!.payload).toMatchObject({
+      ruleId: ofWeb.id,
+      reason: "repository_unlinked",
+      repositoryId: web.id,
+      repositoryFullName: "acme/web",
+    });
+    expect(await eventsOf(t.db, tenant.id, "rule.archived")).toEqual([]);
+
+    // A sugerida recusada não vira regra ativa de um repositório que não existe mais.
+    const approve = await call(t.baseUrl, "POST", `/rules/${ofWeb.id}/decision`, {
+      token: tenant.users.admin!.token,
+      body: { action: "approve" },
+    });
+    expect(approve).toMatchObject({
+      status: 409,
+      body: { code: "CONFLICT", message: RULE_MESSAGES.cannotDecide.approve },
+    });
+    // Nem dá para criar regra nova no repositório desvinculado.
+    const create = await call(t.baseUrl, "POST", "/rules", {
+      token: tenant.users.admin!.token,
+      body: rule({ scopeType: "repository", scopeId: web.id }),
+    });
+    expect(create).toMatchObject({ status: 404, body: { code: "NOT_FOUND" } });
+  });
+
+  it("repositório sem regras desvincula como antes, sem rule.archived", async () => {
+    const tenant = await newTenant();
+    await connectGithub(tenant);
+    const web = await linkOk(tenant, "Pagamentos", "acme/web");
+    const res = await call(t.baseUrl, "DELETE", `/repositories/${web.id}`, {
+      token: tenant.users.admin!.token,
+    });
+    expect(res.status).toBe(204);
+    expect(await eventsOf(t.db, tenant.id, "rule.archived")).toEqual([]);
   });
 });

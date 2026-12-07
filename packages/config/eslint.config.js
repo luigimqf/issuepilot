@@ -12,6 +12,17 @@ const ormOnlyInDb = {
   message: "Todo acesso a dados passa por @issue-pilot/db; não importe o ORM/driver direto.",
 };
 
+const aiSdkOnlyInAi = {
+  group: ["@anthropic-ai/*", "voyageai"],
+  message: "Os SDKs de IA só entram em @issue-pilot/ai; use as interfaces do pacote (ADR-0007).",
+};
+
+const aiOnlyInWorker = {
+  group: ["@issue-pilot/ai", "@issue-pilot/rules"],
+  message:
+    "A IA do servidor roda só no worker (ADR-0007): a API enfileira o job e o console chama a API; a chave da Claude API não sai do worker.",
+};
+
 const vendorsOutOfDomain = {
   group: [
     "@issue-pilot/db",
@@ -71,9 +82,30 @@ export default tseslint.config(
   },
   {
     files: ["apps/**", "packages/**"],
-    ignores: ["packages/db/**"],
+    ignores: ["packages/db/**", "packages/ai/**"],
+    rules: {
+      "no-restricted-imports": ["error", { patterns: [ormOnlyInDb, aiSdkOnlyInAi] }],
+    },
+  },
+  {
+    files: ["apps/api/**", "apps/web/**"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        { patterns: [ormOnlyInDb, aiSdkOnlyInAi, aiOnlyInWorker] },
+      ],
+    },
+  },
+  {
+    files: ["packages/ai/**"],
     rules: {
       "no-restricted-imports": ["error", { patterns: [ormOnlyInDb] }],
+    },
+  },
+  {
+    files: ["packages/db/**"],
+    rules: {
+      "no-restricted-imports": ["error", { patterns: [aiSdkOnlyInAi] }],
     },
   },
   {

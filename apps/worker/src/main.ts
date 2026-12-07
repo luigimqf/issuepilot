@@ -1,5 +1,13 @@
 import { Queue, Worker } from "bullmq";
+import { createAiClients } from "@issue-pilot/ai";
 import { createDbClient } from "@issue-pilot/db";
+import {
+  RULE_CONSISTENCY_CHECK_JOB,
+  RULE_CONSISTENCY_JOB_OPTIONS,
+  ruleConsistencyJobId,
+  RULES_QUEUE,
+  type RuleConsistencyJobData,
+} from "@issue-pilot/domain";
 import {
   createIntegrationProviders,
   CredentialVault,
@@ -24,9 +32,16 @@ const webhookBaseUrl = (process.env.WEBHOOK_BASE_URL || process.env.API_URL || "
 if (!webhookBaseUrl)
   throw new Error("Variável API_URL (ou WEBHOOK_BASE_URL) não definida (veja .env.example).");
 
+// Prefixo das filas, o mesmo da API (`QUEUE_PREFIX`): separa ambientes que dividem o Redis (o e2e usa um
+// prefixo próprio para o worker do docker compose não consumir os jobs do teste).
+const prefix = process.env.QUEUE_PREFIX || "bull";
+
 // BullMQ exige maxRetriesPerRequest: null nas conexões dos workers.
 const connection = new Redis(redisUrl, { maxRetriesPerRequest: null });
 await connection.ping();
+
+// Fila `rules`: a varredura diária reenfileira as checagens de consistência que ficaram pendentes.
+const rulesQueue = new Queue<RuleConsistencyJobData>(RULES_QUEUE, { connection, prefix });
 
 // Recusa KMS_PROVIDER desconhecido na subida, como a API.
 const masterKey = masterKeyConfigFromEnv(process.env);
@@ -38,11 +53,19 @@ const queues = createQueues({
   vault: new CredentialVault(new LazyMasterKeyProvider(masterKey)),
   redis: connection,
   webhookBaseUrl,
+  // Recusa AI_PROVIDER=fake fora de NODE_ENV=test. A chave da Claude API só é exigida no primeiro uso.
+  ruleConsistency: createAiClients(process.env).ruleConsistency,
+  enqueueRuleConsistency: async (job) => {
+    await rulesQueue.add(RULE_CONSISTENCY_CHECK_JOB, job, {
+      ...RULE_CONSISTENCY_JOB_OPTIONS,
+      jobId: ruleConsistencyJobId(job),
+    });
+  },
 });
 
 for (const { name, schedulers = [] } of queues) {
   if (schedulers.length === 0) continue;
-  const queue = new Queue(name, { connection });
+  const queue = new Queue(name, { connection, prefix });
   for (const scheduler of schedulers) {
     await queue.upsertJobScheduler(
       scheduler.id,
@@ -55,13 +78,14 @@ for (const { name, schedulers = [] } of queues) {
 
 const workers = queues.map(
   ({ name, processor, concurrency }) =>
-    new Worker(name, processor, { connection, concurrency: concurrency ?? 1 }),
+    new Worker(name, processor, { connection, prefix, concurrency: concurrency ?? 1 }),
 );
-log("info", "worker pronto", { queues: queues.map((q) => q.name) });
+log("info", "worker pronto", { queues: queues.map((q) => q.name), prefix });
 
 async function shutdown(signal: string): Promise<void> {
   log("info", "encerrando worker", { signal });
   await Promise.all(workers.map((worker) => worker.close()));
+  await rulesQueue.close();
   await connection.quit();
   await db.close();
   process.exit(0);

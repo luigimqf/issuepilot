@@ -6,3 +6,5 @@ export * from "./projects.js";
 export * from "./webhooks.js";
 export * from "./issue-templates.js";
 export * from "./profiles.js";
+export * from "./rules.js";
+export * from "./ai.js";

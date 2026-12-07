@@ -11,3 +11,7 @@ export * from "./profiles/profile.js";
 export * from "./projects/access.js";
 export * from "./projects/claude-md.js";
 export * from "./projects/project.js";
+export * from "./rules/events.js";
+export * from "./rules/jobs.js";
+export * from "./rules/rule.js";
+export * from "./rules/scope.js";

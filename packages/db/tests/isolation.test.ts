@@ -32,6 +32,10 @@ type Fixture = {
   templateId: string;
   repositoryId: string;
   repositoryProfileId: string;
+  ruleId: string;
+  ruleVersionId: string;
+  findingId: string;
+  aiUsageId: string;
   eventId: string;
 };
 
@@ -63,6 +67,10 @@ async function seedTenant(label: string): Promise<Fixture> {
     templateId: randomUUID(),
     repositoryId: randomUUID(),
     repositoryProfileId: randomUUID(),
+    ruleId: randomUUID(),
+    ruleVersionId: randomUUID(),
+    findingId: randomUUID(),
+    aiUsageId: randomUUID(),
     eventId: "",
   };
   await app.begin(async (tx) => {
@@ -101,6 +109,19 @@ async function seedTenant(label: string): Promise<Fixture> {
     await tx`
       insert into repository_profiles (id, tenant_id, repository_id)
       values (${f.repositoryProfileId}, ${f.tenantId}, ${f.repositoryId})`;
+    await tx`
+      insert into rules (id, tenant_id, scope_type, status, current_version)
+      values (${f.ruleId}, ${f.tenantId}, 'tenant', 'active', 1)`;
+    await tx`
+      insert into rule_versions (id, tenant_id, rule_id, version, title, description, category, severity, created_by)
+      values (${f.ruleVersionId}, ${f.tenantId}, ${f.ruleId}, 1, 'Sem dados pessoais em logs', 'Sem CPF.',
+              'compliance', 'blocker', ${f.userId})`;
+    await tx`
+      insert into consistency_findings (id, tenant_id, kind, rule_version_ids, explanation)
+      values (${f.findingId}, ${f.tenantId}, 'rule_rule', ${[f.ruleVersionId]}::uuid[], 'Exemplo.')`;
+    await tx`
+      insert into ai_usage_records (id, tenant_id, operation, provider, model, input_tokens, output_tokens)
+      values (${f.aiUsageId}, ${f.tenantId}, 'consistency_check', 'fake', 'fake-model', 10, 2)`;
     const [event] = await tx`
       insert into domain_events (tenant_id, actor_type, actor_id, event_type, payload)
       values (${f.tenantId}, 'user', ${f.userId}, 'role.assigned', ${tx.json({ roleKey: "tenant_admin" })})
@@ -128,8 +149,19 @@ const BUSINESS_TABLES = [
   ["project_profiles", "projectProfileId"],
   ["issue_templates", "templateId"],
   ["repository_profiles", "repositoryProfileId"],
+  ["rules", "ruleId"],
+  ["rule_versions", "ruleVersionId"],
+  ["consistency_findings", "findingId"],
+  ["ai_usage_records", "aiUsageId"],
   ["domain_events", "eventId"],
 ] as const;
+
+/** Somente inserção: o app_user não tem UPDATE/DELETE (o teste de cada uma fica com a tabela). */
+const APPEND_ONLY_TABLES: readonly string[] = [
+  "domain_events",
+  "rule_versions",
+  "ai_usage_records",
+];
 
 describe("RLS em todas as tabelas de negócio", () => {
   it.each(BUSINESS_TABLES)("%s: com o tenant de Acme, só linhas de Acme", async (table, idKey) => {
@@ -149,7 +181,7 @@ describe("RLS em todas as tabelas de negócio", () => {
     expect(rows).toHaveLength(0);
   });
 
-  it.each(BUSINESS_TABLES.filter(([t]) => t !== "domain_events"))(
+  it.each(BUSINESS_TABLES.filter(([t]) => !APPEND_ONLY_TABLES.includes(t)))(
     "%s: com o tenant de Acme, não altera nem apaga linha de Globex",
     async (table, idKey) => {
       const result = await asTenant(app, acme.tenantId, async (tx) => {

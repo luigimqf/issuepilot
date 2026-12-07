@@ -4,6 +4,7 @@
 import type { IssueTemplateEventType } from "../issue-templates/template.js";
 import type { ProfileEventType, RepositoryProfileEventType } from "../profiles/profile.js";
 import type { ProjectEventType } from "../projects/project.js";
+import type { RuleEventType } from "../rules/events.js";
 
 export type ActorType = "user" | "agent" | "system" | "webhook";
 
@@ -37,6 +38,7 @@ export interface NewDomainEvent {
     | ProfileEventType
     | RepositoryProfileEventType
     | IssueTemplateEventType
+    | RuleEventType
     | (string & {});
   actorType: ActorType;
   /** `users.id`, nome do agente ou do provedor; nulo para o Platform Admin/sistema. */
@@ -44,5 +46,7 @@ export interface NewDomainEvent {
   onBehalfOfUserId?: string | null;
   projectId?: string | null;
   issueId?: string | null;
+  /** Versões de regra citadas pelo evento (`rule_version_ids`). */
+  ruleVersionIds?: string[] | null;
   payload: Record<string, unknown>;
 }

@@ -695,7 +695,10 @@ paths:
       summary: Desvincular repositório
       description: |
         `projects.manage` no tenant inteiro ou no projeto do repositório (sem acesso ao projeto → 404). O 409 fica
-        reservado às features seguintes (ex. tarefa em andamento no repositório); na 003 ele não ocorre.
+        reservado às features seguintes (ex. tarefa em andamento no repositório); na 003 ele não ocorre. As regras
+        ativas de escopo `repository` daquele repositório são arquivadas na mesma transação, com um evento
+        `rule.archived` por regra, e as sugeridas desse escopo são recusadas, com um evento `rule.rejected` por regra
+        (`reason: repository_unlinked`; feature 005).
       operationId: unlinkRepository
       x-permission: projects.manage
       x-feature: 003-projetos-repositorios
@@ -1180,6 +1183,13 @@ paths:
     get:
       tags: [rules]
       summary: Listar regras (MCP get_rules usa effectiveForRepositoryId)
+      description: |
+        Qualquer usuário do tenant lê as regras de escopo `tenant`; quem enxerga o projeto lê as regras dele e as dos
+        repositórios dele. A lista só traz o que o usuário pode ler. Sem `status`, vêm todos os status (a contagem de
+        "Sugeridas pela IA" é o `meta.total` da consulta com `status=suggested`). Com `effectiveForRepositoryId`:
+        só as regras ativas que valem para o repositório (tenant, projeto do repositório e o próprio repositório);
+        combinado com `status` diferente de `active` → 400; repositório inexistente ou sem acesso → 404. `conflicts`
+        de cada regra traz os achados de consistência abertos cuja outra regra o usuário pode ler.
       operationId: listRules
       x-feature: 005-regras
       parameters:
@@ -1202,10 +1212,20 @@ paths:
                 properties:
                   data: { type: array, items: { $ref: "#/components/schemas/Rule" } }
                   meta: { $ref: "#/components/schemas/PageMeta" }
+        "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
     post:
       tags: [rules]
       summary: Criar regra (ativa na versão 1)
+      description: |
+        `rules.manage` no escopo da regra: no tenant inteiro para qualquer regra; restrito a um projeto, só regras
+        desse projeto e dos repositórios dele. Sem a permissão em nenhum escopo → 403; projeto ou repositório do
+        corpo inexistente ou sem acesso → 404. Validação (400): "Informe o título da regra.", "Escolha o projeto em
+        que a regra vale." (escopo `project` sem `scopeId`) e "Escolha o repositório em que a regra vale." (escopo
+        `repository` sem `scopeId`). Projeto arquivado é aceito. A regra
+        nasce ativa na versão 1, grava `rule.version_created` e enfileira a checagem de consistência regra × regra
+        (worker, ADR-0007).
       operationId: createRule
       x-permission: rules.manage
       x-feature: 005-regras
@@ -1223,10 +1243,12 @@ paths:
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /rules/{ruleId}:
     get:
       tags: [rules]
       summary: Ver regra
+      description: Leitura pela mesma visibilidade da lista; regra de projeto ou repositório sem acesso → 404.
       operationId: getRule
       x-feature: 005-regras
       parameters:
@@ -1242,6 +1264,12 @@ paths:
     patch:
       tags: [rules]
       summary: Editar regra (cria nova versão)
+      description: |
+        `rules.manage` no escopo gravado da regra (como no POST). `scopeType` e `scopeId` não mudam na edição: valor
+        diferente do gravado → 400. Só regra `active` é editada (as demais → 409). Mudança em título, descrição,
+        categoria ou severidade cria a versão seguinte, grava `rule.version_created`, resolve os achados de
+        consistência abertos da regra e enfileira nova checagem. Salvar sem mudança devolve a regra como está, sem
+        versão nova nem evento.
       operationId: updateRule
       x-permission: rules.manage
       x-feature: 005-regras
@@ -1262,10 +1290,17 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /rules/{ruleId}/decision:
     post:
       tags: [rules]
       summary: Aprovar, recusar ou arquivar regra
+      description: |
+        `rules.manage` no escopo gravado da regra. `approve` e `reject` só em regra `suggested`; `archive` só em
+        regra `active`; qualquer outra combinação → 409. `approve` registra o aprovador (`approvedBy`, `approvedAt`),
+        mantém o documento de origem, grava `rule.approved` e enfileira a checagem de consistência. `reject` grava
+        `rule.rejected`. `archive` grava `rule.archived` e resolve os achados de consistência abertos da regra; as
+        versões continuam consultáveis. Corpo sem `action` ou com ação fora da lista → 400.
       operationId: decideRule
       x-permission: rules.manage
       x-feature: 005-regras
@@ -1286,6 +1321,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Rule" }
+        "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -1294,6 +1330,9 @@ paths:
     get:
       tags: [rules]
       summary: Histórico de versões da regra
+      description: |
+        Leitura pela mesma visibilidade da regra. Versões da mais nova para a mais antiga; continuam consultáveis em
+        regra arquivada ou recusada.
       operationId: listRuleVersions
       x-feature: 005-regras
       parameters:
@@ -2506,12 +2545,15 @@ components:
     # ── rules ──
     Rule:
       type: object
-      required: [id, status, scopeType, currentVersion, title, description, category, severity]
+      required: [id, status, scopeType, currentVersion, currentVersionId, title, description, category, severity, conflicts, createdAt, updatedAt]
       properties:
         id: { type: string, format: uuid }
         status: { $ref: "#/components/schemas/RuleStatus" }
         scopeType: { $ref: "#/components/schemas/ScopeType" }
         scopeId: { type: [string, "null"], format: uuid }
+        scopeName:
+          type: [string, "null"]
+          description: Nome do projeto ou `owner/nome` do repositório; nulo no escopo `tenant` e em repositório desvinculado.
         currentVersion: { type: integer }
         currentVersionId: { type: string, format: uuid }
         title: { type: string }
@@ -2519,16 +2561,39 @@ components:
         category: { $ref: "#/components/schemas/RuleCategory" }
         severity: { $ref: "#/components/schemas/RuleSeverity" }
         sourceDocumentVersionId: { type: [string, "null"], format: uuid }
+        approvedBy: { type: [string, "null"], format: uuid, description: Nulo em regra criada pelo console ou ainda não aprovada. }
+        approvedByName: { type: [string, "null"] }
+        approvedAt: { type: [string, "null"], format: date-time }
+        conflicts:
+          type: array
+          description: Achados de consistência regra × regra abertos (avisos); vazio quando não há.
+          items: { $ref: "#/components/schemas/RuleConsistencyWarning" }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    RuleConsistencyWarning:
+      type: object
+      description: Aviso "Possível conflito com a regra {ruleTitle} (v{ruleVersion})." vindo de `consistency_findings`.
+      required: [findingId, ruleId, ruleTitle, ruleVersion, explanation, createdAt]
+      properties:
+        findingId: { type: string, format: uuid }
+        ruleId: { type: string, format: uuid, description: A outra regra do achado. }
+        ruleTitle: { type: string }
+        ruleVersion: { type: integer, description: Versão da outra regra citada no achado. }
+        explanation: { type: string }
+        createdAt: { type: string, format: date-time }
     RuleInput:
       type: object
       required: [title, description, category, severity, scopeType]
       properties:
-        title: { type: string, minLength: 3, maxLength: 200 }
-        description: { type: string, minLength: 1, maxLength: 10000 }
+        title: { type: string, minLength: 3, maxLength: 200, description: Aparado antes de validar. }
+        description: { type: string, minLength: 1, maxLength: 10000, description: Aparada antes de validar. }
         category: { $ref: "#/components/schemas/RuleCategory" }
         severity: { $ref: "#/components/schemas/RuleSeverity" }
         scopeType: { $ref: "#/components/schemas/ScopeType" }
-        scopeId: { type: [string, "null"], format: uuid }
+        scopeId:
+          type: [string, "null"]
+          format: uuid
+          description: Obrigatório nos escopos `project` (`projects.id`) e `repository` (`repositories.id`); nulo no `tenant`.
     RuleVersion:
       type: object
       required: [id, ruleId, version, title, description, category, severity, createdAt]
@@ -2541,6 +2606,7 @@ components:
         category: { $ref: "#/components/schemas/RuleCategory" }
         severity: { $ref: "#/components/schemas/RuleSeverity" }
         createdBy: { type: [string, "null"], format: uuid }
+        createdByName: { type: [string, "null"], description: Nulo em versão criada pela IA ou pelo sistema. }
         createdAt: { type: string, format: date-time }
     RuleConflictCheckInput:
       type: object

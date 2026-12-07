@@ -11,3 +11,5 @@ export const INTEGRATION_PROVIDERS = Symbol("INTEGRATION_PROVIDERS");
 export const CREDENTIAL_VAULT = Symbol("CREDENTIAL_VAULT");
 /** Cliente Redis (ioredis), conexão sob demanda. */
 export const REDIS = Symbol("REDIS");
+/** `RuleConsistencyQueue`: fila da checagem de consistência regra × regra (BullMQ; fake nos testes). */
+export const RULE_CONSISTENCY_QUEUE = Symbol("RULE_CONSISTENCY_QUEUE");

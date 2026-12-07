@@ -67,19 +67,19 @@ erDiagram
 | Enum | Valores |
 |---|---|
 | `role_key` | `tenant_admin`, `tech_lead`, `po`, `developer`, `auditor` |
-| `scope_type` | `tenant`, `project`, `repository` |
+| `scope_type` | `tenant`, `project`, `repository` (criado no banco na feature 005) |
 | `issue_type` | `feature`, `bug`, `chore`, `spike` (criado no banco na feature 004) |
 | `issue_state` | `needs_info`, `ready`, `spec_generating`, `spec_review`, `spec_approved`, `implementing`, `quality_check`, `impl_review`, `pr_draft`, `in_code_review`, `done`, `escalated` |
 | `checkpoint` | `plan`, `implementation`, `pull_request` |
 | `scope_change_status` | `pending`, `approved`, `rejected`, `resolved_in_tracker` |
-| `ai_operation` | `rule_conflict_check`, `rule_suggestion`, `consistency_check`, `embedding` |
-| `consistency_kind` | `rule_rule`, `claude_md_rule` |
+| `ai_operation` | `rule_conflict_check`, `rule_suggestion`, `consistency_check`, `embedding` (criado no banco na feature 005) |
+| `consistency_kind` | `rule_rule`, `claude_md_rule` (criado no banco na feature 005) |
 | `integration_kind` | `issue_tracker`, `git` |
 | `integration_provider` | `jira`, `github` |
 | `integration_status` | `connected`, `error`, `disconnected` |
-| `rule_category` | `compliance`, `security`, `architecture`, `code`, `business` |
-| `rule_severity` | `blocker`, `warning`, `info` |
-| `rule_status` | `suggested`, `active`, `rejected`, `archived` |
+| `rule_category` | `compliance`, `security`, `architecture`, `code`, `business` (criado no banco na feature 005) |
+| `rule_severity` | `blocker`, `warning`, `info` (criado no banco na feature 005) |
+| `rule_status` | `suggested`, `active`, `rejected`, `archived` (criado no banco na feature 005) |
 | `knowledge_doc_type` | `compliance`, `business_rules`, `architecture`, `code_guide`, `glossary`, `adr`, `api_docs` |
 | `ingestion_status` | `pending`, `processing`, `indexed`, `failed` |
 | `plan_task_status` | `pending`, `done`, `invalidated` |
@@ -295,7 +295,7 @@ Perfil técnico próprio de um repositório (feature 004): sobrepõe a stack e o
 
 **Índices:** `(tenant_id, provider, external_id)` único; `(tenant_id, full_name)` único.
 **FK:** `(tenant_id, project_id)` → `projects`.
-**Exclusão:** física (gera `repository.unlinked`).
+**Exclusão:** física (gera `repository.unlinked`). As regras ativas de escopo `repository` daquele repositório são arquivadas na mesma transação, com um `rule.archived` por regra (feature 005).
 **Quem pode ler/escrever:** quem enxerga o projeto lê; `projects.manage` (tenant inteiro ou no projeto) vincula e desvincula; quem enxerga o projeto pode pedir a revalidação do `CLAUDE.md`.
 **Regra:** o push atualiza também `default_branch` e `full_name` (branch padrão trocado, repositório renomeado).
 
@@ -386,11 +386,13 @@ Chave de dados por tenant para envelope encryption (Q13).
 | id | uuid | sim | |
 | tenant_id | uuid | sim | FK |
 | scope_type | scope_type | sim | |
-| scope_id | uuid | não | `projects.id` ou `repositories.id`; nulo se `tenant` |
+| scope_id | uuid | não | `projects.id` ou `repositories.id`; nulo se, e só se, `scope_type = 'tenant'` (`CHECK`). Sem FK (ver abaixo) |
 | status | rule_status | sim | |
-| current_version | int | sim | começa em 1 |
-| source_document_version_id | uuid | não | quando sugerida pela IA |
-| approved_by | uuid | não | FK `users` |
+| current_version | int | sim | começa em 1; sobe no próprio `UPDATE` que precede a inserção da versão |
+| consistency_checked_version | int | não | última versão conferida pelo job de consistência; nulo enquanto nenhuma foi |
+| consistency_failures | int | sim | tentativas da versão atual em que a resposta do modelo veio inutilizável (recusa, corte, formato); começa em 0 e volta a 0 com versão nova, aprovação ou checagem concluída (migração `0008`) |
+| source_document_version_id | uuid | não | quando sugerida pela IA. Sem FK até `knowledge_document_versions` existir (feature 006) |
+| approved_by | uuid | não | FK `(tenant_id, approved_by)` → `users`; preenchido na aprovação de regra sugerida |
 | approved_at | timestamptz | não | |
 | created_at, updated_at | timestamptz | sim | UTC |
 
@@ -400,16 +402,22 @@ Chave de dados por tenant para envelope encryption (Q13).
 |---|---|---|---|
 | id | uuid | sim | |
 | tenant_id | uuid | sim | FK |
-| rule_id | uuid | sim | FK `rules` |
-| version | int | sim | único por `rule_id` |
+| rule_id | uuid | sim | FK `(tenant_id, rule_id)` → `rules` |
+| version | int | sim | único por `(tenant_id, rule_id)` |
 | title | text | sim | 3–200 caracteres |
 | description | text | sim | |
 | category | rule_category | sim | |
 | severity | rule_severity | sim | |
-| created_by | uuid | não | nulo se sugerida pela IA |
+| created_by | uuid | não | FK `(tenant_id, created_by)` → `users`; nulo se sugerida pela IA ou gravada pelo sistema (seed) |
 | created_at | timestamptz | sim | UTC |
 
-**Exclusão:** regra é arquivada (`archived`); versões nunca são apagadas.
+**Escopo sem FK:** `rules.scope_id` não tem FK, porque o repositório é apagado no desvínculo e a regra (com as versões citadas por spec e auditoria) fica. A existência do projeto ou do repositório é conferida no service, dentro de `withTenant` (o RLS impede apontar para outro tenant). O escopo não muda depois de criada a regra.
+**Edição:** só regra `active` é editada; mudança em título, descrição, categoria ou severidade cria a versão seguinte (`rule.version_created`); salvar sem mudança não cria versão.
+**Ciclo:** `suggested → active | rejected`, `active → archived`; aprovar, recusar e arquivar não criam versão (`rule.approved`, `rule.rejected`, `rule.archived`).
+**Índices:** `rules (tenant_id, status)`; `rules (tenant_id, scope_type, scope_id)`.
+**Somente inserção:** `REVOKE UPDATE, DELETE ON rule_versions FROM app_user`; trigger que rejeita `UPDATE`/`DELETE`.
+**Exclusão:** regra é arquivada (`archived`); versões nunca são apagadas. Desvincular um repositório arquiva as regras ativas de escopo `repository` dele e recusa as sugeridas desse escopo (`rule.rejected`, `reason: repository_unlinked`), na mesma transação e com a linha do repositório travada (`FOR UPDATE`); a regra mantém o `scope_id` do repositório apagado. Criar ou aprovar regra de repositório trava a linha do repositório (`FOR SHARE`) antes de gravar: não sobra regra ativa nem sugerida de repositório apagado. Regra de projeto arquivado continua valendo para os repositórios dele.
+**Quem pode ler/escrever:** qualquer usuário do tenant lê as regras de escopo `tenant`; quem enxerga o projeto lê as regras dele e as dos repositórios dele. `rules.manage` no tenant inteiro escreve em qualquer regra; restrito a um projeto, só nas regras desse projeto e dos repositórios dele. Projeto arquivado é aceito.
 
 ### KnowledgeDocument (`knowledge_documents`), KnowledgeDocumentVersion (`knowledge_document_versions`) e KnowledgeChunk (`knowledge_chunks`)
 
@@ -632,7 +640,7 @@ Log imutável de tudo o que acontece. Alimenta a auditoria e o analytics futuro.
 | actor_type | actor_type | sim | |
 | actor_id | text | não | `users.id`, nome do agente ou do provedor |
 | on_behalf_of_user_id | uuid | não | quando `actor_type = agent`: dev que executou (header `X-Issue-Pilot-Agent`) |
-| event_type | text | sim | ex. `issue.transitioned`, `spec.version_created`, `checkpoint.approved`, `feedback.submitted`, `gate.recorded`, `override.requested`, `override.decided`, `scope_change.decided`, `tenant.settings_updated`, `rule.version_created`, `role.assigned`, `integration.connected`, `cli_token.issued`, `project.created`, `project.updated`, `project.archived`, `project.unarchived`, `repository.linked`, `repository.unlinked`, `repository.claude_md_checked` (só quando status ou seções faltando mudam), `company_profile.updated`, `project_profile.updated`, `repository_profile.updated`, `repository_profile.removed`, `issue_template.created`, `issue_template.updated`, `issue_template.deleted` |
+| event_type | text | sim | ex. `issue.transitioned`, `spec.version_created`, `checkpoint.approved`, `feedback.submitted`, `gate.recorded`, `override.requested`, `override.decided`, `scope_change.decided`, `tenant.settings_updated`, `rule.version_created` (com `rule_version_ids` e, em regra de projeto ou repositório, `project_id`), `rule.approved`, `rule.rejected`, `rule.archived`, `role.assigned`, `integration.connected`, `cli_token.issued`, `project.created`, `project.updated`, `project.archived`, `project.unarchived`, `repository.linked`, `repository.unlinked`, `repository.claude_md_checked` (só quando status ou seções faltando mudam), `company_profile.updated`, `project_profile.updated`, `repository_profile.updated`, `repository_profile.removed`, `issue_template.created`, `issue_template.updated`, `issue_template.deleted` |
 | from_state | issue_state | não | em transições |
 | to_state | issue_state | não | em transições |
 | spec_version | int | não | |
@@ -673,7 +681,7 @@ Consumo da IA do servidor (D9). Somente inserção.
 |---|---|---|---|
 | id | uuid | sim | |
 | tenant_id | uuid | sim | FK |
-| issue_id | uuid | não | FK; nulo em operações sem tarefa (ex. ingestão) |
+| issue_id | uuid | não | nulo em operações sem tarefa (ex. ingestão, consistência). Sem FK até `issues` existir (features 009/010) |
 | operation | ai_operation | sim | |
 | provider | text | sim | `anthropic` / `voyage` |
 | model | text | sim | |
@@ -682,6 +690,7 @@ Consumo da IA do servidor (D9). Somente inserção.
 | created_at | timestamptz | sim | UTC |
 
 **Índices:** `(tenant_id, created_at)`; `(tenant_id, issue_id)`.
+**Somente inserção:** `REVOKE UPDATE, DELETE ON ai_usage_records FROM app_user`; trigger que rejeita `UPDATE`/`DELETE`. A tabela nasce na feature 005.
 
 ### ConsistencyFinding (`consistency_findings`)
 
@@ -692,14 +701,17 @@ Avisos de consistência calculados no worker (ADR-0007) e exibidos na saúde da 
 | id | uuid | sim | |
 | tenant_id | uuid | sim | FK |
 | kind | consistency_kind | sim | |
-| repository_id | uuid | não | FK; em `claude_md_rule` |
-| claude_md_commit_sha | text | não | em `claude_md_rule` |
-| rule_version_ids | uuid[] | sim | 1 (claude_md_rule) ou 2 (rule_rule) |
+| repository_id | uuid | não | em `claude_md_rule` (feature 008; nulo até lá) |
+| claude_md_commit_sha | text | não | em `claude_md_rule` (feature 008; nulo até lá) |
+| rule_version_ids | uuid[] | sim | 1 (claude_md_rule) ou 2 (rule_rule); gravado em ordem crescente |
 | explanation | text | sim | |
 | resolved_at | timestamptz | não | preenchido quando uma das partes muda e o conflito some |
 | created_at | timestamptz | sim | UTC |
 
+**Único:** `(tenant_id, kind, rule_version_ids) WHERE resolved_at IS NULL` (um achado aberto por par).
 **Regra:** recalculado quando uma regra ganha versão nova ou o `CLAUDE.md` muda (webhook de push no branch padrão).
+**Regra × regra (feature 005):** o job roda quando uma regra ativa ganha versão e quando uma sugerida é aprovada. Compara a regra só com regras ativas que podem valer juntas para um mesmo repositório: de tenant × qualquer uma; de projeto × tenant, o próprio projeto e os repositórios dele; de repositório × tenant, o projeto dele e o próprio repositório. `rules.consistency_checked_version` marca a versão conferida; um job diário reprocessa as que ficaram para trás. Resposta do modelo inutilizável (recusa, corte, formato) soma 1 em `rules.consistency_failures`; com 6, a versão sai da varredura diária (o worker loga o aviso) até a regra ganhar versão ou ser aprovada. O consumo de toda chamada respondida, inclusive as que falham, é gravado em `ai_usage_records` numa transação própria, antes dos achados (uma linha por modelo que respondeu, quando há fallback).
+**Resolução:** quando uma das regras ganha versão ou deixa de estar ativa, os achados abertos que citam versões dela recebem `resolved_at` na mesma transação; se o conflito continuar, o job grava um achado novo com a versão nova. O job grava os achados com as linhas das duas regras travadas (`FOR SHARE`): edição, arquivamento ou desvínculo concorrente espera o commit e então resolve o achado novo.
 
 ### WebhookDelivery (`webhook_deliveries`)
 
@@ -721,7 +733,7 @@ Avisos de consistência calculados no worker (ADR-0007) e exibidos na saúde da 
 
 ## Regras de integridade entre entidades
 
-- Toda FK entre tabelas de negócio é composta com `tenant_id`; é impossível referenciar linha de outro tenant.
+- Toda FK entre tabelas de negócio é composta com `tenant_id`; é impossível referenciar linha de outro tenant. Exceções sem FK, conferidas no service dentro de `withTenant`: `rules.scope_id` (o repositório pode ser apagado e a regra fica) e `consistency_findings.rule_version_ids` (array).
 - `issues.state` só muda pela máquina de estados; cada mudança grava um `domain_events` com `from_state`/`to_state` na mesma transação.
 - `spec_versions`, `rule_versions`, `gate_runs`, `ai_usage_records` e `domain_events` são somente inserção.
 - Um `pull_requests` só é criado se o head da branch for o `commit_sha` dos `gate_runs` aprovados da última iteração.
@@ -735,4 +747,4 @@ Avisos de consistência calculados no worker (ADR-0007) e exibidos na saúde da 
 ## Dados iniciais (seed)
 
 - Ao criar um tenant: os 5 papéis base com as permissões da matriz do PRD §2 e mapeamento de status padrão só com labels (`ip:<estado>` para cada estado).
-- Desenvolvimento local: tenants "Acme" e "Globex" (para testes de isolamento), um usuário por papel em cada um, um projeto com repositório e regras de exemplo do documento de visão ("nunca registrar dados pessoais em logs", "toda rota pública exige autenticação", "migrações precisam ser reversíveis").
+- Desenvolvimento local: tenants "Acme" e "Globex" (para testes de isolamento), um usuário por papel em cada um, um projeto com repositório e regras de exemplo do documento de visão ("nunca registrar dados pessoais em logs", "toda rota pública exige autenticação", "migrações precisam ser reversíveis"). Só as regras têm comando hoje: `pnpm db:seed:rules --tenant <slug>` grava as três num tenant existente (feature 005); o seed completo ainda não foi implementado.
