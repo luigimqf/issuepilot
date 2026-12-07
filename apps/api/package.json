@@ -28,6 +28,7 @@
   },
   "devDependencies": {
     "@issue-pilot/config": "workspace:*",
+    "@issue-pilot/rules": "workspace:*",
     "@nestjs/cli": "^12.0.15",
     "@nestjs/testing": "^12.6.3",
     "@swc/core": "^1.16.22",
