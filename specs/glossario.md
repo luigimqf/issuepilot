@@ -74,7 +74,7 @@
 | Aprovações pendentes | `PendingApprovals` | Tela do console com overrides e mudanças de escopo aguardando decisão. | "Checkpoint" |
 | Label de opt-in | `issue-pilot` (label) | Label do Jira que faz uma tarefa de projeto mapeado entrar na pipeline. | "Label de status" (`ip:<estado>`) |
 | Consumo de IA | `AiUsageRecord` | Tokens consumidos pela IA do servidor, por tarefa e operação. | — |
-| Achado de consistência | `ConsistencyFinding` | Conflito detectado entre regras, ou entre `CLAUDE.md` e regra; aparece como aviso na saúde da configuração. | "Conflito de regra" (de feedback/spec) |
+| Achado de consistência | `ConsistencyFinding` | Conflito detectado entre regras, ou entre `CLAUDE.md` e regra; aparece como aviso na saúde da configuração. Na API, o achado visto a partir de uma das regras é `RuleConsistencyWarning` (em `Rule.conflicts`). | "Conflito de regra" (de feedback/spec) |
 | Agente | `Agent` | Subagente do plugin: `spec-writer`, `rule-guardian`, `implementer`, `test-runner`, `code-reviewer`, `security-auditor`, `acceptance-verifier`, `pr-writer`. | "Ator" do evento |
 | Pull request | `PullRequest` | PR aberto pela IA como draft no GitHub, ligado à tarefa. | — |
 | Evento de domínio | `DomainEvent` | Registro append-only de tudo o que acontece (transição, checkpoint, feedback, gate, override), com ator, tenant, projeto e tarefa. Alimenta auditoria e analytics. | "Log técnico" da aplicação |

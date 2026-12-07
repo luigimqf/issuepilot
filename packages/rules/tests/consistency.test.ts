@@ -1,5 +1,5 @@
 // Checagem de consistência regra × regra (feature 005) contra Postgres real, com o juiz fake.
-import { FakeRuleConsistencyJudge } from "@issue-pilot/ai";
+import { AiOutputError, fakeUsage, FakeRuleConsistencyJudge } from "@issue-pilot/ai";
 import {
   aiUsageRepo,
   consistencyFindingsRepo,
@@ -12,8 +12,9 @@ import {
   type DbClient,
   type RuleView,
 } from "@issue-pilot/db";
+import { RULE_CONSISTENCY_MAX_FAILURES } from "@issue-pilot/domain";
 import { uuidv7 } from "uuidv7";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { checkRuleConsistency, EXAMPLE_RULES, RULE_CONSISTENCY_BATCH_SIZE } from "../src/index.js";
 
 let db: DbClient;
@@ -259,7 +260,7 @@ describe("checkRuleConsistency", () => {
     expect(await usage(t)).toHaveLength(2);
   });
 
-  it("falha do juiz não grava nada e deixa a versão pendente", async () => {
+  it("falha do juiz sem resposta (rede, API fora) não grava nada, não conta falha e deixa a versão pendente", async () => {
     const t = await createTenant();
     await createRule(t, CPF);
     const noPii = await createRule(t, NO_PII);
@@ -269,6 +270,7 @@ describe("checkRuleConsistency", () => {
     expect(await openFindings(t, [noPii.id])).toEqual([]);
     expect(await usage(t)).toEqual([]);
     expect((await reload(t, noPii.id)).consistencyCheckedVersion).toBeNull();
+    expect((await reload(t, noPii.id)).consistencyFailures).toBe(0);
     // A nova tentativa (retry do job) conclui a checagem.
     expect(await check(t, judge, noPii.id)).toMatchObject({ status: "checked", findings: 1 });
   });
@@ -297,6 +299,138 @@ describe("checkRuleConsistency", () => {
     expect(await openFindings(t, [noPii.id])).toEqual([]);
     expect(await usage(t)).toHaveLength(1);
     expect((await reload(t, noPii.id)).consistencyCheckedVersion).toBeNull();
+  });
+});
+
+describe("checkRuleConsistency: consumo e falhas do modelo", () => {
+  /** Resposta descartada pelo adapter: cobrada, com o consumo junto (como a Claude API real). */
+  const refusal = () => (input: Parameters<typeof fakeUsage>[0]) =>
+    new AiOutputError("refusal", "O modelo recusou a checagem de consistência.", [
+      fakeUsage(input, 3),
+    ]);
+
+  it("o 2º lote falha: grava o consumo do 1º e o da resposta descartada, sem achado", async () => {
+    const t = await createTenant();
+    const subject = await createRule(t, NO_PII);
+    await createRule(t, CPF);
+    for (let i = 0; i < RULE_CONSISTENCY_BATCH_SIZE; i += 1) await createRule(t, `Regra ${i}`);
+    const judge = new FakeRuleConsistencyJudge();
+    judge.failNext(refusal(), { successesBefore: 1 });
+
+    await expect(check(t, judge, subject.id)).rejects.toBeInstanceOf(AiOutputError);
+    expect(judge.calls).toHaveLength(2);
+    const records = await usage(t);
+    expect(records).toHaveLength(2);
+    expect(records.map((r) => r.outputTokens)).toContain(3);
+    expect(await openFindings(t, [subject.id])).toEqual([]);
+    const after = await reload(t, subject.id);
+    expect(after.consistencyCheckedVersion).toBeNull();
+    expect(after.consistencyFailures).toBe(1);
+  });
+
+  it("resposta inutilizável soma falha; no teto, desiste sem chamar o juiz até a regra ganhar versão", async () => {
+    const t = await createTenant();
+    await createRule(t, CPF);
+    const noPii = await createRule(t, NO_PII);
+    const judge = new FakeRuleConsistencyJudge();
+    const onGaveUp = vi.fn();
+    const run = () =>
+      checkRuleConsistency({ db, judge, onGaveUp }, { tenantId: t.tenantId, ruleId: noPii.id });
+
+    for (let attempt = 1; attempt <= RULE_CONSISTENCY_MAX_FAILURES; attempt += 1) {
+      judge.failNext(refusal());
+      await expect(run()).rejects.toBeInstanceOf(AiOutputError);
+      expect((await reload(t, noPii.id)).consistencyFailures).toBe(attempt);
+    }
+    expect(onGaveUp).toHaveBeenCalledTimes(1);
+    expect(onGaveUp).toHaveBeenCalledWith({
+      tenantId: t.tenantId,
+      ruleId: noPii.id,
+      version: 1,
+      failures: RULE_CONSISTENCY_MAX_FAILURES,
+    });
+    // Toda resposta descartada foi registrada.
+    expect(await usage(t)).toHaveLength(RULE_CONSISTENCY_MAX_FAILURES);
+
+    const calls = judge.calls.length;
+    expect(await run()).toEqual({ status: "skipped", reason: "gave_up" });
+    expect(judge.calls).toHaveLength(calls);
+
+    // Versão nova recomeça a contagem e volta a ser conferida.
+    await db.withTenant(t.tenantId, (tx) =>
+      rulesRepo.addRuleVersion(tx, noPii.id, {
+        versionId: uuidv7(),
+        title: NO_PII,
+        description: "Texto revisto.",
+        category: "compliance",
+        severity: "blocker",
+        createdBy: t.userId,
+      }),
+    );
+    expect((await reload(t, noPii.id)).consistencyFailures).toBe(0);
+    expect(await run()).toMatchObject({ status: "checked", version: 2, findings: 1 });
+  });
+
+  it("falha ao gravar o consumo depois de um erro do juiz: os dois erros sobem", async () => {
+    const t = await createTenant();
+    await createRule(t, CPF);
+    const noPii = await createRule(t, NO_PII);
+    const judge = new FakeRuleConsistencyJudge();
+    judge.failNext(refusal());
+    const broken: DbClient = {
+      ...db,
+      withTenant: (async (tenantId, fn) => {
+        // A leitura inicial passa; a gravação do consumo falha.
+        if (judge.calls.length > 0) throw new Error("banco fora");
+        return db.withTenant(tenantId, fn);
+      }) as DbClient["withTenant"],
+    };
+    const error = await checkRuleConsistency(
+      { db: broken, judge },
+      { tenantId: t.tenantId, ruleId: noPii.id },
+    ).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AggregateError);
+    const errors = (error as AggregateError).errors;
+    expect(errors[0]).toBeInstanceOf(AiOutputError);
+    expect((errors[1] as Error).message).toBe("banco fora");
+  });
+
+  it("candidata arquivada durante o julgamento: o par não vira achado", async () => {
+    const t = await createTenant();
+    const cpf = await createRule(t, CPF);
+    const noPii = await createRule(t, NO_PII);
+    const judge = new FakeRuleConsistencyJudge();
+    const original = judge.judge.bind(judge);
+    judge.judge = async (input) => {
+      const verdict = await original(input);
+      await db.withTenant(t.tenantId, (tx) =>
+        rulesRepo.setRuleStatus(tx, cpf.id, { from: "active", to: "archived" }),
+      );
+      return verdict;
+    };
+    expect(await check(t, judge, noPii.id)).toEqual({
+      status: "checked",
+      version: 1,
+      findings: 0,
+      calls: 1,
+    });
+    expect(await openFindings(t, [noPii.id, cpf.id])).toEqual([]);
+    expect((await reload(t, noPii.id)).consistencyCheckedVersion).toBe(1);
+  });
+
+  it("regra de projeto arquivado continua entre as candidatas (Q3)", async () => {
+    const t = await createTenant();
+    const pagamentos = await project(t, "Pagamentos");
+    const ofProject = await createRule(t, CPF, { scopeType: "project", scopeId: pagamentos });
+    await db.withTenant(t.tenantId, (tx) =>
+      projectsRepo.updateProject(tx, pagamentos, { archivedAt: new Date() }),
+    );
+    const subject = await createRule(t, NO_PII);
+    const judge = new FakeRuleConsistencyJudge();
+    expect(await check(t, judge, subject.id)).toMatchObject({ status: "checked", findings: 1 });
+    expect(judge.calls[0]!.candidates.map((c) => c.ruleVersionId)).toEqual([
+      ofProject.currentVersionId,
+    ]);
   });
 });
 

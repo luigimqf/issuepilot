@@ -128,9 +128,7 @@ export class RulesService {
         const field = input.scopeType !== current.scopeType ? "scopeType" : "scopeId";
         throw ApiError.validation(message, [{ field, message }]);
       }
-      if (!canEditRule(current.status)) {
-        throw ApiError.conflict("Só regras ativas podem ser editadas.");
-      }
+      if (!canEditRule(current.status)) throw ApiError.conflict(RULE_MESSAGES.notEditable);
       // Salvar sem mudança não gera versão, evento nem checagem.
       const changedFields = ruleContentChanges(current, input);
       if (changedFields.length === 0) return { rule: await this.one(tx, auth, current), job: null };
@@ -144,7 +142,7 @@ export class RulesService {
         createdBy: auth.userId,
       });
       // Deixou de estar ativa entre a leitura e a gravação (arquivada por outra pessoa).
-      if (!updated) throw ApiError.conflict("Só regras ativas podem ser editadas.");
+      if (!updated) throw ApiError.conflict(RULE_MESSAGES.notEditable);
       // O achado citava a versão anterior; se o conflito continuar, a checagem grava outro.
       await consistencyFindingsRepo.resolveFindingsForRule(tx, ruleId);
       await this.event(tx, auth, "rule.version_created", updated, { changedFields });
@@ -159,13 +157,18 @@ export class RulesService {
     const { rule, job } = await this.db.withTenant(auth.tenantId, async (tx) => {
       const current = await this.findManageable(tx, auth, ruleId);
       const status = nextStatus(current, action);
+      // Aprovar regra de repositório: trava o repositório até o commit. Se um desvínculo chegou antes, a
+      // sugerida já foi recusada e a aprovação cai no 409 de "já decidida" logo abaixo.
+      if (action === "approve" && current.scopeType === "repository" && current.scopeId) {
+        await repositoriesRepo.findRepository(tx, current.scopeId, { lock: "share" });
+      }
       const updated = await rulesRepo.setRuleStatus(tx, ruleId, {
         from: ruleDecisionSource(action),
         to: status,
         ...(action === "approve" ? { approvedBy: auth.userId } : {}),
       });
       // Outra decisão chegou antes (duas pessoas na fila de sugeridas).
-      if (!updated) throw ApiError.conflict("Esta regra já foi decidida. Atualize a lista.");
+      if (!updated) throw ApiError.conflict(RULE_MESSAGES.alreadyDecided);
       if (action === "archive") await consistencyFindingsRepo.resolveFindingsForRule(tx, ruleId);
       await this.event(
         tx,
@@ -220,7 +223,10 @@ export class RulesService {
       if (!(await projectsRepo.findProject(tx, input.scopeId))) throw ApiError.notFound();
       projectId = input.scopeId;
     } else {
-      const repository = await repositoriesRepo.findRepository(tx, input.scopeId);
+      // Trava o repositório até o commit: um desvínculo concorrente espera a regra existir e a arquiva.
+      const repository = await repositoriesRepo.findRepository(tx, input.scopeId, {
+        lock: "share",
+      });
       if (!repository || !hasAccessToProject(auth.permissions, repository.projectId)) {
         throw ApiError.notFound();
       }
@@ -292,12 +298,12 @@ const jobFor = (row: RuleView): RuleConsistencyJobData => ({
   version: row.currentVersion,
 });
 
-/** Novo status pelo ciclo do domínio; transição inválida vira o 409 do contrato. */
+/** Novo status pelo ciclo do domínio; transição inválida vira o 409 do contrato, com o texto da tela. */
 function nextStatus(row: RuleView, action: RuleDecisionAction) {
   try {
     return decideRule(row.status, action);
   } catch (error) {
-    if (error instanceof DomainError) throw ApiError.conflict(error.message);
+    if (error instanceof DomainError) throw ApiError.conflict(RULE_MESSAGES.cannotDecide[action]);
     throw error;
   }
 }

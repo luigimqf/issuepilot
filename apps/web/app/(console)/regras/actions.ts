@@ -16,7 +16,8 @@ export interface ActionFailure {
   ok: false;
   code: string;
   message: string;
-  field?: string;
+  /** Erros de validação por campo da API (`title`, `description`, `scopeId`…), um texto por campo. */
+  fields?: Record<string, string>;
 }
 export type ActionResult<T = object> = ({ ok: true } & T) | ActionFailure;
 
@@ -42,12 +43,18 @@ async function call<T>(
     if (init.method) revalidatePath(PATH);
     return { ok: true, data: result.data };
   }
-  const field = result.error.details?.[0]?.field;
+  // Todos os campos com erro (título e descrição vazios aparecem juntos); o primeiro texto de cada campo.
+  const fields: Record<string, string> = {};
+  for (const detail of result.error.details ?? []) {
+    if (detail.field && detail.message && !(detail.field in fields)) {
+      fields[detail.field] = detail.message;
+    }
+  }
   return {
     ok: false,
     code: result.error.code,
     message: result.error.message,
-    ...(field ? { field } : {}),
+    ...(Object.keys(fields).length > 0 ? { fields } : {}),
   };
 }
 
@@ -61,7 +68,10 @@ export async function updateRuleAction(
   ruleId: string,
   input: RuleFormInput,
 ): Promise<ActionResult<{ version: number }>> {
-  const result = await call<Rule>(`/rules/${ruleId}`, { method: "PATCH", body: input });
+  const result = await call<Rule>(`/rules/${encodeURIComponent(ruleId)}`, {
+    method: "PATCH",
+    body: input,
+  });
   return result.ok ? { ok: true, version: result.data.currentVersion } : result;
 }
 
@@ -69,7 +79,7 @@ export async function decideRuleAction(
   ruleId: string,
   action: RuleDecisionAction,
 ): Promise<ActionResult> {
-  const result = await call<Rule>(`/rules/${ruleId}/decision`, {
+  const result = await call<Rule>(`/rules/${encodeURIComponent(ruleId)}/decision`, {
     method: "POST",
     body: { action },
   });
@@ -80,7 +90,9 @@ export async function decideRuleAction(
 export async function listRuleVersionsAction(
   ruleId: string,
 ): Promise<ActionResult<{ data: RuleVersion[] }>> {
-  const result = await call<{ data: RuleVersion[] }>(`/rules/${ruleId}/versions`);
+  const result = await call<{ data: RuleVersion[] }>(
+    `/rules/${encodeURIComponent(ruleId)}/versions`,
+  );
   return result.ok ? { ok: true, data: result.data.data } : result;
 }
 
@@ -88,7 +100,9 @@ export async function listRuleVersionsAction(
 export async function listProjectRepositoriesAction(
   projectId: string,
 ): Promise<ActionResult<{ data: Array<{ id: string; fullName: string }> }>> {
-  const result = await call<{ data: Repository[] }>(`/projects/${projectId}/repositories`);
+  const result = await call<{ data: Repository[] }>(
+    `/projects/${encodeURIComponent(projectId)}/repositories`,
+  );
   if (!result.ok) return result;
   return { ok: true, data: result.data.data.map(({ id, fullName }) => ({ id, fullName })) };
 }

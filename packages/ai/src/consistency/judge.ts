@@ -1,6 +1,6 @@
 // Juiz de consistência regra × regra (ADR-0007; feature 005). Interface sem fornecedor: o adapter da Claude
 // API e o fake a implementam. O pacote não grava nada: devolve o consumo para quem chama gravar
-// `ai_usage_records` na mesma transação dos achados.
+// `ai_usage_records` (também quando a resposta é descartada: ver `AiOutputError.usages`).
 import type { AiUsage } from "../usage.js";
 
 /** Uma versão de regra como o juiz a vê. */
@@ -28,7 +28,11 @@ export interface RuleConsistencyConflict {
 
 export interface RuleConsistencyVerdict {
   conflicts: RuleConsistencyConflict[];
-  usage: AiUsage;
+  /**
+   * Consumo da chamada: uma entrada por modelo que respondeu (mais de uma quando a recusa do modelo pedido
+   * passa para o modelo de fallback). Vazio quando não houve chamada (sem candidatas).
+   */
+  usages: AiUsage[];
 }
 
 export interface RuleConsistencyJudge {

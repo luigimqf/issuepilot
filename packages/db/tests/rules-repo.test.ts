@@ -248,7 +248,7 @@ describe("escrita", () => {
     expect(results.filter((r) => r !== null)).toHaveLength(1);
   });
 
-  it("archiveRepositoryRules arquiva só as ativas daquele repositório", async () => {
+  it("retireRepositoryRules arquiva as ativas e recusa as sugeridas, só daquele repositório", async () => {
     const t = await createTenant();
     const projectId = await project(t, "Pagamentos");
     const web = await repository(t, projectId, `acme/web-${randomUUID().slice(0, 6)}`);
@@ -259,15 +259,17 @@ describe("escrita", () => {
     const ofProject = await createRule(t, { scopeType: "project", scopeId: projectId });
     const ofTenant = await createRule(t);
 
-    const archived = await client.withTenant(t.tenantId, (tx) =>
-      rulesRepo.archiveRepositoryRules(tx, web),
+    const { archived, rejected } = await client.withTenant(t.tenantId, (tx) =>
+      rulesRepo.retireRepositoryRules(tx, web),
     );
     expect(archived.map((r) => r.id)).toEqual([ofWeb.id]);
     expect(archived[0]).toMatchObject({ status: "archived", scopeId: web });
+    expect(rejected.map((r) => r.id)).toEqual([suggestedOfWeb.id]);
+    expect(rejected[0]).toMatchObject({ status: "rejected", scopeId: web });
 
     const status = async (id: string) =>
       (await client.withTenant(t.tenantId, (tx) => rulesRepo.findRule(tx, id)))!.status;
-    expect(await status(suggestedOfWeb.id)).toBe("suggested");
+    expect(await status(suggestedOfWeb.id)).toBe("rejected");
     expect(await status(ofPayments.id)).toBe("active");
     expect(await status(ofProject.id)).toBe("active");
     expect(await status(ofTenant.id)).toBe("active");
@@ -442,7 +444,7 @@ describe("leitura", () => {
     const gone = await repository(other, projectId, "acme/legacy");
     const rule = await createRule(other, { scopeType: "repository", scopeId: gone });
     await client.withTenant(other.tenantId, async (tx) => {
-      await rulesRepo.archiveRepositoryRules(tx, gone);
+      await rulesRepo.retireRepositoryRules(tx, gone);
       await repositoriesRepo.deleteRepository(tx, gone);
     });
     const found = await client.withTenant(other.tenantId, (tx) => rulesRepo.findRule(tx, rule.id));

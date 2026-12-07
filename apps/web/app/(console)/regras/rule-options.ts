@@ -114,6 +114,8 @@ export const RULE_TEXTS = {
     'Versão criada pela IA aparece com o autor "Sugerida pela IA"; a do comando de exemplo, com "Sistema".',
   updated: (version: number) => `Regra atualizada. Agora na versão ${version}.`,
   unchanged: "Nenhuma alteração para salvar.",
+  /** Filtro padrão (Ativas) sem resultado, com regras em outros status (aprovado em 2026-12-07). */
+  noActive: "Nenhuma regra ativa.",
   approved: "Regra aprovada.",
   rejected: "Regra recusada.",
   archived: "Regra arquivada.",

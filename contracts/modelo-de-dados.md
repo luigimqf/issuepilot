@@ -390,6 +390,7 @@ Chave de dados por tenant para envelope encryption (Q13).
 | status | rule_status | sim | |
 | current_version | int | sim | começa em 1; sobe no próprio `UPDATE` que precede a inserção da versão |
 | consistency_checked_version | int | não | última versão conferida pelo job de consistência; nulo enquanto nenhuma foi |
+| consistency_failures | int | sim | tentativas da versão atual em que a resposta do modelo veio inutilizável (recusa, corte, formato); começa em 0 e volta a 0 com versão nova, aprovação ou checagem concluída (migração `0008`) |
 | source_document_version_id | uuid | não | quando sugerida pela IA. Sem FK até `knowledge_document_versions` existir (feature 006) |
 | approved_by | uuid | não | FK `(tenant_id, approved_by)` → `users`; preenchido na aprovação de regra sugerida |
 | approved_at | timestamptz | não | |
@@ -415,7 +416,7 @@ Chave de dados por tenant para envelope encryption (Q13).
 **Ciclo:** `suggested → active | rejected`, `active → archived`; aprovar, recusar e arquivar não criam versão (`rule.approved`, `rule.rejected`, `rule.archived`).
 **Índices:** `rules (tenant_id, status)`; `rules (tenant_id, scope_type, scope_id)`.
 **Somente inserção:** `REVOKE UPDATE, DELETE ON rule_versions FROM app_user`; trigger que rejeita `UPDATE`/`DELETE`.
-**Exclusão:** regra é arquivada (`archived`); versões nunca são apagadas. Desvincular um repositório arquiva as regras ativas de escopo `repository` dele; a regra arquivada mantém o `scope_id` do repositório apagado. Regra de projeto arquivado continua valendo para os repositórios dele.
+**Exclusão:** regra é arquivada (`archived`); versões nunca são apagadas. Desvincular um repositório arquiva as regras ativas de escopo `repository` dele e recusa as sugeridas desse escopo (`rule.rejected`, `reason: repository_unlinked`), na mesma transação e com a linha do repositório travada (`FOR UPDATE`); a regra mantém o `scope_id` do repositório apagado. Criar ou aprovar regra de repositório trava a linha do repositório (`FOR SHARE`) antes de gravar: não sobra regra ativa nem sugerida de repositório apagado. Regra de projeto arquivado continua valendo para os repositórios dele.
 **Quem pode ler/escrever:** qualquer usuário do tenant lê as regras de escopo `tenant`; quem enxerga o projeto lê as regras dele e as dos repositórios dele. `rules.manage` no tenant inteiro escreve em qualquer regra; restrito a um projeto, só nas regras desse projeto e dos repositórios dele. Projeto arquivado é aceito.
 
 ### KnowledgeDocument (`knowledge_documents`), KnowledgeDocumentVersion (`knowledge_document_versions`) e KnowledgeChunk (`knowledge_chunks`)
@@ -709,8 +710,8 @@ Avisos de consistência calculados no worker (ADR-0007) e exibidos na saúde da 
 
 **Único:** `(tenant_id, kind, rule_version_ids) WHERE resolved_at IS NULL` (um achado aberto por par).
 **Regra:** recalculado quando uma regra ganha versão nova ou o `CLAUDE.md` muda (webhook de push no branch padrão).
-**Regra × regra (feature 005):** o job roda quando uma regra ativa ganha versão e quando uma sugerida é aprovada. Compara a regra só com regras ativas que podem valer juntas para um mesmo repositório: de tenant × qualquer uma; de projeto × tenant, o próprio projeto e os repositórios dele; de repositório × tenant, o projeto dele e o próprio repositório. `rules.consistency_checked_version` marca a versão conferida; um job diário reprocessa as que ficaram para trás.
-**Resolução:** quando uma das regras ganha versão ou deixa de estar ativa, os achados abertos que citam versões dela recebem `resolved_at` na mesma transação; se o conflito continuar, o job grava um achado novo com a versão nova.
+**Regra × regra (feature 005):** o job roda quando uma regra ativa ganha versão e quando uma sugerida é aprovada. Compara a regra só com regras ativas que podem valer juntas para um mesmo repositório: de tenant × qualquer uma; de projeto × tenant, o próprio projeto e os repositórios dele; de repositório × tenant, o projeto dele e o próprio repositório. `rules.consistency_checked_version` marca a versão conferida; um job diário reprocessa as que ficaram para trás. Resposta do modelo inutilizável (recusa, corte, formato) soma 1 em `rules.consistency_failures`; com 6, a versão sai da varredura diária (o worker loga o aviso) até a regra ganhar versão ou ser aprovada. O consumo de toda chamada respondida, inclusive as que falham, é gravado em `ai_usage_records` numa transação própria, antes dos achados (uma linha por modelo que respondeu, quando há fallback).
+**Resolução:** quando uma das regras ganha versão ou deixa de estar ativa, os achados abertos que citam versões dela recebem `resolved_at` na mesma transação; se o conflito continuar, o job grava um achado novo com a versão nova. O job grava os achados com as linhas das duas regras travadas (`FOR SHARE`): edição, arquivamento ou desvínculo concorrente espera o commit e então resolve o achado novo.
 
 ### WebhookDelivery (`webhook_deliveries`)
 

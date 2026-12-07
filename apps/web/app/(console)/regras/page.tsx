@@ -43,9 +43,11 @@ export default async function RulesPage({ searchParams }: { searchParams: Search
   const { permissions } = result.me;
   const filters = parseFilters(await searchParams);
 
+  // Os projetos só servem a quem gerencia regras em algum escopo (formulário e ações por regra).
+  const managesAnywhere = permissions.some((p) => p.permission === "rules.manage");
   const [listed, projects] = await Promise.all([
     apiFetch<RuleList>(`/rules?${rulesApiQuery(filters)}`),
-    visibleProjects(),
+    managesAnywhere ? visibleProjects() : Promise.resolve<Project[]>([]),
   ]);
   if (!listed.ok) throw new Error("Não foi possível carregar as regras.");
   const { data: rules, meta } = listed.data;

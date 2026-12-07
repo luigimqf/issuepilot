@@ -240,6 +240,20 @@ describe("POST /rules", () => {
       status: 400,
       body: { message: RULE_MESSAGES.noRepository },
     });
+    expect(await post(tenant, rule({ title: "ab" }))).toMatchObject({
+      status: 400,
+      body: {
+        code: "VALIDATION_ERROR",
+        details: [{ field: "title", message: RULE_MESSAGES.titleTooShort }],
+      },
+    });
+    expect(await post(tenant, rule({ scopeType: "tenant", scopeId: uuidv7() }))).toMatchObject({
+      status: 400,
+      body: {
+        code: "VALIDATION_ERROR",
+        details: [{ field: "scopeId", message: RULE_MESSAGES.tenantScopeWithTarget }],
+      },
+    });
     expect((await post(tenant, rule({ severity: "critical" }))).status).toBe(400);
     expect((await listed(tenant)).rules).toEqual([]);
     expect(t.ruleQueue.jobs.filter((job) => job.tenantId === tenant.id)).toEqual([]);
@@ -474,7 +488,7 @@ describe("PATCH /rules/{id}", () => {
     for (const id of [s.id, rejected.id, archived.id]) {
       expect(await patch(tenant, id, rule({ severity: "info" }))).toMatchObject({
         status: 409,
-        body: { code: "CONFLICT" },
+        body: { code: "CONFLICT", message: RULE_MESSAGES.notEditable },
       });
     }
   });
@@ -568,19 +582,22 @@ describe("POST /rules/{id}/decision", () => {
     expect(t.ruleQueue.forRule(noPii.id)).toHaveLength(1);
   });
 
-  it("cada ação fora do status esperado → 409 CONFLICT", async () => {
+  it("cada ação fora do status esperado → 409 CONFLICT, com o texto da ação", async () => {
     const tenant = await newTenant();
     const active = await created(tenant);
     const s = await suggested(tenant);
-    const conflict = { status: 409, body: { code: "CONFLICT" } };
-    expect(await decide(tenant, active.id, "approve")).toMatchObject(conflict);
-    expect(await decide(tenant, active.id, "reject")).toMatchObject(conflict);
-    expect(await decide(tenant, s.id, "archive")).toMatchObject(conflict);
+    const conflict = (action: "approve" | "reject" | "archive") => ({
+      status: 409,
+      body: { code: "CONFLICT", message: RULE_MESSAGES.cannotDecide[action] },
+    });
+    expect(await decide(tenant, active.id, "approve")).toMatchObject(conflict("approve"));
+    expect(await decide(tenant, active.id, "reject")).toMatchObject(conflict("reject"));
+    expect(await decide(tenant, s.id, "archive")).toMatchObject(conflict("archive"));
     await decide(tenant, active.id, "archive");
     await decide(tenant, s.id, "reject");
     for (const id of [active.id, s.id]) {
-      for (const action of ["approve", "reject", "archive"]) {
-        expect(await decide(tenant, id, action)).toMatchObject(conflict);
+      for (const action of ["approve", "reject", "archive"] as const) {
+        expect(await decide(tenant, id, action)).toMatchObject(conflict(action));
       }
     }
   });
@@ -593,6 +610,11 @@ describe("POST /rules/{id}/decision", () => {
       decide(tenant, s.id, "approve", "admin"),
     ]);
     expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    // Quem perde vê "já decidida" (corrida na gravação) ou "só sugeridas" (leu depois do commit da outra).
+    const loser = results.find((r) => r.status === 409)!;
+    expect([RULE_MESSAGES.alreadyDecided, RULE_MESSAGES.cannotDecide.approve]).toContain(
+      (loser.body as { message: string }).message,
+    );
     expect(await eventsOf(t.db, tenant.id, "rule.approved")).toHaveLength(1);
   });
 
@@ -660,7 +682,7 @@ describe("GET /rules?effectiveForRepositoryId=", () => {
       });
     expect(await query(`${crmRepo}&status=archived`)).toMatchObject({
       status: 400,
-      body: { code: "VALIDATION_ERROR" },
+      body: { code: "VALIDATION_ERROR", message: RULE_MESSAGES.effectiveOnlyActive },
     });
     expect((await query(uuidv7())).status).toBe(404);
     expect((await query(otherRepo)).status).toBe(404);

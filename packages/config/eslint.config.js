@@ -17,6 +17,12 @@ const aiSdkOnlyInAi = {
   message: "Os SDKs de IA só entram em @issue-pilot/ai; use as interfaces do pacote (ADR-0007).",
 };
 
+const aiOnlyInWorker = {
+  group: ["@issue-pilot/ai", "@issue-pilot/rules"],
+  message:
+    "A IA do servidor roda só no worker (ADR-0007): a API enfileira o job e o console chama a API; a chave da Claude API não sai do worker.",
+};
+
 const vendorsOutOfDomain = {
   group: [
     "@issue-pilot/db",
@@ -79,6 +85,15 @@ export default tseslint.config(
     ignores: ["packages/db/**", "packages/ai/**"],
     rules: {
       "no-restricted-imports": ["error", { patterns: [ormOnlyInDb, aiSdkOnlyInAi] }],
+    },
+  },
+  {
+    files: ["apps/api/**", "apps/web/**"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        { patterns: [ormOnlyInDb, aiSdkOnlyInAi, aiOnlyInWorker] },
+      ],
     },
   },
   {

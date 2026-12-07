@@ -120,27 +120,37 @@ export class RepositoriesService {
 
   async unlink(auth: UserAuth, repositoryId: string): Promise<void> {
     await this.db.withTenant(auth.tenantId, async (tx) => {
-      const repo = await repositoriesRepo.findRepository(tx, repositoryId);
+      // Trava a linha: criar ou aprovar regra deste repositório (que trava em `share`) espera o desvínculo, e
+      // o desvínculo espera quem já está gravando uma regra dele.
+      const repo = await repositoriesRepo.findRepository(tx, repositoryId, { lock: "update" });
       if (!repo) throw ApiError.notFound();
       assertProjectPermission(auth, repo.projectId, "projects.manage");
-      // O repositório é apagado e as regras dele ficam (versões são citadas por spec e auditoria): as
-      // ativas de escopo `repository` são arquivadas aqui, antes da exclusão (feature 005).
-      const archivedRules = await rulesRepo.archiveRepositoryRules(tx, repositoryId);
-      for (const rule of archivedRules) {
-        await consistencyFindingsRepo.resolveFindingsForRule(tx, rule.id);
-        await appendEvent(tx, {
-          tenantId: auth.tenantId,
-          eventType: "rule.archived",
-          actorType: "user",
-          actorId: auth.userId,
-          projectId: repo.projectId,
-          ruleVersionIds: [rule.currentVersionId],
-          payload: ruleEventPayload(rule, {
-            reason: "repository_unlinked",
-            repositoryId,
-            repositoryFullName: repo.fullName,
-          }),
-        });
+      // O repositório é apagado e as regras dele ficam (versões são citadas por spec e auditoria): as ativas de
+      // escopo `repository` são arquivadas e as sugeridas, recusadas, antes da exclusão (feature 005).
+      const retired = await rulesRepo.retireRepositoryRules(tx, repositoryId);
+      const unlinkedPayload = {
+        reason: "repository_unlinked",
+        repositoryId,
+        repositoryFullName: repo.fullName,
+      };
+      for (const [eventType, list] of [
+        ["rule.archived", retired.archived],
+        ["rule.rejected", retired.rejected],
+      ] as const) {
+        for (const rule of list) {
+          if (eventType === "rule.archived") {
+            await consistencyFindingsRepo.resolveFindingsForRule(tx, rule.id);
+          }
+          await appendEvent(tx, {
+            tenantId: auth.tenantId,
+            eventType,
+            actorType: "user",
+            actorId: auth.userId,
+            projectId: repo.projectId,
+            ruleVersionIds: [rule.currentVersionId],
+            payload: ruleEventPayload(rule, unlinkedPayload),
+          });
+        }
       }
       await repositoriesRepo.deleteRepository(tx, repositoryId);
       await appendEvent(tx, {

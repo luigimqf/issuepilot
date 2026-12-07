@@ -2,10 +2,16 @@
 // packages/domain sem fornecedor nem I/O.
 import { resolve } from "node:path";
 import { ESLint } from "eslint";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 const root = resolve(import.meta.dirname, "../../..");
 const eslint = new ESLint({ cwd: root });
+
+// A primeira análise carrega a configuração inteira (typescript-eslint, plugin do Next): leva alguns segundos e
+// estourava o limite de 5 s do primeiro teste. Carrega uma vez aqui, com folga, antes dos testes.
+beforeAll(async () => {
+  await eslint.lintText("export {};\n", { filePath: resolve(root, "apps/api/src/aquecimento.ts") });
+}, 60_000);
 
 async function restrictedImports(code: string, filePath: string): Promise<string[]> {
   const [result] = await eslint.lintText(code, { filePath: resolve(root, filePath) });

@@ -19,6 +19,29 @@ function requiredEnv(name: string): string {
 
 let client: DbClient;
 
+/**
+ * Espera até alguma conexão do banco de teste estar parada numa trava executando um comando que casa com
+ * `queryLike` (padrão do `ILIKE`). Falha depois de 10 s.
+ */
+async function waitForLockWait(queryLike: string): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    // Pelo papel da aplicação (o mesmo das conexões observadas): só assim o `pg_stat_activity` mostra o comando.
+    const rows = await client.withTenant(randomUUID(), (tx) =>
+      tx.execute(rawSql`
+        select 1 from pg_stat_activity
+        where datname = current_database() and state = 'active' and wait_event_type = 'Lock'
+          and query ilike ${queryLike}`),
+    );
+    if (rows.length > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`Nenhuma conexão esperando trava em "${queryLike}" depois de 10 s.`);
+}
+
+/** Teto de falhas usado nos testes (o worker passa `RULE_CONSISTENCY_MAX_FAILURES`). */
+const MAX_FAILURES = 6;
+
 type Tenant = { tenantId: string; userId: string };
 
 async function createTenant(): Promise<Tenant> {
@@ -186,7 +209,7 @@ describe("pendências da checagem de consistência", () => {
       });
     });
     const rows = await client.withTenant(t.tenantId, (tx) =>
-      rulesRepo.listRulesPendingConsistency(tx),
+      rulesRepo.listRulesPendingConsistency(tx, MAX_FAILURES),
     );
     expect(rows).toHaveLength(2);
     expect(rows).toContainEqual({ ruleId: pending.id, version: 1 });
@@ -212,10 +235,145 @@ describe("pendências da checagem de consistência", () => {
     await client.withTenant(allChecked.tenantId, (tx) =>
       rulesRepo.markConsistencyChecked(tx, rule.id, 1),
     );
-    const tenants = await client.listTenantsWithPendingRuleConsistency();
+    const tenants = await client.listTenantsWithPendingRuleConsistency(MAX_FAILURES);
     expect(tenants).toContain(withPending.tenantId);
     expect(tenants).not.toContain(allChecked.tenantId);
     expect(tenants.every((id) => typeof id === "string")).toBe(true);
+  });
+
+  it("recordConsistencyFailure soma falhas da versão atual; o teto tira a regra das pendências", async () => {
+    const t = await createTenant();
+    const capped = await createRule(t, "Recusada sempre");
+    const pending = await createRule(t, "Pendente");
+    const counts = await client.withTenant(t.tenantId, async (tx) => {
+      const seen: Array<number | null> = [];
+      for (let i = 0; i < MAX_FAILURES; i += 1) {
+        seen.push(await rulesRepo.recordConsistencyFailure(tx, capped.id, 1));
+      }
+      // Versão que não é a atual: nada muda.
+      seen.push(await rulesRepo.recordConsistencyFailure(tx, capped.id, 7));
+      return seen;
+    });
+    expect(counts).toEqual([1, 2, 3, 4, 5, 6, null]);
+    const rows = await client.withTenant(t.tenantId, (tx) =>
+      rulesRepo.listRulesPendingConsistency(tx, MAX_FAILURES),
+    );
+    expect(rows).toEqual([{ ruleId: pending.id, version: 1 }]);
+
+    // Tenant só com a regra no teto sai do lookup sem tenant.
+    const onlyCapped = await createTenant();
+    const rule = await createRule(onlyCapped, "Recusada sempre");
+    await client.withTenant(onlyCapped.tenantId, async (tx) => {
+      for (let i = 0; i < MAX_FAILURES; i += 1) {
+        await rulesRepo.recordConsistencyFailure(tx, rule.id, 1);
+      }
+    });
+    const tenants = await client.listTenantsWithPendingRuleConsistency(MAX_FAILURES);
+    expect(tenants).toContain(t.tenantId);
+    expect(tenants).not.toContain(onlyCapped.tenantId);
+  });
+
+  it("versão nova, aprovação e checagem concluída zeram as falhas", async () => {
+    const t = await createTenant();
+    const edited = await createRule(t, "Editada");
+    const checked = await createRule(t, "Conferida");
+    const failures = (id: string) =>
+      client.withTenant(
+        t.tenantId,
+        async (tx) => (await rulesRepo.findRule(tx, id))!.consistencyFailures,
+      );
+    await client.withTenant(t.tenantId, async (tx) => {
+      await rulesRepo.recordConsistencyFailure(tx, edited.id, 1);
+      await rulesRepo.recordConsistencyFailure(tx, checked.id, 1);
+      await rulesRepo.addRuleVersion(tx, edited.id, {
+        versionId: randomUUID(),
+        title: "Editada",
+        description: "Mudou.",
+        category: "compliance",
+        severity: "blocker",
+        createdBy: t.userId,
+      });
+      await rulesRepo.markConsistencyChecked(tx, checked.id, 1);
+    });
+    expect(await failures(edited.id)).toBe(0);
+    expect(await failures(checked.id)).toBe(0);
+
+    const suggested = await client.withTenant(t.tenantId, async (tx) => {
+      const rule = await rulesRepo.insertSuggestedRule(tx, {
+        id: randomUUID(),
+        versionId: randomUUID(),
+        tenantId: t.tenantId,
+        scopeType: "tenant",
+        scopeId: null,
+        title: "Sugerida",
+        description: "Da IA.",
+        category: "compliance",
+        severity: "info",
+        sourceDocumentVersionId: randomUUID(),
+      });
+      await rulesRepo.recordConsistencyFailure(tx, rule.id, 1);
+      await rulesRepo.setRuleStatus(tx, rule.id, {
+        from: "suggested",
+        to: "active",
+        approvedBy: t.userId,
+      });
+      return rule;
+    });
+    expect(await failures(suggested.id)).toBe(0);
+  });
+
+  it("lockRulesForShare: a edição concorrente espera o commit e resolve o achado gravado sob a trava", async () => {
+    const t = await createTenant();
+    const a = await createRule(t, "Regra A");
+    const b = await createRule(t, "Regra B");
+    let releaseWorker!: () => void;
+    const workerMayCommit = new Promise<void>((resolve) => (releaseWorker = resolve));
+    let locked!: () => void;
+    const lockTaken = new Promise<void>((resolve) => (locked = resolve));
+
+    // "Worker": trava as duas regras, grava o achado e só termina quando liberado.
+    const worker = client.withTenant(t.tenantId, async (tx) => {
+      await rulesRepo.lockRulesForShare(tx, [b.id, a.id]);
+      await consistencyFindingsRepo.insertFinding(tx, {
+        id: randomUUID(),
+        tenantId: t.tenantId,
+        kind: "rule_rule",
+        ruleVersionIds: [a.currentVersionId, b.currentVersionId],
+        explanation: "As duas se contradizem.",
+      });
+      locked();
+      await workerMayCommit;
+    });
+    await lockTaken;
+
+    // "PATCH": a versão nova espera a trava; depois do commit do worker, enxerga e resolve o achado.
+    let editDone = false;
+    const edit = client
+      .withTenant(t.tenantId, async (tx) => {
+        await rulesRepo.addRuleVersion(tx, a.id, {
+          versionId: randomUUID(),
+          title: "Regra A",
+          description: "Mudou.",
+          category: "compliance",
+          severity: "blocker",
+          createdBy: t.userId,
+        });
+        return consistencyFindingsRepo.resolveFindingsForRule(tx, a.id);
+      })
+      .finally(() => {
+        editDone = true;
+      });
+    // Espera o UPDATE da edição ficar parado na trava (em vez de um tempo fixo) e confere que não terminou.
+    await waitForLockWait('update "rules"%');
+    expect(editDone).toBe(false);
+
+    releaseWorker();
+    await worker;
+    expect(await edit).toBe(1);
+    const open = await client.withTenant(t.tenantId, (tx) =>
+      consistencyFindingsRepo.listOpenFindingsForRules(tx, [a.id, b.id]),
+    );
+    expect(open).toEqual([]);
   });
 });
 

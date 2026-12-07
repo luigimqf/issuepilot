@@ -6,7 +6,8 @@ import type {
   RuleConsistencyJudge,
   RuleConsistencyVerdict,
 } from "../consistency/judge.js";
-import { buildRuleConsistencyMessage } from "../consistency/prompt.v1.js";
+import type { AiUsage } from "../usage.js";
+import { buildRuleConsistencyMessage } from "../consistency/prompt.v2.js";
 
 export const FAKE_AI_PROVIDER = "fake";
 export const FAKE_RULE_CONSISTENCY_MODEL = "fake-rule-consistency";
@@ -34,38 +35,54 @@ function conflictBetween(a: string, b: string): string | null {
   return null;
 }
 
+/** Consumo estável, proporcional ao tamanho da mensagem (para os testes de `ai_usage_records`). */
+export function fakeUsage(input: RuleConsistencyInput, outputTokens = 0): AiUsage {
+  const { text } = buildRuleConsistencyMessage(input);
+  return {
+    provider: FAKE_AI_PROVIDER,
+    model: FAKE_RULE_CONSISTENCY_MODEL,
+    inputTokens: Math.ceil(text.length / 4),
+    outputTokens,
+  };
+}
+
 export class FakeRuleConsistencyJudge implements RuleConsistencyJudge {
   /** Entradas recebidas, na ordem das chamadas. */
   readonly calls: RuleConsistencyInput[] = [];
-  private nextFailure: Error | null = null;
+  private nextFailure: {
+    error: Error | ((input: RuleConsistencyInput) => Error);
+    successesBefore: number;
+  } | null = null;
 
-  /** O próximo julgamento falha com este erro (uma vez). */
-  failNext(error: Error): void {
-    this.nextFailure = error;
+  /**
+   * Um julgamento falha com este erro (uma vez): o próximo, ou o que vier depois de `successesBefore`
+   * julgamentos bem-sucedidos (ex. o segundo lote). Com uma função, o erro é montado com a entrada recebida
+   * (para levar o consumo em `AiOutputError.usages`, como o adapter real).
+   */
+  failNext(
+    error: Error | ((input: RuleConsistencyInput) => Error),
+    options: { successesBefore?: number } = {},
+  ): void {
+    this.nextFailure = { error, successesBefore: options.successesBefore ?? 0 };
   }
 
   async judge(input: RuleConsistencyInput): Promise<RuleConsistencyVerdict> {
     this.calls.push(input);
     if (this.nextFailure) {
-      const error = this.nextFailure;
-      this.nextFailure = null;
-      throw error;
+      if (this.nextFailure.successesBefore > 0) {
+        this.nextFailure.successesBefore -= 1;
+      } else {
+        const { error } = this.nextFailure;
+        this.nextFailure = null;
+        throw typeof error === "function" ? error(input) : error;
+      }
     }
     const conflicts: RuleConsistencyConflict[] = [];
     for (const candidate of input.candidates) {
       const explanation = conflictBetween(input.subject.title, candidate.title);
       if (explanation) conflicts.push({ ruleVersionId: candidate.ruleVersionId, explanation });
     }
-    // Consumo estável, proporcional ao tamanho da mensagem (para os testes de `ai_usage_records`).
-    const { text } = buildRuleConsistencyMessage(input);
-    return {
-      conflicts,
-      usage: {
-        provider: FAKE_AI_PROVIDER,
-        model: FAKE_RULE_CONSISTENCY_MODEL,
-        inputTokens: Math.ceil(text.length / 4),
-        outputTokens: conflicts.length * 40,
-      },
-    };
+    if (input.candidates.length === 0) return { conflicts, usages: [] };
+    return { conflicts, usages: [fakeUsage(input, conflicts.length * 40)] };
   }
 }

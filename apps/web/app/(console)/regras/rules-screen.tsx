@@ -15,7 +15,16 @@ import {
 } from "@issue-pilot/contracts";
 import { FileText, History, Plus, Scale, TriangleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useState, useTransition, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useTransition,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
 import { Alert, FieldError, inputClass, Notice, textareaClass } from "@/components/ui/form";
@@ -123,9 +132,41 @@ function Screen({
   const canCreate = canManageTenant || projects.length > 0;
   const managesSomething = canManageTenant || managedProjectNames.length > 0;
   const canManage = (rule: Rule) => manageableRuleIds.includes(rule.id);
-  const go = (next: Partial<RuleFilters>) =>
-    router.push(rulesHref({ ...filters, page: 1, ...next }));
+  // O alerta de uma ação que falhou não acompanha a navegação para outra página, filtro ou aba.
+  const navigate = (href: string) => {
+    setError(null);
+    router.push(href);
+  };
+  const go = (next: Partial<RuleFilters>) => navigate(rulesHref({ ...filters, page: 1, ...next }));
   const suggestedTab = filters.tab === "sugeridas";
+  const tabs = [
+    ["regras", "Regras"],
+    ["sugeridas", RULE_MESSAGES.suggestedTab(suggestedCount)],
+  ] as const;
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  /** Abas (WAI-ARIA): setas e Home/End levam o foco à outra aba e a abrem. */
+  const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const last = tabs.length - 1;
+    const next =
+      event.key === "ArrowRight"
+        ? index === last
+          ? 0
+          : index + 1
+        : event.key === "ArrowLeft"
+          ? index === 0
+            ? last
+            : index - 1
+          : event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? last
+              : null;
+    if (next === null) return;
+    event.preventDefault();
+    tabRefs.current[next]?.focus();
+    if (tabs[next]![0] !== filters.tab)
+      navigate(rulesHref({ ...DEFAULT_FILTERS, tab: tabs[next]![0] }));
+  };
 
   const decide = (rule: Rule, action: "approve" | "reject" | "archive") =>
     startTransition(async () => {
@@ -192,22 +233,22 @@ function Screen({
       )}
 
       <div role="tablist" aria-label="Regras" className="mb-4 flex gap-1 border-b border-border">
-        {(
-          [
-            ["regras", "Regras"],
-            ["sugeridas", RULE_MESSAGES.suggestedTab(suggestedCount)],
-          ] as const
-        ).map(([tab, label]) => {
+        {tabs.map(([tab, label], index) => {
           const selected = filters.tab === tab;
           return (
             <button
               key={tab}
+              ref={(element) => {
+                tabRefs.current[index] = element;
+              }}
               type="button"
               role="tab"
               id={`${id}-tab-${tab}`}
               aria-selected={selected}
               aria-controls={selected ? `${id}-panel` : undefined}
-              onClick={() => router.push(rulesHref({ ...DEFAULT_FILTERS, tab }))}
+              tabIndex={selected ? 0 : -1}
+              onKeyDown={(event) => onTabKeyDown(event, index)}
+              onClick={() => navigate(rulesHref({ ...DEFAULT_FILTERS, tab }))}
               className={cn(
                 "-mb-px border-b-2 border-transparent px-3 py-2 text-sm font-medium text-muted-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
                 selected && "border-primary text-foreground",
@@ -249,6 +290,7 @@ function Screen({
                           <Button
                             size="sm"
                             variant="outline"
+                            disabled={pending}
                             aria-label={`Recusar ${rule.title}`}
                             onClick={() => setConfirm({ action: "reject", rule })}
                           >
@@ -306,18 +348,19 @@ function Screen({
                 ))}
               </Filter>
             </div>
-            {rules.length === 0 ? (
+            {rules.length === 0 && isDefaultFilter(filters) ? (
+              // Filtro padrão sem resultado: há regras, mas em outros status (sem filtro para limpar).
+              <Empty title={RULE_TEXTS.noActive} />
+            ) : rules.length === 0 ? (
               <Empty title="Nenhuma regra com esses filtros.">
-                {!isDefaultFilter(filters) && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="mt-2"
-                    onClick={() => router.push(rulesHref(DEFAULT_FILTERS))}
-                  >
-                    Limpar filtros
-                  </Button>
-                )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="mt-2"
+                  onClick={() => navigate(rulesHref(DEFAULT_FILTERS))}
+                >
+                  Limpar filtros
+                </Button>
               </Empty>
             ) : (
               <ul aria-label="Regras" className={listClass}>
@@ -341,6 +384,7 @@ function Screen({
                             <Button
                               size="sm"
                               variant="ghost"
+                              disabled={pending}
                               aria-label={`Editar ${rule.title}`}
                               onClick={() => setEditor({ mode: "edit", rule })}
                             >
@@ -349,6 +393,7 @@ function Screen({
                             <Button
                               size="sm"
                               variant="ghost"
+                              disabled={pending}
                               aria-label={`Arquivar ${rule.title}`}
                               onClick={() => setConfirm({ action: "archive", rule })}
                             >
@@ -477,7 +522,7 @@ function RuleItem({
           <span className="text-xs text-muted-foreground">
             Sugerida pela IA
             {rule.approvedAt &&
-              ` · aprovada por ${rule.approvedByName ?? "usuário removido"} em ${formatDate(rule.approvedAt)}`}
+              ` · aprovada por ${rule.approvedByName ?? "Usuário removido"} em ${formatDate(rule.approvedAt)}`}
           </span>
         )}
       </div>
@@ -578,6 +623,8 @@ function EditorForm({
   const [repositories, setRepositories] = useState<Array<{ id: string; fullName: string }>>([]);
   const [errors, setErrors] = useState<FormErrors>({});
   const [failure, setFailure] = useState<string | null>(null);
+  /** Último projeto pedido: a resposta de um pedido anterior que chega depois é descartada. */
+  const requestedProject = useRef<string | null>(null);
 
   const scopeOptions = SCOPE_OPTIONS.filter(
     (option) => rule !== null || canManageTenant || option.value !== "tenant",
@@ -587,9 +634,11 @@ function EditorForm({
   function loadRepositories(nextScope: ScopeType, nextProject: string) {
     setRepositoryId("");
     setRepositories([]);
-    if (nextScope !== "repository" || !nextProject) return;
+    requestedProject.current = nextScope === "repository" && nextProject ? nextProject : null;
+    if (requestedProject.current === null) return;
     startTransition(async () => {
       const result = await listProjectRepositoriesAction(nextProject);
+      if (requestedProject.current !== nextProject) return;
       if (result.ok) setRepositories(result.data);
       else setFailure(result.message);
     });
@@ -637,16 +686,16 @@ function EditorForm({
         if (result.ok) toast(RULE_MESSAGES.created);
       }
       if (result.ok) return onClose();
-      const field =
-        result.field === "title" || result.field === "description"
-          ? result.field
-          : result.field === "scopeId"
-            ? scopeType === "repository"
-              ? "repository"
-              : "project"
-            : null;
-      setErrors(field ? { [field]: result.message } : {});
-      setFailure(field ? null : result.message);
+      // Cada campo com erro da API vai para o seu lugar no formulário; sem campo, o alerta geral.
+      const fields = result.fields ?? {};
+      const next: FormErrors = {};
+      if (fields.title) next.title = fields.title;
+      if (fields.description) next.description = fields.description;
+      if (fields.scopeId)
+        next[scopeType === "repository" ? "repository" : "project"] = fields.scopeId;
+      const placed = Object.keys(next).length > 0;
+      setErrors(next);
+      setFailure(placed ? null : result.message);
     });
   }
 

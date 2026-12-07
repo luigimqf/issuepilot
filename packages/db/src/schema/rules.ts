@@ -50,6 +50,11 @@ export const rules = pgTable(
     currentVersion: integer("current_version").notNull().default(1),
     /** Última versão conferida pelo job de consistência regra × regra. */
     consistencyCheckedVersion: integer("consistency_checked_version"),
+    /**
+     * Tentativas da versão atual com resposta do modelo inutilizável (recusa, corte, formato). No teto, a
+     * varredura diária para de reenfileirar; volta a 0 com versão nova, aprovação ou checagem concluída.
+     */
+    consistencyFailures: integer("consistency_failures").notNull().default(0),
     /** Quando sugerida pela IA. Sem FK até `knowledge_document_versions` existir (feature 006). */
     sourceDocumentVersionId: uuid("source_document_version_id"),
     approvedBy: uuid("approved_by"),

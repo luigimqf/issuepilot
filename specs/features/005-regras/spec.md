@@ -119,6 +119,12 @@ Funcionalidade: Regras
   - Os textos fora da tabela acima (rótulos, confirmações, avisos de sucesso, estados vazios) foram aprovados com o mockup e vivem em `design/telas/regras.html`; os do formulário e dos erros da API, em `RULE_MESSAGES` (`packages/contracts`).
   - Filtro de status da aba Regras: Ativas (padrão), Arquivadas, Recusadas e Todos. "Todos" traz todos os status, inclusive as sugeridas (com o selo "Sugerida" e sem ações; aprovar e recusar ficam na aba Sugeridas pela IA).
   - Descrição vazia: "Descreva a regra." (texto novo, aprovado pelo Luigi em 2026-12-06).
+  - Textos acrescentados na revisão independente, aprovados pelo Luigi em 2026-12-07 (no mockup e em `RULE_MESSAGES`): "Escolha o repositório em que a regra vale.", "O título precisa ter ao menos 3 caracteres.", os 409 "Só regras ativas podem ser editadas.", "Esta regra já foi decidida. Atualize a lista.", "Só regras sugeridas podem ser aprovadas.", "Só regras sugeridas podem ser recusadas." e "Só regras ativas podem ser arquivadas.", além de "Usuário removido", "Carregando…", o aviso de acesso restrito no plural e o nome do escopo no diálogo de edição.
+  - Respostas do Luigi em 2026-12-07 às ressalvas da segunda revisão independente:
+    - Desvínculo de repositório: além de arquivar as regras ativas de escopo `repository` dele, recusa as sugeridas desse escopo na mesma transação (evento `rule.rejected` com `reason: repository_unlinked`). Elas aparecem em Recusadas com "Repositório desvinculado", sem texto novo. Criar ou aprovar regra do repositório espera o desvínculo em andamento terminar (trava na linha do repositório).
+    - Textos de 400 da API aprovados como estão (em `RULE_MESSAGES`): "Regra de escopo tenant não leva projeto nem repositório." e "As regras efetivas de um repositório são sempre as ativas.".
+    - "Sem ações" da sugerida no filtro Todos quer dizer sem Editar, Arquivar, Aprovar e Recusar; o botão "Histórico" (só leitura) continua.
+    - Filtro padrão (Ativas) sem resultado, num tenant que tem regras em outros status: "Nenhuma regra ativa." (texto novo, no mockup).
   - Regra nova só em projeto ativo (o seletor não lista arquivados); regra de projeto arquivado continua editável.
   - O aviso de conflito aparece ao recarregar a lista (a checagem roda no worker depois do commit).
 

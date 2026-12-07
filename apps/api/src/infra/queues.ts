@@ -24,12 +24,28 @@ export interface JobQueue {
   close?(): Promise<void>;
 }
 
+/** Espera máxima pelo Redis ao enfileirar: a requisição do usuário nunca fica presa à fila. */
+export const ENQUEUE_TIMEOUT_MS = 2_000;
+
+class EnqueueTimeoutError extends Error {
+  constructor() {
+    super("Tempo esgotado ao enfileirar.");
+    this.name = "EnqueueTimeoutError";
+  }
+}
+
 export class BullRuleConsistencyQueue implements RuleConsistencyQueue {
   private readonly logger = new Logger("RuleConsistencyQueue");
   private queue: JobQueue | null = null;
 
-  /** A fila só é criada no primeiro enfileiramento: a API sobe sem Redis. */
-  constructor(private readonly createQueue: () => JobQueue) {}
+  /**
+   * A fila só é criada no primeiro enfileiramento: a API sobe sem Redis. Depois de uma falha ela é
+   * descartada e recriada no próximo (a conexão do BullMQ não se recupera de uma inicialização que falhou).
+   */
+  constructor(
+    private readonly createQueue: () => JobQueue,
+    private readonly timeoutMs: number = ENQUEUE_TIMEOUT_MS,
+  ) {}
 
   /** Fila `rules` no Redis da API, com o prefixo do ambiente (`QUEUE_PREFIX`), o mesmo do worker. */
   static forRedis(redis: Redis, prefix: string): BullRuleConsistencyQueue {
@@ -39,18 +55,35 @@ export class BullRuleConsistencyQueue implements RuleConsistencyQueue {
   }
 
   async enqueue(job: RuleConsistencyJobData): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
     try {
       this.queue ??= this.createQueue();
-      await this.queue.add(RULE_CONSISTENCY_CHECK_JOB, job, {
+      const added = this.queue.add(RULE_CONSISTENCY_CHECK_JOB, job, {
         ...RULE_CONSISTENCY_JOB_OPTIONS,
         jobId: ruleConsistencyJobId(job),
       });
+      // Se o tempo esgotar e o `add` terminar depois, o id por regra e versão evita o job repetido.
+      added.catch(() => {});
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new EnqueueTimeoutError()), this.timeoutMs);
+      });
+      await Promise.race([added, timeout]);
     } catch (error) {
+      this.discardQueue();
       // Nunca a mensagem: o erro de conexão pode trazer a URL do Redis.
       this.logger.error(
         `Falha ao enfileirar a checagem de consistência da regra ${job.ruleId} (v${job.version}): ${describeForLog(error)}`,
       );
+    } finally {
+      clearTimeout(timer);
     }
+  }
+
+  /** Solta a fila com problema sem esperar por ela; o próximo enfileiramento cria outra. */
+  private discardQueue(): void {
+    const broken = this.queue;
+    this.queue = null;
+    broken?.close?.().catch(() => {});
   }
 
   async close(): Promise<void> {

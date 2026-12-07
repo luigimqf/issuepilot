@@ -265,7 +265,12 @@ export async function addRuleVersion(
 ): Promise<RuleView | null> {
   const [updated] = await tx
     .update(rules)
-    .set({ currentVersion: sql`${rules.currentVersion} + 1`, updatedAt: sql`now()` })
+    .set({
+      currentVersion: sql`${rules.currentVersion} + 1`,
+      // A versão nova recomeça a contagem de respostas inutilizáveis do modelo.
+      consistencyFailures: 0,
+      updatedAt: sql`now()`,
+    })
     .where(and(eq(rules.id, ruleId), eq(rules.status, "active")))
     .returning({ tenantId: rules.tenantId, version: rules.currentVersion });
   if (!updated) return null;
@@ -298,6 +303,8 @@ export async function setRuleStatus(
       status: change.to,
       updatedAt: sql`now()`,
       ...(change.approvedBy ? { approvedBy: change.approvedBy, approvedAt: sql`now()` } : {}),
+      // A regra que passa a valer recomeça a contagem de respostas inutilizáveis do modelo.
+      ...(change.to === "active" ? { consistencyFailures: 0 } : {}),
     })
     .where(and(eq(rules.id, ruleId), eq(rules.status, change.from)))
     .returning({ id: rules.id });
@@ -305,31 +312,39 @@ export async function setRuleStatus(
 }
 
 /**
- * Arquiva as regras ativas de escopo `repository` de um repositório (desvínculo). Chame antes de apagar o
- * repositório, na mesma transação, para a regra devolvida ainda trazer o nome e o projeto.
+ * Desvínculo do repositório: arquiva as regras ativas de escopo `repository` dele e recusa as sugeridas desse
+ * escopo (nenhuma das duas pode passar a valer para um repositório que não existe mais). Chame com a linha do
+ * repositório travada e antes de apagá-lo, na mesma transação, para as regras devolvidas ainda trazerem o nome
+ * e o projeto.
  */
-export async function archiveRepositoryRules(tx: Tx, repositoryId: string): Promise<RuleView[]> {
+export async function retireRepositoryRules(
+  tx: Tx,
+  repositoryId: string,
+): Promise<{ archived: RuleView[]; rejected: RuleView[] }> {
+  const ofRepository = and(eq(rules.scopeType, "repository"), eq(rules.scopeId, repositoryId));
   const archived = await tx
     .update(rules)
     .set({ status: "archived", updatedAt: sql`now()` })
-    .where(
-      and(
-        eq(rules.scopeType, "repository"),
-        eq(rules.scopeId, repositoryId),
-        eq(rules.status, "active"),
-      ),
-    )
+    .where(and(ofRepository, eq(rules.status, "active")))
     .returning({ id: rules.id });
-  if (archived.length === 0) return [];
-  const rows = await selectViews(tx)
-    .where(
-      inArray(
-        rules.id,
-        archived.map((r) => r.id),
-      ),
-    )
-    .orderBy(...byTitle);
-  return rows.map(toView);
+  const rejected = await tx
+    .update(rules)
+    .set({ status: "rejected", updatedAt: sql`now()` })
+    .where(and(ofRepository, eq(rules.status, "suggested")))
+    .returning({ id: rules.id });
+  const views = async (ids: Array<{ id: string }>): Promise<RuleView[]> => {
+    if (ids.length === 0) return [];
+    const rows = await selectViews(tx)
+      .where(
+        inArray(
+          rules.id,
+          ids.map((r) => r.id),
+        ),
+      )
+      .orderBy(...byTitle);
+    return rows.map(toView);
+  };
+  return { archived: await views(archived), rejected: await views(rejected) };
 }
 
 /** Histórico da regra, da versão mais nova para a mais antiga, com o nome do autor. */
@@ -351,7 +366,7 @@ export async function markConsistencyChecked(
 ): Promise<void> {
   await tx
     .update(rules)
-    .set({ consistencyCheckedVersion: version })
+    .set({ consistencyCheckedVersion: version, consistencyFailures: 0 })
     .where(
       and(
         eq(rules.id, ruleId),
@@ -360,9 +375,30 @@ export async function markConsistencyChecked(
     );
 }
 
-/** Regras ativas cuja versão atual ainda não passou pela checagem de consistência, com essa versão. */
+/**
+ * A resposta do modelo para `version` veio inutilizável (recusa, corte, formato): soma uma falha, se a regra
+ * ainda está nessa versão. Devolve o total de falhas da versão (nulo se a regra mudou de versão).
+ */
+export async function recordConsistencyFailure(
+  tx: Tx,
+  ruleId: string,
+  version: number,
+): Promise<number | null> {
+  const [updated] = await tx
+    .update(rules)
+    .set({ consistencyFailures: sql`${rules.consistencyFailures} + 1` })
+    .where(and(eq(rules.id, ruleId), eq(rules.currentVersion, version)))
+    .returning({ failures: rules.consistencyFailures });
+  return updated?.failures ?? null;
+}
+
+/**
+ * Regras ativas cuja versão atual ainda não passou pela checagem de consistência, com essa versão. Deixa de
+ * fora as que chegaram a `maxFailures` respostas inutilizáveis do modelo.
+ */
 export async function listRulesPendingConsistency(
   tx: Tx,
+  maxFailures: number,
 ): Promise<Array<{ ruleId: string; version: number }>> {
   return tx
     .select({ ruleId: rules.id, version: rules.currentVersion })
@@ -374,7 +410,23 @@ export async function listRulesPendingConsistency(
           isNull(rules.consistencyCheckedVersion),
           lt(rules.consistencyCheckedVersion, rules.currentVersion),
         ),
+        lt(rules.consistencyFailures, maxFailures),
       ),
     )
     .orderBy(asc(rules.createdAt), asc(rules.id));
+}
+
+/**
+ * Trava as linhas das regras para leitura (`FOR SHARE`), em ordem de id, até o fim da transação. A checagem
+ * de consistência trava as duas regras antes de gravar o achado: edição, arquivamento ou desvínculo
+ * concorrente (que fazem `UPDATE` na linha) esperam o commit e então resolvem o achado novo.
+ */
+export async function lockRulesForShare(tx: Tx, ruleIds: readonly string[]): Promise<void> {
+  if (ruleIds.length === 0) return;
+  await tx
+    .select({ id: rules.id })
+    .from(rules)
+    .where(inArray(rules.id, [...new Set(ruleIds)]))
+    .orderBy(asc(rules.id))
+    .for("share");
 }

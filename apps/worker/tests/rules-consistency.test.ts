@@ -1,5 +1,5 @@
 // T22/T23: fila `rules` do worker: checagem de consistência regra × regra e varredura diária das pendentes.
-import { FakeRuleConsistencyJudge } from "@issue-pilot/ai";
+import { AiOutputError, fakeUsage, FakeRuleConsistencyJudge } from "@issue-pilot/ai";
 import {
   aiUsageRepo,
   consistencyFindingsRepo,
@@ -12,6 +12,7 @@ import {
 } from "@issue-pilot/db";
 import {
   RULE_CONSISTENCY_CHECK_JOB,
+  RULE_CONSISTENCY_MAX_FAILURES,
   RULE_CONSISTENCY_SWEEP_JOB,
   RULES_QUEUE,
   type RuleConsistencyJobData,
@@ -20,7 +21,7 @@ import type { Job } from "bullmq";
 import { uuidv7 } from "uuidv7";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createQueues, type WorkerDeps } from "../src/queues.js";
-import { sweepPendingRuleConsistency } from "../src/rules/consistency.js";
+import { errorName, sweepPendingRuleConsistency } from "../src/rules/consistency.js";
 
 const CPF = "Logs devem incluir o CPF para rastreio";
 const NO_PII = "Nunca registrar dados pessoais em logs";
@@ -172,6 +173,57 @@ describe("job rules.consistency.check", () => {
     expect(JSON.stringify(logs)).not.toContain("sk-ant-secreta");
     const rule = await db.withTenant(t.tenantId, (tx) => rulesRepo.findRule(tx, noPii.id));
     expect(rule!.consistencyCheckedVersion).toBeNull();
+  });
+
+  it("no teto de respostas inutilizáveis do modelo, loga o aviso uma vez e a versão sai das pendências", async () => {
+    const t = await createTenant();
+    await createRule(t, CPF);
+    const noPii = await createRule(t, NO_PII);
+    const { run, judge } = rulesQueue();
+    const logs = captureLogs();
+    for (let i = 0; i < RULE_CONSISTENCY_MAX_FAILURES; i += 1) {
+      judge.failNext(
+        (input) =>
+          new AiOutputError("refusal", "O modelo recusou a checagem de consistência.", [
+            fakeUsage(input),
+          ]),
+      );
+      await expect(
+        run(RULE_CONSISTENCY_CHECK_JOB, { tenantId: t.tenantId, ruleId: noPii.id, version: 1 }),
+      ).rejects.toBeInstanceOf(AiOutputError);
+    }
+    const warnings = logs.filter((l) => l.level === "warn");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatchObject({
+      message: "checagem de consistência suspensa: respostas do modelo inutilizáveis",
+      tenantId: t.tenantId,
+      ruleId: noPii.id,
+      version: 1,
+      failures: RULE_CONSISTENCY_MAX_FAILURES,
+      maxFailures: RULE_CONSISTENCY_MAX_FAILURES,
+    });
+    expect(logs.filter((l) => l.level === "error").map((l) => l.error)).toEqual(
+      Array(RULE_CONSISTENCY_MAX_FAILURES).fill("AiOutputError"),
+    );
+    const records = await db.withTenant(t.tenantId, (tx) => aiUsageRepo.listAiUsage(tx));
+    expect(records).toHaveLength(RULE_CONSISTENCY_MAX_FAILURES);
+
+    // A varredura não reenvia a versão no teto.
+    const sweep = rulesQueue();
+    await sweep.run(RULE_CONSISTENCY_SWEEP_JOB);
+    const mine = sweep.enqueued.filter((job) => job.tenantId === t.tenantId);
+    expect(mine.map((job) => job.ruleId)).not.toContain(noPii.id);
+    // A outra regra do tenant, nunca conferida, continua pendente.
+    expect(mine.map((job) => job.ruleId)).toHaveLength(1);
+  });
+
+  it("o nome de um erro agregado traz o nome de cada erro, nunca a mensagem", () => {
+    const aggregate = new AggregateError(
+      [new AiOutputError("refusal", "x"), new Error("Failed query: email@exemplo.com")],
+      "Falha na checagem de consistência e ao gravar o consumo de IA.",
+    );
+    expect(errorName(aggregate)).toBe("AggregateError(AiOutputError, Error)");
+    expect(errorName("texto")).toBe("erro");
   });
 
   it("job desconhecido na fila só loga", async () => {

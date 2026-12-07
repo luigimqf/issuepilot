@@ -16,15 +16,23 @@ export interface RuleConsistencyJobData {
 
 /**
  * Opções do job no BullMQ (objeto simples; quem enfileira é a API e a varredura do worker): 3 tentativas com
- * espera crescente. O job sai da fila ao terminar, com sucesso ou não, porque o id é por regra e versão e a
- * varredura diária precisa poder reenfileirar a mesma versão.
+ * espera crescente (1 e 2 minutos), para uma instabilidade curta da Claude API não deixar a versão pendente
+ * até a varredura do dia seguinte. O job sai da fila ao terminar, com sucesso ou não, porque o id é por regra
+ * e versão e a varredura diária precisa poder reenfileirar a mesma versão.
  */
 export const RULE_CONSISTENCY_JOB_OPTIONS = {
   attempts: 3,
-  backoff: { type: "exponential", delay: 5_000 },
+  backoff: { type: "exponential", delay: 60_000 },
   removeOnComplete: true,
   removeOnFail: true,
 } as const;
+
+/**
+ * Teto de tentativas, por versão, com resposta do modelo inutilizável (recusa, corte, saída fora do
+ * formato): no teto, a varredura diária deixa a versão de lado até a regra ganhar versão ou ser aprovada.
+ * Seis é o equivalente a duas rodadas completas do job (3 tentativas cada).
+ */
+export const RULE_CONSISTENCY_MAX_FAILURES = 6;
 
 /** Id do job: um por regra e versão (o BullMQ ignora o segundo; não aceita ":" em id próprio). */
 export function ruleConsistencyJobId(

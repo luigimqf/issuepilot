@@ -44,11 +44,25 @@ export const RULE_MESSAGES = {
   suggestedTab: (count: number) => `Sugeridas pela IA (${count})`,
   conflictWarning: (title: string, version: number) =>
     `Possível conflito com a regra ${title} (v${version}).`,
-  /** Fora da tabela de textos da spec: confirmados na aprovação do mockup. */
-  noRepository: "Escolha o repositório em que a regra vale.",
-  titleTooShort: "O título precisa ter ao menos 3 caracteres.",
+  /** Fora da tabela de textos da spec, aprovados com o mockup em 2026-12-06 (`design/telas/regras.html`). */
   noDescription: "Descreva a regra.",
   immutableScope: "O escopo de uma regra não pode ser alterado.",
+  /** Fora da tabela de textos da spec, aprovados com o mockup em 2026-12-07 (revisão independente). */
+  noRepository: "Escolha o repositório em que a regra vale.",
+  titleTooShort: "O título precisa ter ao menos 3 caracteres.",
+  /** 409 do PATCH: a regra não está (ou deixou de estar) ativa. */
+  notEditable: "Só regras ativas podem ser editadas.",
+  /** 409 da decisão: outra pessoa decidiu antes. */
+  alreadyDecided: "Esta regra já foi decidida. Atualize a lista.",
+  /** 409 da decisão: a ação não vale para o status atual. */
+  cannotDecide: {
+    approve: "Só regras sugeridas podem ser aprovadas.",
+    reject: "Só regras sugeridas podem ser recusadas.",
+    archive: "Só regras ativas podem ser arquivadas.",
+  },
+  /** 400 da API que a tela não provoca, aprovados pelo Luigi em 2026-12-07 (segunda revisão independente). */
+  tenantScopeWithTarget: "Regra de escopo tenant não leva projeto nem repositório.",
+  effectiveOnlyActive: "As regras efetivas de um repositório são sempre as ativas.",
 } as const;
 
 export const RULE_LIMITS = { titleMin: 3, title: 200, description: 10000 } as const;
@@ -141,7 +155,7 @@ export const ruleInputSchema = z
         ctx.addIssue({
           code: "custom",
           path: ["scopeId"],
-          message: "Regra de escopo tenant não leva projeto nem repositório.",
+          message: RULE_MESSAGES.tenantScopeWithTarget,
         });
       }
       return;
@@ -166,7 +180,7 @@ export const listRulesQuerySchema = pageQuerySchema
   })
   .refine((value) => !value.effectiveForRepositoryId || !value.status || value.status === "active", {
     path: ["status"],
-    message: "As regras efetivas de um repositório são sempre as ativas.",
+    message: RULE_MESSAGES.effectiveOnlyActive,
   });
 export type ListRulesQuery = z.infer<typeof listRulesQuerySchema>;
 

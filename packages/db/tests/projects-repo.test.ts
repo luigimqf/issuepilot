@@ -20,6 +20,23 @@ function requiredEnv(name: string): string {
 
 let client: DbClient;
 
+/** Espera até alguma conexão estar parada numa trava executando um comando que casa com `queryLike`. */
+async function waitForLockWait(queryLike: string): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    // Pelo papel da aplicação (o mesmo das conexões observadas): só assim o `pg_stat_activity` mostra o comando.
+    const rows = await client.withTenant(randomUUID(), (tx) =>
+      tx.execute(rawSql`
+        select 1 from pg_stat_activity
+        where datname = current_database() and state = 'active' and wait_event_type = 'Lock'
+          and query ilike ${queryLike}`),
+    );
+    if (rows.length > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`Nenhuma conexão esperando trava em "${queryLike}" depois de 10 s.`);
+}
+
 type Tenant = { tenantId: string; userId: string };
 
 async function createTenant(): Promise<Tenant> {
@@ -79,7 +96,7 @@ async function repository(
 }
 
 beforeAll(() => {
-  client = createDbClient(requiredEnv("DATABASE_URL"), { max: 3 });
+  client = createDbClient(requiredEnv("DATABASE_URL"), { max: 4 });
 });
 
 afterAll(async () => {
@@ -240,6 +257,34 @@ describe("repositoriesRepo", () => {
       await repositoriesRepo.deleteRepository(tx, repoId),
     ]);
     expect(result).toEqual([true, false]);
+  });
+
+  it("findRepository com trava: share espera o desvínculo (update) e não acha o repositório apagado", async () => {
+    const t = await createTenant();
+    const pag = await project(t, "Pagamentos");
+    const repoId = await repository(t, pag, "acme/web");
+    let release!: () => void;
+    const mayCommit = new Promise<void>((resolve) => (release = resolve));
+    let locked!: () => void;
+    const lockTaken = new Promise<void>((resolve) => (locked = resolve));
+
+    // "Desvínculo": trava a linha, apaga e só faz commit quando liberado.
+    const unlink = client.withTenant(t.tenantId, async (tx) => {
+      expect(await repositoriesRepo.findRepository(tx, repoId, { lock: "update" })).not.toBeNull();
+      await repositoriesRepo.deleteRepository(tx, repoId);
+      locked();
+      await mayCommit;
+    });
+    await lockTaken;
+
+    // "Criar regra do repositório": a leitura com trava espera o commit e então não acha a linha.
+    const reader = client.withTenant(t.tenantId, (tx) =>
+      repositoriesRepo.findRepository(tx, repoId, { lock: "share" }),
+    );
+    await waitForLockWait('select %from "repositories"%for share%');
+    release();
+    await unlink;
+    expect(await reader).toBeNull();
   });
 });
 

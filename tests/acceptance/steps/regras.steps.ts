@@ -13,6 +13,7 @@ import { Given, Then, When, type World } from "./fixtures.js";
 
 interface RuleBody {
   id: string;
+  currentVersionId: string;
   status: string;
   title: string;
   currentVersion: number;
@@ -105,6 +106,43 @@ async function activeTitles(world: World): Promise<string[]> {
   return res.body.data.map((rule) => rule.title);
 }
 
+/** Projeto com `acme/payments` vinculado (GitHub fake), para consultar as regras efetivas. */
+async function linkRepository(world: World): Promise<string> {
+  const tenant = world.meTenant!;
+  const token = adminToken(world);
+  const project = await world.call<{ id: string }>("POST", "/projects", {
+    token,
+    body: { name: "Pagamentos" },
+  });
+  expect(project.status, JSON.stringify(project.body)).toBe(201);
+  tenant.projects.Pagamentos = project.body.id;
+  expect((await world.connectIntegration(tenant, "github")).resultado).toBe("conectado");
+  const available = await world.call<{ data: Array<{ externalId: string; fullName: string }> }>(
+    "GET",
+    "/integrations/git/repositories",
+    { token },
+  );
+  const repo = available.body.data.find((r) => r.fullName === "acme/payments")!;
+  const linked = await world.call<{ id: string }>(
+    "POST",
+    `/projects/${project.body.id}/repositories`,
+    { token, body: { externalId: repo.externalId } },
+  );
+  expect(linked.status, JSON.stringify(linked.body)).toBe(201);
+  return linked.body.id;
+}
+
+/** Títulos das regras efetivas do repositório (o que o MCP `get_rules` devolve). */
+async function effectiveTitles(world: World, repositoryId: string): Promise<string[]> {
+  const res = await world.call<{ data: RuleBody[] }>(
+    "GET",
+    `/rules?effectiveForRepositoryId=${repositoryId}&pageSize=100`,
+    { token: adminToken(world) },
+  );
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  return res.body.data.map((rule) => rule.title);
+}
+
 async function ruleByTitle(world: World, title: string): Promise<RuleBody | undefined> {
   const res = await world.call<{ data: RuleBody[] }>("GET", "/rules?pageSize=100", {
     token: adminToken(world),
@@ -174,6 +212,12 @@ Then("a regra está ativa na versão {int}", async ({ world, page }, version: nu
   await expect(ruleItem(page, title).getByText(`v${version}`, { exact: true })).toBeVisible();
   const rule = await ruleByTitle(world, title);
   expect(rule).toMatchObject({ status: "active", currentVersion: version, severity: "blocker" });
+  // O passo "um evento ... é gravado" confere o evento desta regra, nesta versão, por quem a criou.
+  world.data.expectedEvent = {
+    actorType: "user",
+    ruleVersionIds: [rule!.currentVersionId],
+    payload: expect.objectContaining({ ruleId: rule!.id }),
+  };
 });
 // "um evento {string} é gravado" vem de usuarios.steps.ts.
 
@@ -384,8 +428,13 @@ When("um Admin recusa uma regra sugerida", async ({ world, page }) => {
 Then(/^ela fica "recusada" e não vale em nenhuma spec$/, async ({ world, page }) => {
   const { id, title } = currentRule(world);
   expect((await fetchRule(world, id)).status).toBe("rejected");
-  // Só regras ativas valem (as efetivas de qualquer repositório saem das ativas).
   expect(await activeTitles(world)).not.toContain(title);
+  // As regras efetivas de um repositório (o que a spec usa) trazem a regra ativa de tenant, não a recusada.
+  const repositoryId = await linkRepository(world);
+  await createRuleViaApi(world, { title: "Regra de tenant que vale" });
+  const effective = await effectiveTitles(world, repositoryId);
+  expect(effective).toContain("Regra de tenant que vale");
+  expect(effective).not.toContain(title);
   await expect(ruleItem(page, title)).toHaveCount(0);
 });
 
@@ -442,7 +491,11 @@ Then(
 
 // ── Arquivar ──
 Given("uma regra ativa", async ({ world }) => {
+  const repositoryId = await linkRepository(world);
+  world.data.repositoryId = repositoryId;
   await createRuleViaApi(world, { title: DEFAULT_TITLE });
+  // Antes de arquivar, ela vale para o repositório.
+  expect(await effectiveTitles(world, repositoryId)).toContain(DEFAULT_TITLE);
 });
 
 When("a arquivo", async ({ world, page }) => {
@@ -462,8 +515,8 @@ Then(
   async ({ world, page }) => {
     const { id, title } = currentRule(world);
     expect((await fetchRule(world, id)).status).toBe("archived");
-    // Só regras ativas valem (as efetivas de qualquer repositório saem das ativas).
     expect(await activeTitles(world)).not.toContain(title);
+    expect(await effectiveTitles(world, world.data.repositoryId as string)).not.toContain(title);
     const versions = await world.call<{ data: unknown[] }>("GET", `/rules/${id}/versions`, {
       token: adminToken(world),
     });

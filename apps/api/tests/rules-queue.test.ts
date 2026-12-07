@@ -28,7 +28,7 @@ describe("BullRuleConsistencyQueue (fila simulada)", () => {
     expect(added[0]!.opts).toMatchObject({
       jobId: `rule-consistency_${data.ruleId}_v2`,
       attempts: 3,
-      backoff: { type: "exponential" },
+      backoff: { type: "exponential", delay: 60_000 },
       removeOnComplete: true,
       removeOnFail: true,
     });
@@ -50,6 +50,47 @@ describe("BullRuleConsistencyQueue (fila simulada)", () => {
     expect(logged[0]).toContain(data.ruleId);
     expect(logged[0]).not.toContain("senha-secreta");
     expect(logged[0]).not.toContain("ECONNREFUSED");
+  });
+
+  it("Redis que não responde: a requisição não fica presa, o erro é logado e a fila é recriada depois", async () => {
+    const logged: string[] = [];
+    vi.spyOn(Logger.prototype, "error").mockImplementation((message: unknown) => {
+      logged.push(String(message));
+    });
+    const close = vi.fn(async () => {});
+    const hanging: JobQueue = { add: () => new Promise(() => {}), close };
+    const healthy: JobQueue = { add: vi.fn(async () => {}) };
+    const factory = vi.fn<() => JobQueue>().mockReturnValueOnce(hanging).mockReturnValue(healthy);
+    const queue = new BullRuleConsistencyQueue(factory, 50);
+
+    const started = Date.now();
+    await expect(queue.enqueue(job())).resolves.toBeUndefined();
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toContain("EnqueueTimeoutError");
+    expect(close).toHaveBeenCalledTimes(1);
+
+    await queue.enqueue(job());
+    expect(factory).toHaveBeenCalledTimes(2);
+    expect(healthy.add).toHaveBeenCalledTimes(1);
+  });
+
+  it("depois de uma falha ao enfileirar, a próxima tentativa usa uma fila nova", async () => {
+    vi.spyOn(Logger.prototype, "error").mockImplementation(() => {});
+    const broken: JobQueue = {
+      add: async () => {
+        throw new Error("Connection is closed.");
+      },
+    };
+    const added: unknown[] = [];
+    const healthy: JobQueue = { add: async (_name, data) => void added.push(data) };
+    const factory = vi.fn<() => JobQueue>().mockReturnValueOnce(broken).mockReturnValue(healthy);
+    const queue = new BullRuleConsistencyQueue(factory);
+    await queue.enqueue(job());
+    const data = job();
+    await queue.enqueue(data);
+    expect(factory).toHaveBeenCalledTimes(2);
+    expect(added).toEqual([data]);
   });
 
   it("a fila só é criada no primeiro enfileiramento", async () => {

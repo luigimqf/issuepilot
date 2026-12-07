@@ -104,15 +104,15 @@ async function decide(world: World, tenant: TenantFixture, ruleId: string, actio
   expect(res.status, JSON.stringify(res.body)).toBe(200);
 }
 
-/** Regra sugerida, como a feature 006 vai gravar (não há rota para isso). */
-function suggestRule(tenant: TenantFixture, title: string) {
+/** Regra sugerida, como a feature 006 vai gravar (não há rota para isso). Sem projeto, de escopo tenant. */
+function suggestRule(tenant: TenantFixture, title: string, projectId?: string) {
   return db.withTenant(tenant.id, (tx) =>
     rulesRepo.insertSuggestedRule(tx, {
       id: randomUUID(),
       versionId: randomUUID(),
       tenantId: tenant.id,
-      scopeType: "tenant",
-      scopeId: null,
+      scopeType: projectId ? "project" : "tenant",
+      scopeId: projectId ?? null,
       title,
       description: `Descrição de ${title}.`,
       category: "compliance",
@@ -217,6 +217,88 @@ test("acessibilidade: sem violações sérias na tela, nas abas e nos diálogos 
     await expectNoSeriousViolations(page, `recusar (${scheme})`);
     await page.keyboard.press("Escape");
   }
+});
+
+test("acessibilidade: arquivadas, recusadas, só leitura e Tech Lead restrito (claro e escuro)", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const world = new World(request, db, sql);
+  const { tenant } = await setup(world);
+  const archived = await createRule(world, tenant, { title: "Regra arquivada" });
+  await decide(world, tenant, archived.id, "archive");
+  const rejected = await suggestRule(tenant, "Sugerida recusada");
+  await decide(world, tenant, rejected.id, "reject");
+  await createRule(world, tenant, { title: NO_PII });
+  await createRule(world, tenant, {
+    title: "Regra do projeto",
+    scopeType: "project",
+    scopeId: tenant.projects.Pagamentos,
+  });
+  const po = await world.addPerson(tenant, "po", "po");
+  const lead = await world.addPerson(tenant, "restrito", "tech_lead", "Pagamentos");
+
+  for (const scheme of ["light", "dark"] as const) {
+    await page.addInitScript((t) => localStorage.setItem("theme", t), scheme);
+
+    await world.signIn(page, tenant.people.admin!);
+    for (const [label, status, title] of [
+      ["Arquivadas", "arquivadas", "Regra arquivada"],
+      ["Recusadas", "recusadas", "Sugerida recusada"],
+    ] as const) {
+      await page.goto(`/regras?status=${status}`);
+      await expect(page.getByLabel("Status")).toHaveValue(status);
+      await expect(item(page, title)).toBeVisible();
+      await page.mouse.move(0, 0);
+      await expectNoSeriousViolations(page, `${label} (${scheme})`);
+    }
+
+    await world.signIn(page, po);
+    await openRules(page);
+    await expect(
+      page.getByText(
+        "Você pode ver as regras, mas só Tech Lead e Admin podem criar, editar ou aprovar.",
+      ),
+    ).toBeVisible();
+    await page.mouse.move(0, 0);
+    await expectNoSeriousViolations(page, `só leitura (${scheme})`);
+
+    await world.signIn(page, lead);
+    await openRules(page);
+    await expect(
+      page.getByText(
+        "Você gerencia as regras do projeto Pagamentos e dos repositórios dele. As regras da empresa aparecem só para leitura.",
+      ),
+    ).toBeVisible();
+    await page.mouse.move(0, 0);
+    await expectNoSeriousViolations(page, `Tech Lead restrito (${scheme})`);
+  }
+});
+
+test("abas: setas, Home e End levam o foco à outra aba e a abrem", async ({ page, request }) => {
+  const world = new World(request, db, sql);
+  const { tenant } = await setup(world);
+  await world.signIn(page, tenant.people.admin!);
+
+  await openRules(page);
+  const rulesTab = page.getByRole("tab", { name: "Regras", exact: true });
+  // Só a aba ativa entra na ordem do Tab.
+  await expect(rulesTab).toHaveAttribute("tabindex", "0");
+  await expect(suggestedTab(page)).toHaveAttribute("tabindex", "-1");
+  await rulesTab.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page).toHaveURL(/aba=sugeridas/);
+  await expect(suggestedTab(page)).toHaveAttribute("aria-selected", "true");
+  await expect(suggestedTab(page)).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(rulesTab).toHaveAttribute("aria-selected", "true");
+  await expect(rulesTab).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(suggestedTab(page)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Home");
+  await expect(rulesTab).toHaveAttribute("aria-selected", "true");
+  await expect(rulesTab).toBeFocused();
 });
 
 test("menu por papel; sem a permissão, o endereço direto mostra só leitura", async ({
@@ -346,6 +428,28 @@ test("filtros de severidade, categoria e status; contagem da aba de sugeridas", 
   );
 });
 
+test('filtro padrão sem regra ativa: "Nenhuma regra ativa.", sem filtro para limpar', async ({
+  page,
+  request,
+}) => {
+  const world = new World(request, db, sql);
+  const { tenant } = await setup(world);
+  const archived = await createRule(world, tenant, { title: "Regra antiga" });
+  await decide(world, tenant, archived.id, "archive");
+  await world.signIn(page, tenant.people.admin!);
+
+  await openRules(page);
+  await expect(page.getByLabel("Status")).toHaveValue("ativas");
+  await expect(page.getByText("Nenhuma regra ativa.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Nenhuma regra cadastrada.")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Limpar filtros" })).toHaveCount(0);
+
+  await page.getByLabel("Status").selectOption({ label: "Arquivadas" });
+  await expect(
+    page.getByRole("list", { name: "Regras", exact: true }).getByRole("heading", { level: 2 }),
+  ).toHaveText(["Regra antiga"]);
+});
+
 test("paginação da lista", async ({ page, request }) => {
   const world = new World(request, db, sql);
   const { tenant } = await setup(world);
@@ -386,6 +490,8 @@ test("Tech Lead restrito a um projeto: lê as regras da empresa e gerencia só a
     scopeType: "repository",
     scopeId: repositories["acme/web"],
   });
+  await suggestRule(tenant, "Sugerida da empresa");
+  await suggestRule(tenant, "Sugerida do projeto", tenant.projects.Pagamentos);
   const lead = await world.addPerson(tenant, "lead", "tech_lead", "Pagamentos");
   await world.signIn(page, lead);
 
@@ -414,6 +520,16 @@ test("Tech Lead restrito a um projeto: lê as regras da empresa e gerencia só a
   const dialog = page.getByRole("dialog", { name: "Nova regra" });
   await expect(dialog.getByRole("radio", { name: "Toda a empresa" })).toHaveCount(0);
   await expect(dialog.getByRole("radio", { name: "Projeto" })).toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+
+  // Na fila de sugeridas, aprova e recusa só as do projeto dele.
+  await openSuggested(page);
+  await expect(item(page, "Sugerida da empresa")).toBeVisible();
+  await expect(item(page, "Sugerida da empresa").getByRole("button")).toHaveCount(0);
+  const own = item(page, "Sugerida do projeto");
+  await expect(own.getByRole("button", { name: "Aprovar Sugerida do projeto" })).toBeVisible();
+  await expect(own.getByRole("button", { name: "Recusar Sugerida do projeto" })).toBeVisible();
 });
 
 test("regra de repositório: criar pelo formulário e arquivar ao desvincular o repositório", async ({

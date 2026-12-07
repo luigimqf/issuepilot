@@ -32,12 +32,26 @@ const OTHER = rule("v-other", "Migrações precisam ser reversíveis");
 
 describe("prompt de consistência regra × regra", () => {
   it("é versionado", () => {
-    expect(RULE_CONSISTENCY_PROMPT_VERSION).toBe("v1");
+    expect(RULE_CONSISTENCY_PROMPT_VERSION).toBe("v2");
+  });
+
+  it("identifica as candidatas por chaves curtas, mapeadas para as versões", () => {
+    const { text, candidateKeys } = buildRuleConsistencyMessage({
+      subject: CPF,
+      candidates: [NO_PII, OTHER],
+    });
+    expect([...candidateKeys]).toEqual([
+      ["c1", "v-pii"],
+      ["c2", "v-other"],
+    ]);
+    expect(text).toContain('"key": "c1"');
+    // O id das versões não vai para o modelo.
+    for (const id of ["v-cpf", "v-pii", "v-other"]) expect(text).not.toContain(id);
   });
 
   it("o texto das regras vai só no bloco de dados, nunca no prompt de sistema", () => {
     const { text } = buildRuleConsistencyMessage({ subject: CPF, candidates: [NO_PII, OTHER] });
-    for (const piece of [CPF.title, CPF.description, NO_PII.title, OTHER.title, "v-pii"]) {
+    for (const piece of [CPF.title, CPF.description, NO_PII.title, OTHER.title]) {
       expect(text).toContain(piece);
       expect(RULE_CONSISTENCY_SYSTEM_PROMPT).not.toContain(piece);
     }
@@ -96,10 +110,11 @@ describe("juiz fake", () => {
   });
 
   it("devolve o consumo com provedor e modelo do fake", async () => {
-    const { usage } = await judge.judge({ subject: NO_PII, candidates: [CPF] });
-    expect(usage).toMatchObject({ provider: "fake", model: "fake-rule-consistency" });
-    expect(usage.inputTokens).toBeGreaterThan(0);
-    expect(usage.outputTokens).toBeGreaterThanOrEqual(0);
+    const { usages } = await judge.judge({ subject: NO_PII, candidates: [CPF] });
+    expect(usages).toHaveLength(1);
+    expect(usages[0]).toMatchObject({ provider: "fake", model: "fake-rule-consistency" });
+    expect(usages[0]!.inputTokens).toBeGreaterThan(0);
+    expect(usages[0]!.outputTokens).toBeGreaterThanOrEqual(0);
   });
 
   it("registra as chamadas, para os testes conferirem", async () => {
@@ -114,6 +129,18 @@ describe("juiz fake", () => {
     failing.failNext(new Error("fora do ar"));
     await expect(failing.judge({ subject: NO_PII, candidates: [CPF] })).rejects.toThrow(
       "fora do ar",
+    );
+    await expect(failing.judge({ subject: NO_PII, candidates: [CPF] })).resolves.toBeDefined();
+  });
+
+  it("falha programada depois de N julgamentos, montada com a entrada recebida", async () => {
+    const failing = new FakeRuleConsistencyJudge();
+    failing.failNext((input) => new Error(`falhou com ${input.candidates.length}`), {
+      successesBefore: 1,
+    });
+    await expect(failing.judge({ subject: NO_PII, candidates: [CPF] })).resolves.toBeDefined();
+    await expect(failing.judge({ subject: NO_PII, candidates: [CPF, OTHER] })).rejects.toThrow(
+      "falhou com 2",
     );
     await expect(failing.judge({ subject: NO_PII, candidates: [CPF] })).resolves.toBeDefined();
   });

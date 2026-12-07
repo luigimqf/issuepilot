@@ -7,7 +7,8 @@
     <!--
       Mockup da feature 005 (RF-009): tela Regras.
       Textos da tabela "Textos da interface" de specs/features/005-regras/spec.md.
-      Textos marcados com o selo "proposto" NÃO estão na spec e precisam de aprovação.
+      Textos marcados com o selo "proposto" NÃO estão na spec e precisam de aprovação. Os do selo "proposto" foram
+      aprovados com o mockup em 2026-12-06, e os acrescentados na revisão de 2026-12-07, em 2026-12-07.
       CSS base de templates-de-tarefa.html (tokens de design/tokens.json, claro e escuro).
       Use os botões do topo para alternar o estado mostrado e o tema.
     -->
@@ -333,18 +334,26 @@
       <button data-state="lista" aria-pressed="true">Lista (com conflito)</button>
       <button data-state="vazio">Sem regras</button>
       <button data-state="filtro-vazio">Filtro sem resultado</button>
+      <button data-state="ativas-vazio">Sem regras ativas</button>
       <button data-state="arquivadas">Arquivadas e recusadas</button>
       <button data-state="nova">Nova regra</button>
       <button data-state="erro-titulo">Erro: sem título</button>
       <button data-state="erro-projeto">Erro: sem projeto</button>
+      <button data-state="erro-repositorio">Erro: sem repositório</button>
+      <button data-state="erro-titulo-curto">Erro: título curto</button>
+      <button data-state="erro-editar">Erro: regra não está mais ativa</button>
       <button data-state="editar">Editar regra</button>
+      <button data-state="editar-projeto">Editar regra de projeto</button>
       <button data-state="historico">Histórico</button>
+      <button data-state="historico-carregando">Histórico carregando</button>
       <button data-state="arquivar">Arquivar</button>
       <button data-state="sugeridas">Sugeridas pela IA</button>
       <button data-state="sugeridas-vazio">Sem sugeridas</button>
       <button data-state="recusar">Recusar</button>
+      <button data-state="erro-decidida">Erro: sugerida já decidida</button>
       <button data-state="sucesso">Mensagens de sucesso</button>
       <button data-state="restrito">Tech Lead só de Pagamentos</button>
+      <button data-state="restrito-dois">Tech Lead de dois projetos</button>
       <button data-state="leitura">Só leitura (PO)</button>
       <span style="margin-left: 1rem">Tema:</span>
       <button data-theme-choice="light" aria-pressed="true">Claro</button>
@@ -386,6 +395,17 @@
         <div class="alert info" data-show="restrito">
           <svg class="icon" style="color: var(--primary)"><use href="#i-alert" /></svg>
           <div>Você gerencia as regras do projeto Pagamentos e dos repositórios dele. As regras da empresa aparecem só para leitura.<span class="proposed">proposto</span></div>
+        </div>
+        <div class="alert info" data-show="restrito-dois">
+          <svg class="icon" style="color: var(--primary)"><use href="#i-alert" /></svg>
+          <div>Você gerencia as regras dos projetos Pagamentos e CRM e dos repositórios deles. As regras da empresa aparecem só para leitura.<span class="proposed">proposto</span></div>
+        </div>
+        <div class="alert" data-show="erro-decidida" role="alert">
+          <svg class="icon" style="color: var(--danger)"><use href="#i-alert" /></svg>
+          <div>
+            Esta regra já foi decidida. Atualize a lista.<span class="proposed">proposto</span>
+            <br /><small class="subtle">Mesmo alerta quando a ação não vale para o status atual da regra: "Só regras sugeridas podem ser aprovadas.", "Só regras sugeridas podem ser recusadas." ou "Só regras ativas podem ser arquivadas."<span class="proposed">proposto</span></small>
+          </div>
         </div>
         <div class="alert info" data-show="leitura">
           <svg class="icon" style="color: var(--primary)"><use href="#i-alert" /></svg>
@@ -437,6 +457,13 @@
               <svg><use href="#i-scale" /></svg>
               <div><strong>Nenhuma regra cadastrada.</strong><span class="proposed">proposto</span></div>
               <div>Crie a primeira regra para que ela passe a valer em specs, feedbacks e merges.<span class="proposed">proposto</span></div>
+            </div>
+          </div>
+
+          <!-- Filtro padrão (Ativas) sem resultado, com regras em outros status: sem "Limpar filtros". -->
+          <div class="card" data-show="ativas-vazio">
+            <div class="empty">
+              <div><strong>Nenhuma regra ativa.</strong><span class="proposed">proposto</span></div>
             </div>
           </div>
 
@@ -652,6 +679,12 @@
         </section>
 
         <div class="mock-note">
+          <strong>Nota do mockup.</strong> Autor de versão ou aprovador cuja conta foi apagada aparece como
+          "Usuário removido<span class="proposed">proposto</span>" (ex. "Sugerida pela IA · aprovada por Usuário removido em 06/12/2026" e
+          "Usuário removido · 02/12/2026 09:10" no histórico).
+        </div>
+
+        <div class="mock-note">
           <strong>Nota do mockup.</strong> O aviso de conflito aparece alguns segundos depois de salvar, quando a checagem de consistência termina (ao recarregar a lista). Ele some quando uma das duas regras é editada ou arquivada.
         </div>
       </main>
@@ -662,10 +695,15 @@
       <div class="dialog wide tall" role="dialog" aria-modal="true" aria-labelledby="editor-title">
         <header><h2 id="editor-title">Nova regra</h2></header>
         <div class="body">
+          <div class="alert" id="editar-erro" role="alert" hidden>
+            <svg class="icon" style="color: var(--danger)"><use href="#i-alert" /></svg>
+            <div>Só regras ativas podem ser editadas.<span class="proposed">proposto</span></div>
+          </div>
           <div class="field">
             <label for="titulo">Título<span class="proposed">proposto</span></label>
             <input type="text" id="titulo" value="Nunca registrar dados pessoais em logs" maxlength="200" />
             <span class="error-text" id="titulo-error" hidden><svg class="icon"><use href="#i-alert" /></svg>Informe o título da regra.</span>
+            <span class="error-text" id="titulo-curto-error" hidden><svg class="icon"><use href="#i-alert" /></svg>O título precisa ter ao menos 3 caracteres.<span class="proposed">proposto</span></span>
           </div>
           <div class="field">
             <label for="descricao">Descrição<span class="proposed">proposto</span></label>
@@ -718,9 +756,11 @@
                   <option>acme/payments</option>
                   <option>acme/web</option>
                 </select>
-                <span class="help">Repositórios vinculados ao projeto escolhido.<span class="proposed">proposto</span></span>
+                <span class="help" id="repositorio-help">Repositórios vinculados ao projeto escolhido.<span class="proposed">proposto</span></span>
+                <span class="error-text" id="repositorio-error" hidden><svg class="icon"><use href="#i-alert" /></svg>Escolha o repositório em que a regra vale.<span class="proposed">proposto</span></span>
               </div>
             </div>
+            <p style="margin: 0 0 0.375rem" id="escopo-nome" hidden>Projeto Pagamentos<span class="proposed">proposto</span></p>
             <p class="help" id="escopo-fixo" style="margin: 0" hidden>O escopo de uma regra não pode ser alterado.<span class="proposed">proposto</span></p>
           </fieldset>
 
@@ -741,7 +781,8 @@
           <p class="subtle" style="margin: 0.25rem 0 0">Nunca registrar dados pessoais em logs</p>
         </header>
         <div class="body">
-          <ol class="versions">
+          <p class="subtle" id="historico-carregando" style="margin: 0" hidden>Carregando…<span class="proposed">proposto</span></p>
+          <ol class="versions" id="historico-versoes">
             <li>
               <div class="version-head">
                 <strong>Versão 2</strong>
@@ -766,7 +807,7 @@
               <p class="rule-desc">Logs não podem conter CPF, e-mail ou telefone.</p>
             </li>
           </ol>
-          <p class="help" style="margin: 0">Versão criada pela IA aparece com o autor "Sugerida pela IA"; a do comando de exemplo, com "Sistema".<span class="proposed">proposto</span></p>
+          <p class="help" id="historico-nota" style="margin: 0">Versão criada pela IA aparece com o autor "Sugerida pela IA"; a do comando de exemplo, com "Sistema".<span class="proposed">proposto</span></p>
         </div>
         <footer><button class="btn" data-close>Fechar<span class="proposed">proposto</span></button></footer>
       </div>
@@ -817,11 +858,22 @@
       const root = document.documentElement;
       const $ = (id) => document.getElementById(id);
       const all = (selector) => document.querySelectorAll(selector);
-      const SUGGESTED_STATES = ["sugeridas", "sugeridas-vazio", "recusar"];
-      const EDITOR_STATES = ["nova", "erro-titulo", "erro-projeto", "editar"];
+      const SUGGESTED_STATES = ["sugeridas", "sugeridas-vazio", "recusar", "erro-decidida"];
+      const EDITOR_STATES = [
+        "nova",
+        "erro-titulo",
+        "erro-titulo-curto",
+        "erro-projeto",
+        "erro-repositorio",
+        "editar",
+        "editar-projeto",
+        "erro-editar",
+      ];
+      const EDIT_STATES = ["editar", "editar-projeto", "erro-editar"];
       const PEOPLE = {
         default: ["Tiago Lima", "Tech Lead", "TL"],
         restrito: ["Tiago Lima", "Tech Lead · Pagamentos", "TL"],
+        "restrito-dois": ["Tiago Lima", "Tech Lead · Pagamentos e CRM", "TL"],
         leitura: ["Paula Moraes", "PO / PM", "PM"],
       };
       let lastTab = "regras";
@@ -834,7 +886,7 @@
 
       function setState(state) {
         all("[data-state]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.state === state)));
-        const restricted = state === "restrito";
+        const restricted = state === "restrito" || state === "restrito-dois";
         const readOnly = state === "leitura";
         const tab = SUGGESTED_STATES.includes(state) ? "sugeridas" : "regras";
         lastTab = tab;
@@ -846,7 +898,7 @@
         $("suggested-count").textContent = state === "sugeridas-vazio" ? "0" : "2";
 
         // Listas
-        const empty = state === "vazio" || state === "filtro-vazio";
+        const empty = state === "vazio" || state === "filtro-vazio" || state === "ativas-vazio";
         const archived = state === "arquivadas";
         all('[data-list="ativas"]').forEach((el) => (el.hidden = empty || archived));
         all('[data-list="arquivadas"]').forEach((el) => (el.hidden = !archived));
@@ -863,22 +915,38 @@
         all("[data-manager]").forEach((el) => (el.hidden = readOnly));
 
         // Diálogos
-        const editing = state === "editar";
+        const editing = EDIT_STATES.includes(state);
         $("editor-dialog").hidden = !EDITOR_STATES.includes(state);
-        $("history-dialog").hidden = state !== "historico";
+        const loadingHistory = state === "historico-carregando";
+        $("history-dialog").hidden = state !== "historico" && !loadingHistory;
+        $("historico-carregando").hidden = !loadingHistory;
+        $("historico-versoes").hidden = loadingHistory;
+        $("historico-nota").hidden = loadingHistory;
         $("archive-dialog").hidden = state !== "arquivar";
         $("reject-dialog").hidden = state !== "recusar";
         $("toasts").hidden = state !== "sucesso";
 
         $("editor-title").textContent = editing ? "Editar regra" : "Nova regra";
         const noTitle = state === "erro-titulo";
-        $("titulo").value = noTitle ? "" : "Nunca registrar dados pessoais em logs";
-        $("titulo").classList.toggle("invalid", noTitle);
+        const shortTitle = state === "erro-titulo-curto";
+        $("titulo").value = noTitle ? "" : shortTitle ? "Lo" : "Nunca registrar dados pessoais em logs";
+        $("titulo").classList.toggle("invalid", noTitle || shortTitle);
         $("titulo-error").hidden = !noTitle;
+        $("titulo-curto-error").hidden = !shortTitle;
         const noProject = state === "erro-projeto";
-        setScope(noProject ? "project" : "tenant");
+        const noRepository = state === "erro-repositorio";
+        const projectScope = state === "editar-projeto";
+        setScope(noProject || projectScope ? "project" : noRepository ? "repository" : "tenant");
         $("projeto").classList.toggle("invalid", noProject);
         $("projeto-error").hidden = !noProject;
+        $("repositorio").classList.toggle("invalid", noRepository);
+        $("repositorio-error").hidden = !noRepository;
+        $("repositorio-help").hidden = noRepository;
+        if (noRepository) $("projeto").selectedIndex = 1;
+        // Na edição o escopo não muda: aparece o nome do projeto ou do repositório, sem os seletores.
+        if (editing) $("escopo-alvo").hidden = true;
+        $("escopo-nome").hidden = !projectScope;
+        $("editar-erro").hidden = state !== "erro-editar";
         all('input[name="escopo"]').forEach((radio) => (radio.disabled = editing));
         $("escopo-fixo").hidden = !editing;
         $("versao-nota").hidden = !editing;

@@ -697,7 +697,8 @@ paths:
         `projects.manage` no tenant inteiro ou no projeto do repositório (sem acesso ao projeto → 404). O 409 fica
         reservado às features seguintes (ex. tarefa em andamento no repositório); na 003 ele não ocorre. As regras
         ativas de escopo `repository` daquele repositório são arquivadas na mesma transação, com um evento
-        `rule.archived` por regra (feature 005).
+        `rule.archived` por regra, e as sugeridas desse escopo são recusadas, com um evento `rule.rejected` por regra
+        (`reason: repository_unlinked`; feature 005).
       operationId: unlinkRepository
       x-permission: projects.manage
       x-feature: 003-projetos-repositorios
@@ -1299,7 +1300,7 @@ paths:
         regra `active`; qualquer outra combinação → 409. `approve` registra o aprovador (`approvedBy`, `approvedAt`),
         mantém o documento de origem, grava `rule.approved` e enfileira a checagem de consistência. `reject` grava
         `rule.rejected`. `archive` grava `rule.archived` e resolve os achados de consistência abertos da regra; as
-        versões continuam consultáveis.
+        versões continuam consultáveis. Corpo sem `action` ou com ação fora da lista → 400.
       operationId: decideRule
       x-permission: rules.manage
       x-feature: 005-regras
@@ -1320,6 +1321,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Rule" }
+        "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }

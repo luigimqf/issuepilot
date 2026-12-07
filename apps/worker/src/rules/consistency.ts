@@ -4,14 +4,22 @@
 //   (Redis fora na hora de enfileirar, ou Claude API fora nas três tentativas).
 import type { RuleConsistencyJudge } from "@issue-pilot/ai";
 import { rulesRepo, type DbClient } from "@issue-pilot/db";
-import type { RuleConsistencyJobData } from "@issue-pilot/domain";
+import { RULE_CONSISTENCY_MAX_FAILURES, type RuleConsistencyJobData } from "@issue-pilot/domain";
 import { checkRuleConsistency, type RuleConsistencyResult } from "@issue-pilot/rules";
 import { log } from "../logger.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Nunca a mensagem: erros do banco trazem parâmetros da consulta, e os do modelo podem trazer conteúdo. */
-const errorName = (error: unknown) => (error instanceof Error ? error.name : "erro");
+/**
+ * Nunca a mensagem: erros do banco trazem parâmetros da consulta, e os do modelo podem trazer conteúdo. De um
+ * `AggregateError` (falha do juiz e ao gravar o consumo), os nomes de cada um.
+ */
+export const errorName = (error: unknown): string => {
+  if (error instanceof AggregateError) {
+    return `AggregateError(${error.errors.map((inner) => errorName(inner)).join(", ")})`;
+  }
+  return error instanceof Error ? error.name : "erro";
+};
 
 /** Dados do job vêm do Redis: conferidos antes de usar. */
 function parseJob(data: unknown): RuleConsistencyJobData {
@@ -41,7 +49,15 @@ export async function processRuleConsistencyCheck(
   const job = parseJob(data);
   try {
     const result = await checkRuleConsistency(
-      { db: deps.db, judge: deps.ruleConsistency },
+      {
+        db: deps.db,
+        judge: deps.ruleConsistency,
+        onGaveUp: (info) =>
+          log("warn", "checagem de consistência suspensa: respostas do modelo inutilizáveis", {
+            ...info,
+            maxFailures: RULE_CONSISTENCY_MAX_FAILURES,
+          }),
+      },
       { tenantId: job.tenantId, ruleId: job.ruleId },
     );
     log("info", "consistência da regra conferida", {
@@ -73,14 +89,17 @@ export interface RuleConsistencySweepSummary {
 }
 
 /**
- * Reenfileira, tenant a tenant, as regras ativas com versão pendente. A lista de tenants vem de uma função
- * definer que devolve só ids. Falha num tenant não interrompe os outros.
+ * Reenfileira, tenant a tenant, as regras ativas com versão pendente, menos as que chegaram ao teto de
+ * respostas inutilizáveis do modelo. A lista de tenants vem de uma função definer que devolve só ids. Falha
+ * num tenant não interrompe os outros.
  */
 export async function sweepPendingRuleConsistency(
   deps: RuleConsistencySweepDeps,
   onError: (tenantId: string, error: unknown) => void = () => {},
 ): Promise<RuleConsistencySweepSummary> {
-  const tenantIds = await deps.db.listTenantsWithPendingRuleConsistency();
+  const tenantIds = await deps.db.listTenantsWithPendingRuleConsistency(
+    RULE_CONSISTENCY_MAX_FAILURES,
+  );
   const summary: RuleConsistencySweepSummary = {
     tenants: tenantIds.length,
     enqueued: 0,
@@ -89,7 +108,7 @@ export async function sweepPendingRuleConsistency(
   for (const tenantId of tenantIds) {
     try {
       const pending = await deps.db.withTenant(tenantId, (tx) =>
-        rulesRepo.listRulesPendingConsistency(tx),
+        rulesRepo.listRulesPendingConsistency(tx, RULE_CONSISTENCY_MAX_FAILURES),
       );
       for (const { ruleId, version } of pending) {
         await deps.enqueueRuleConsistency({ tenantId, ruleId, version });
