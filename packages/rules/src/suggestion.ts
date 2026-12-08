@@ -57,6 +57,48 @@ async function recordUsage(db: DbClient, tenantId: string, usages: readonly AiUs
   });
 }
 
+/** Menor repetição tratada como sobreposição (coincidências curtas, como "Sim.", ficam). */
+const MIN_OVERLAP_CHARS = 20;
+/** Teto da procura: a sobreposição do chunking é de ~400 caracteres (100 tokens). */
+const MAX_OVERLAP_CHARS = 1_000;
+
+/**
+ * Tamanho do começo de `next` que repete o fim de `previous`. O chunking põe a sobreposição antes de uma
+ * quebra de linha, então só os começos que terminam numa quebra são candidatos (do maior para o menor).
+ */
+function overlapLength(previous: string, next: string): number {
+  const limit = Math.min(MAX_OVERLAP_CHARS, previous.length, next.length - 1);
+  for (let end = limit; end >= MIN_OVERLAP_CHARS; end--) {
+    if (next[end] === "\n" && previous.endsWith(next.slice(0, end))) return end;
+  }
+  return 0;
+}
+
+/**
+ * Texto do documento a partir dos trechos, em ordem, sem as repetições do chunking: nos pedaços seguintes
+ * da mesma seção saem o título repetido e a sobreposição com o pedaço anterior. Assim o modelo não recebe
+ * (nem cobra) o mesmo texto duas vezes.
+ */
+export function documentTextFromChunks(
+  chunks: ReadonlyArray<{ heading: string | null; content: string }>,
+): string {
+  const parts: string[] = [];
+  let previous: { heading: string | null; content: string } | null = null;
+  for (const chunk of chunks) {
+    let text = chunk.content;
+    if (previous !== null && previous.heading === chunk.heading) {
+      if (chunk.heading !== null) {
+        const headingLine = previous.content.split("\n\n", 1)[0]!;
+        if (text.startsWith(`${headingLine}\n\n`)) text = text.slice(headingLine.length + 2);
+      }
+      text = text.slice(overlapLength(previous.content, text)).trimStart();
+    }
+    if (text !== "") parts.push(text);
+    previous = chunk;
+  }
+  return parts.join("\n\n");
+}
+
 /** A versão pode receber sugestões agora? Devolve o motivo para pular, ou nulo. */
 async function skipReason(
   tx: Tx,
@@ -102,7 +144,7 @@ export async function suggestRulesFromDocument(
     return {
       skip: null,
       docType: found!.document.docType,
-      text: chunks.map((chunk) => chunk.content).join("\n\n"),
+      text: documentTextFromChunks(chunks),
     };
   });
   if (loaded.skip !== null) return { status: "skipped", reason: loaded.skip };
@@ -128,8 +170,10 @@ export async function suggestRulesFromDocument(
   return deps.db.withTenant(tenantId, async (tx): Promise<RuleSuggestionOutcome> => {
     // Trava a versão: duas entregas do job não gravam as mesmas regras.
     await knowledgeRepo.lockVersion(tx, versionId);
-    // O documento pode ter mudado enquanto o modelo respondia (arquivado, versão nova, desvínculo).
-    const found = await knowledgeRepo.findVersion(tx, versionId);
+    // O documento pode ter mudado enquanto o modelo respondia (arquivado, versão nova, desvínculo). A trava
+    // `share` no documento fecha a corrida com o arquivamento: sem ela, um arquivamento ainda sem commit não
+    // enxergaria as sugeridas gravadas aqui e as deixaria pendentes num documento arquivado.
+    const found = await knowledgeRepo.findVersion(tx, versionId, { lockDocument: "share" });
     const skip = await skipReason(tx, found);
     if (skip) return { status: "skipped", reason: skip };
     const { document } = found!;

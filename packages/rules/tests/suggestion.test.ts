@@ -5,6 +5,7 @@ import {
   fakeSuggestionUsage,
   RULE_SUGGESTION_CATEGORIES,
   RULE_SUGGESTION_SEVERITIES,
+  type RuleSuggester,
   type SuggestedRule,
 } from "@issue-pilot/ai";
 import {
@@ -28,6 +29,7 @@ import {
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { suggestRulesFromDocument } from "../src/index.js";
+import { documentTextFromChunks } from "../src/suggestion.js";
 
 let db: DbClient;
 
@@ -126,8 +128,11 @@ async function newIndexedVersion(t: Tenant, doc: KnowledgeDocumentView, text = L
   return versionId;
 }
 
-const suggest = (t: Tenant, versionId: string, suggester = new FakeRuleSuggester()) =>
-  suggestRulesFromDocument({ db, suggester }, { tenantId: t.tenantId, versionId });
+const suggest = (
+  t: Tenant,
+  versionId: string,
+  suggester: RuleSuggester = new FakeRuleSuggester(),
+) => suggestRulesFromDocument({ db, suggester }, { tenantId: t.tenantId, versionId });
 
 const rulesOf = async (t: Tenant) =>
   (
@@ -152,6 +157,46 @@ describe("catálogos", () => {
   it("categorias e severidades do sugeridor são as do domínio", () => {
     expect([...RULE_SUGGESTION_CATEGORIES]).toEqual([...RULE_CATEGORIES]);
     expect([...RULE_SUGGESTION_SEVERITIES]).toEqual([...RULE_SEVERITIES]);
+  });
+});
+
+describe("documentTextFromChunks (texto enviado ao modelo)", () => {
+  const a = "Dados pessoais são nome, CPF, e-mail e telefone de clientes e funcionários.";
+  const b = "É proibido registrar dados pessoais em logs, inclusive em logs de depuração locais.";
+  const c = "Os logs guardam só identificadores opacos, como o id interno do cliente.";
+  // Como o chunking monta o pedaço seguinte de uma seção longa: título repetido, fim do anterior, quebra.
+  const tailOfB = b.slice(b.indexOf("inclusive"));
+
+  it("tira o título repetido e a sobreposição dos pedaços seguintes da mesma seção", () => {
+    const text = documentTextFromChunks([
+      { heading: "Logs", content: `## Logs\n\n${a}\n\n${b}` },
+      { heading: "Logs", content: `## Logs\n\n${tailOfB}\n\n${c}` },
+      { heading: "Retenção", content: "## Retenção\n\nLogs são apagados em 30 dias." },
+    ]);
+    expect(text).toBe(
+      `## Logs\n\n${a}\n\n${b}\n\n${c}\n\n## Retenção\n\nLogs são apagados em 30 dias.`,
+    );
+  });
+
+  it("PDF (sem título): só a sobreposição sai", () => {
+    expect(
+      documentTextFromChunks([
+        { heading: null, content: `${a}\n${b}` },
+        { heading: null, content: `${tailOfB}\n\n${c}` },
+      ]),
+    ).toBe(`${a}\n${b}\n\n${c}`);
+  });
+
+  it("coincidência curta e seções diferentes não são cortadas", () => {
+    expect(
+      documentTextFromChunks([
+        { heading: null, content: "Pode logar CPF? Não." },
+        { heading: null, content: "Não.\n\nNunca em produção." },
+        { heading: "Outra", content: `## Outra\n\nNunca em produção.\n\n${c}` },
+      ]),
+    ).toBe(
+      `Pode logar CPF? Não.\n\nNão.\n\nNunca em produção.\n\n## Outra\n\nNunca em produção.\n\n${c}`,
+    );
   });
 });
 
@@ -394,6 +439,36 @@ describe("suggestRulesFromDocument", () => {
     });
     expect(suggester.calls).toHaveLength(0);
     expect(await rulesOf(t)).toEqual([]);
+  });
+
+  it("arquivamento sem commit enquanto o modelo responde: a gravação espera e não deixa sugerida pendente", async () => {
+    const t = await createTenant();
+    const doc = await indexedDocument(t);
+    const fake = new FakeRuleSuggester();
+    let archiving: Promise<void> | undefined;
+    const suggester: RuleSuggester = {
+      async suggest(input) {
+        const result = await fake.suggest(input);
+        // O arquivamento (como o do service) roda enquanto o modelo "responde" e segura o commit: a
+        // gravação das sugeridas começa com ele em aberto.
+        let archived!: () => void;
+        const archivedSignal = new Promise<void>((resolve) => (archived = resolve));
+        archiving = db.withTenant(t.tenantId, async (tx) => {
+          await knowledgeRepo.archiveDocument(tx, doc.id);
+          await rulesRepo.rejectSuggestedRulesOfDocument(tx, doc.id);
+          archived();
+          // Sem a trava no documento, a gravação das sugeridas terminaria dentro deste intervalo.
+          await new Promise((resolve) => setTimeout(resolve, 300));
+        });
+        await archivedSignal;
+        return result;
+      },
+    };
+
+    const outcome = await suggest(t, doc.versions[0]!.id, suggester);
+    await archiving;
+    expect(outcome).toEqual({ status: "skipped", reason: "archived" });
+    expect((await rulesOf(t)).filter((rule) => rule.status === "suggested")).toEqual([]);
   });
 
   it("sem regra candidata, a versão é encerrada com zero regras", async () => {

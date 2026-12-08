@@ -44,6 +44,12 @@ export const KNOWLEDGE_PENDING_STALE_MS = 5 * 60_000;
 /** Versão `processing` há mais tempo que isso é retomada (o worker caiu no meio). */
 export const KNOWLEDGE_PROCESSING_STALE_MS = 15 * 60_000;
 /**
+ * Teto de vezes que o worker assume a mesma versão. O caminho normal usa até 3 (as tentativas do job). Uma
+ * versão que derruba o worker no meio fica em `processing`, e a varredura a retoma a cada 15 minutos: sem
+ * teto, ela nunca chegaria a "Falhou" e cada retomada poderia pagar os embeddings de novo.
+ */
+export const KNOWLEDGE_MAX_INGESTION_CLAIMS = 5;
+/**
  * Versão indexada sem sugestão de regras há mais tempo que isso é reenfileirada pela varredura (o
  * enfileiramento logo depois da indexação falhou). O prazo evita concorrer com o caminho normal e dá tempo
  * para a limpeza dos testes marcar o que eles deixam no banco local compartilhado com o worker do compose.

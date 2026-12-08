@@ -118,6 +118,7 @@ Textos aprovados com o mockup (Luigi, 2026-12-07), fora da tabela original:
 | Ajuda do título | É o nome que aparece nas citações. Por padrão, o nome do arquivo. |
 | Ajuda do tipo | De documentos de Compliance, Regras de negócio, Arquitetura e Guia de código a IA também sugere regras, que ficam para aprovação na tela Regras. |
 | Ajuda do escopo | A busca só usa o documento para os repositórios em que ele vale: todos, os do projeto ou só o repositório escolhido. |
+| Ajuda do repositório (escopo Repositório) | Repositórios vinculados ao projeto escolhido. |
 | Título curto | O título precisa ter ao menos 2 caracteres. |
 | Sem projeto | Escolha o projeto em que o documento vale. |
 | Sem repositório | Escolha o repositório em que o documento vale. |
@@ -141,7 +142,7 @@ Textos acrescentados na revisão independente (2026-12-08), no molde dos aprovad
 | Total com um documento | 1 documento |
 | Envio restrito a vários projetos | Você envia documentos dos projetos {projetos} e dos repositórios deles. Os documentos da empresa aparecem só para leitura. |
 | Escopo tenant com projeto ou repositório (API, 400) | Documento de escopo tenant não leva projeto nem repositório. |
-| API inalcançável no envio (console, 502) | Erro inesperado. Tente de novo em instantes. |
+| Falha inesperada no envio (console: API inalcançável, 502, ou resposta sem corpo legível) | Erro inesperado. Tente de novo em instantes. |
 
 ## Decisões registradas
 
@@ -178,6 +179,20 @@ Textos acrescentados na revisão independente (2026-12-08), no molde dos aprovad
   - falha ao gravar os trechos é passageira, como a dos embeddings: a versão volta para a fila e, na última tentativa, fica "Falhou" com o texto genérico (nunca presa em `processing`); a extração tira caracteres de controle, como o NUL que o PDF.js pode devolver;
   - a varredura só reenfileira a sugestão de regras de versão indexada há mais de 15 minutos, e não reenfileira a ingestão de documento arquivado; o worker não assume versão de documento arquivado nem gera embeddings de versão que já nasceu superada (migração `0010_knowledge_sweep_grace`);
   - a confirmação de arquivar é um `alertdialog`, quem só lê não vê a nota da atualização automática, e o aviso de envio restrito lista só os projetos ativos (em projeto arquivado não se envia documento novo; os documentos que já existem nele continuam geridos, como as regras).
+- Decisões da segunda revisão independente (2026-12-08; detalhes no Registro de `tasks.md`):
+  - arquivar × sugestão de regras: a gravação das sugeridas trava a linha do documento (`share`) antes de reler o status. Um arquivamento em andamento termina antes (e a sugestão é pulada); um que comece depois espera a gravação e recusa as sugeridas recém-criadas. Sem a trava, sugeridas podiam ficar pendentes num documento arquivado;
+  - o texto enviado à Claude API na sugestão de regras sai sem as repetições do chunking (título repetido e sobreposição entre pedaços da mesma seção);
+  - "em projeto arquivado não se envia documento novo" vale para a tela, que não oferece o projeto arquivado no envio; a API aceita, como nas regras (feature 005);
+  - limite conhecido da busca: o índice HNSW é um só para todos os tenants e o RLS filtra depois; a varredura iterativa do pgvector para em `hnsw.max_scan_tuples` (20 mil por padrão). Com dezenas de milhares de trechos de outros tenants mais próximos da consulta, um tenant pequeno pode receber menos que `limit` trechos. Medir junto do p95 de 800 ms no roteiro da T46; se aparecer, ajustar o parâmetro ou particionar o índice;
+  - custo conhecido, fora do escopo da 006: cada busca é uma chamada paga de embeddings, sem limite de frequência (pergunta em aberto na 007, que expõe a busca no plugin); não há teto de trechos por documento (um PDF de 20 MB só de texto vira milhares de trechos, uns 5 milhões de tokens de embedding na ingestão);
+  - `nextIngestionStatus`, `ingestionOutcomeSource` e `documentAppliesToRepository` saíram do domínio: nada fora dos testes os usava. O ciclo da versão é gravado por atualizações condicionais em `packages/db`, que não depende do domínio.
+- Decisões da terceira revisão independente (2026-12-08; detalhes no Registro de `tasks.md`):
+  - a varredura de segredos roda no texto inteiro, antes de dividir em trechos (e de novo em cada trecho): a sobreposição repetia o fim do trecho anterior a partir do texto cru, e a cauda de uma chave privada (sem a linha BEGIN) passava pela varredura por trecho e ia para a Voyage, o banco, a busca e a Claude API;
+  - Markdown só com títulos (nenhum trecho a indexar) fica "Falhou" com "O arquivo está vazio. Envie um arquivo com texto."; antes ficava "Indexado" sem trechos e tirava a versão anterior da busca;
+  - teto de 5 vezes que o worker assume a mesma versão (`knowledge_document_versions.ingestion_attempts`, migração `0011_knowledge_ingestion_attempts`): acima dele a versão fica "Falhou" com o texto genérico, sem ser processada de novo. Uma versão que derruba o worker no meio era retomada pela varredura a cada 15 minutos, sem fim;
+  - a resposta da Voyage com vetores de tamanho diferente do pedido conta como fora do formato; o consumo de uma resposta cobrada e inutilizável na busca também é gravado em `ai_usage_records`;
+  - a dica "Versão atual" no número da versão saiu da tela (não estava na spec nem no mockup);
+  - testes: o worker do e2e sobe sem os jobs agendados (`WORKER_SCHEDULERS=off`, só com `NODE_ENV=test`), porque as varreduras olham qualquer tenant do banco local e ele roda com fornecedores fake; a limpeza dos testes passou a respeitar outra execução em andamento.
 
 ## Perguntas em aberto
 

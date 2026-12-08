@@ -125,7 +125,11 @@ export class VoyageEmbedder implements Embedder {
     const valid =
       vectors.length === batch.length &&
       vectors.every(
-        (vector) => Array.isArray(vector) && vector.every((value) => typeof value === "number"),
+        (vector) =>
+          Array.isArray(vector) &&
+          // Tamanho diferente do pedido (modelo trocado sem `output_dimension`): o banco recusaria o trecho.
+          vector.length === this.dimensions &&
+          vector.every((value) => typeof value === "number"),
       );
     if (!valid) {
       // A resposta veio e foi cobrada: o consumo dela vai junto no erro.

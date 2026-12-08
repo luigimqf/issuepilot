@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   canManageDocumentScope,
   canReadDocumentScope,
-  documentAppliesToRepository,
   KNOWLEDGE_INGEST_JOB,
   KNOWLEDGE_INGEST_JOB_OPTIONS,
   KNOWLEDGE_INGESTION_SWEEP_JOB,
@@ -41,21 +40,6 @@ describe("ResolvedScope", () => {
     const rule: RuleScope = project(PAGAMENTOS);
     const resolved: ResolvedScope = rule;
     expect(resolved.projectId).toBe(PAGAMENTOS);
-  });
-});
-
-describe("documentAppliesToRepository (escopo da busca)", () => {
-  const payments = { id: PAYMENTS_REPO, projectId: PAGAMENTOS };
-
-  it("documento de tenant, do projeto do repositório e do próprio repositório valem", () => {
-    expect(documentAppliesToRepository(tenant, payments)).toBe(true);
-    expect(documentAppliesToRepository(project(PAGAMENTOS), payments)).toBe(true);
-    expect(documentAppliesToRepository(repository(PAYMENTS_REPO, PAGAMENTOS), payments)).toBe(true);
-  });
-
-  it("documento de outro projeto e de outro repositório não valem", () => {
-    expect(documentAppliesToRepository(project(CHECKOUT), payments)).toBe(false);
-    expect(documentAppliesToRepository(repository(WEB_REPO, PAGAMENTOS), payments)).toBe(false);
   });
 });
 

@@ -1,7 +1,7 @@
-// Base de conhecimento: catálogos e ciclo da ingestão (RF-010; spec 006). Sem I/O, sem fornecedor.
+// Base de conhecimento: catálogos e motivos de falha da ingestão (RF-010; spec 006). Sem I/O, sem fornecedor.
+// O ciclo da versão (`pending → processing → indexed | failed`, com a volta a `pending` na falha passageira)
+// é gravado por atualizações condicionais em `packages/db` (`repositories/knowledge.ts`), que não depende do domínio.
 // `knowledge_documents` guarda o documento; cada arquivo enviado é uma `knowledge_document_versions`.
-import { DomainError } from "../errors.js";
-
 export const KNOWLEDGE_DOC_TYPES = [
   "compliance",
   "business_rules",
@@ -49,40 +49,6 @@ export function suggestsRules(docType: KnowledgeDocType): boolean {
 
 /** Teto de regras sugeridas por versão de documento (spec 006, Q6). */
 export const RULE_SUGGESTIONS_PER_VERSION = 10;
-
-/** O que acontece com a versão na ingestão: o worker começa, termina bem ou falha. */
-export type IngestionOutcome = "start" | "succeed" | "fail";
-
-const TRANSITIONS: Readonly<
-  Record<IngestionOutcome, { from: IngestionStatus; to: IngestionStatus }>
-> = {
-  start: { from: "pending", to: "processing" },
-  succeed: { from: "processing", to: "indexed" },
-  fail: { from: "processing", to: "failed" },
-};
-
-/**
- * Ciclo da versão do documento (specs/glossario.md): `pending → processing → indexed | failed`. Devolve o
- * novo status; qualquer outra combinação é recusada com `INVALID_TRANSITION`.
- */
-export function nextIngestionStatus(
-  status: IngestionStatus,
-  outcome: IngestionOutcome,
-): IngestionStatus {
-  const transition = TRANSITIONS[outcome];
-  if (status !== transition.from) {
-    throw new DomainError(
-      "INVALID_TRANSITION",
-      `A versão do documento está "${INGESTION_STATUS_LABELS[status]}" e não pode passar para "${INGESTION_STATUS_LABELS[transition.to]}".`,
-    );
-  }
-  return transition.to;
-}
-
-/** Status de partida que o resultado exige (para a gravação condicional no banco). */
-export function ingestionOutcomeSource(outcome: IngestionOutcome): IngestionStatus {
-  return TRANSITIONS[outcome].from;
-}
 
 /**
  * Motivo exibido quando a ingestão falha (`ingestion_error`). Só `noText` está na tabela de textos da spec;

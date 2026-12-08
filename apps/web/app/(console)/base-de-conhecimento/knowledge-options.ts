@@ -5,6 +5,7 @@ import {
   KNOWLEDGE_DOC_TYPES,
   KNOWLEDGE_MAX_FILE_BYTES,
   KNOWLEDGE_MESSAGES,
+  type ApiErrorBody,
   type IngestionStatus,
   type KnowledgeDocType,
   type KnowledgeDocument,
@@ -173,4 +174,35 @@ export const KNOWLEDGE_TEXTS = {
   uploaded: "Documento enviado. A indexação começa em instantes.",
   versionUploaded: "Nova versão enviada.",
   archived: "Documento arquivado.",
+  /** Envio sem resposta legível da API ou sem rede (spec, tabela da revisão independente). */
+  uploadFailed: "Erro inesperado. Tente de novo em instantes.",
 } as const;
+
+export type SendResult = { ok: true } | { ok: false; status: number; error: ApiErrorBody };
+
+/**
+ * Envia o multipart ao Route Handler do console, que repassa à API com a sessão do usuário: documento novo
+ * ou, com `documentId`, nova versão. O erro da API volta como veio; sem resposta legível ou sem rede, o
+ * texto da falha inesperada.
+ */
+export async function sendKnowledgeFile(
+  form: FormData,
+  documentId?: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<SendResult> {
+  const unexpected: ApiErrorBody = {
+    code: "INTERNAL_ERROR",
+    message: KNOWLEDGE_TEXTS.uploadFailed,
+  };
+  try {
+    const response = await fetchFn(
+      documentId ? `${UPLOAD_PATH}?documentId=${encodeURIComponent(documentId)}` : UPLOAD_PATH,
+      { method: "POST", body: form },
+    );
+    if (response.ok) return { ok: true };
+    const body = (await response.json().catch(() => null)) as ApiErrorBody | null;
+    return { ok: false, status: response.status, error: body?.message ? body : unexpected };
+  } catch {
+    return { ok: false, status: 0, error: unexpected };
+  }
+}

@@ -7,7 +7,6 @@ import {
   KNOWLEDGE_DOC_TYPES,
   KNOWLEDGE_LIMITS,
   KNOWLEDGE_MESSAGES,
-  type ApiErrorBody,
   type IngestionStatus,
   type KnowledgeDocType,
   type KnowledgeDocument,
@@ -47,8 +46,8 @@ import {
   REFRESH_INTERVAL_MS,
   restrictedNotice,
   scopeLabel,
+  sendKnowledgeFile,
   TENANT_SCOPE_FILTER,
-  UPLOAD_PATH,
   type KnowledgeFilters,
 } from "./knowledge-options";
 
@@ -107,24 +106,6 @@ export function KnowledgeScreen(props: Props) {
 const currentVersionOf = (document: KnowledgeDocument): KnowledgeDocumentVersion =>
   document.versions.find((version) => version.version === document.currentVersion) ??
   document.versions[0]!;
-
-type SendResult = { ok: true } | { ok: false; status: number; error: ApiErrorBody };
-
-/** Envia o multipart ao Route Handler do console, que repassa à API com a sessão do usuário. */
-async function sendFile(form: FormData, documentId?: string): Promise<SendResult> {
-  const unexpected: ApiErrorBody = { code: "INTERNAL_ERROR", message: "Erro inesperado." };
-  try {
-    const response = await fetch(
-      documentId ? `${UPLOAD_PATH}?documentId=${encodeURIComponent(documentId)}` : UPLOAD_PATH,
-      { method: "POST", body: form },
-    );
-    if (response.ok) return { ok: true };
-    const body = (await response.json().catch(() => null)) as ApiErrorBody | null;
-    return { ok: false, status: response.status, error: body?.message ? body : unexpected };
-  } catch {
-    return { ok: false, status: 0, error: unexpected };
-  }
-}
 
 function Screen({
   filters,
@@ -469,9 +450,7 @@ function DocumentItem({ document, actions }: { document: KnowledgeDocument; acti
       <div className="flex flex-wrap items-center gap-2">
         <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         <h2 className="text-sm font-semibold [overflow-wrap:anywhere]">{document.title}</h2>
-        <span title="Versão atual" className={versionClass}>
-          v{document.currentVersion}
-        </span>
+        <span className={versionClass}>v{document.currentVersion}</span>
         <StatusTag status={current.ingestionStatus} />
         {actions && (
           <div className="flex w-full flex-wrap gap-1 sm:ml-auto sm:w-auto">{actions}</div>
@@ -615,7 +594,7 @@ function UploadForm({
     }
     form.set("file", file);
     setSending(true);
-    const result = await sendFile(form);
+    const result = await sendKnowledgeFile(form);
     setSending(false);
     if (result.ok) {
       toast(KNOWLEDGE_TEXTS.uploaded);
@@ -871,7 +850,7 @@ function NewVersionForm({
     const form = new FormData();
     form.set("file", file);
     setSending(true);
-    const result = await sendFile(form, document.id);
+    const result = await sendKnowledgeFile(form, document.id);
     setSending(false);
     if (result.ok) {
       toast(KNOWLEDGE_TEXTS.versionUploaded);

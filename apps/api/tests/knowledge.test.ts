@@ -732,4 +732,17 @@ describe("POST /knowledge/search", () => {
       message: KNOWLEDGE_MESSAGES.searchUnavailable,
     });
   });
+
+  it("503 com resposta cobrada fora do formato: o consumo do embedding é gravado mesmo assim", async () => {
+    const tenant = await newTenant();
+    t.knowledge.embedder.failNext(
+      new EmbeddingsUnavailableError("fora do formato", [
+        { provider: "fake", model: "fake-embeddings", inputTokens: 9, outputTokens: 0 },
+      ]),
+    );
+    const res = await search(tenant, { query: "posso logar CPF?" });
+    expect(res.status).toBe(503);
+    const records = await t.db.withTenant(tenant.id, (tx) => aiUsageRepo.listAiUsage(tx));
+    expect(records.map((r) => [r.operation, r.inputTokens])).toEqual([["embedding", 9]]);
+  });
 });

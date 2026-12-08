@@ -91,6 +91,8 @@ export const knowledgeDocumentVersions = pgTable(
     ingestionStatus: ingestionStatusEnum("ingestion_status").notNull().default("pending"),
     /** Motivo exibido quando a versão fica `failed`. */
     ingestionError: text("ingestion_error"),
+    /** Quantas vezes o worker assumiu a versão; acima do teto do domínio ela fica `failed` (migração 0011). */
+    ingestionAttempts: integer("ingestion_attempts").notNull().default(0),
     /** Quando o job de sugestão de regras terminou para a versão, com ou sem regras. */
     rulesSuggestedAt: timestamp("rules_suggested_at", { withTimezone: true }),
     uploadedBy: uuid("uploaded_by").notNull(),

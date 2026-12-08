@@ -338,16 +338,28 @@ export interface KnowledgeVersionWithDocument {
   version: KnowledgeDocumentVersionRow;
 }
 
-/** A versão com o documento dela (projeto resolvido), ou nulo. */
+/**
+ * A versão com o documento dela (projeto resolvido), ou nulo. `lockDocument: "share"` trava a linha do
+ * documento até o fim da transação antes de lê-la: um arquivamento em andamento termina antes (e a leitura
+ * já o enxerga), e um que comece depois espera esta transação.
+ */
 export async function findVersion(
   tx: Tx,
   versionId: string,
+  options: { lockDocument?: "share" } = {},
 ): Promise<KnowledgeVersionWithDocument | null> {
   const [version] = await tx
     .select()
     .from(knowledgeDocumentVersions)
     .where(eq(knowledgeDocumentVersions.id, versionId));
   if (!version) return null;
+  if (options.lockDocument) {
+    await tx
+      .select({ id: knowledgeDocuments.id })
+      .from(knowledgeDocuments)
+      .where(eq(knowledgeDocuments.id, version.documentId))
+      .for(options.lockDocument);
+  }
   const [row] = await selectDocuments(tx).where(eq(knowledgeDocuments.id, version.documentId));
   if (!row) return null;
   return { document: { ...row.document, projectId: row.projectId }, version };
@@ -357,6 +369,7 @@ export async function findVersion(
  * O worker assume a versão: `pending → processing`. Uma versão já em `processing` só é retomada se está
  * parada desde antes de `processingStaleBefore` (o worker caiu no meio). Devolve nulo se outra entrega do
  * job já a assumiu, se ela já terminou ou se o documento foi arquivado (não vale gastar embeddings com ele).
+ * Cada vez que a versão é assumida soma 1 em `ingestion_attempts`: quem chama encerra a versão acima do teto.
  */
 export async function claimVersionForIngestion(
   tx: Tx,
@@ -365,7 +378,12 @@ export async function claimVersionForIngestion(
 ): Promise<KnowledgeVersionWithDocument | null> {
   const updated = await tx
     .update(knowledgeDocumentVersions)
-    .set({ ingestionStatus: "processing", ingestionError: null, updatedAt: sql`now()` })
+    .set({
+      ingestionStatus: "processing",
+      ingestionError: null,
+      ingestionAttempts: sql`${knowledgeDocumentVersions.ingestionAttempts} + 1`,
+      updatedAt: sql`now()`,
+    })
     .where(
       and(
         eq(knowledgeDocumentVersions.id, versionId),

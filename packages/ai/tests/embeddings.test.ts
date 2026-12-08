@@ -24,13 +24,20 @@ function fakeFetch(respond: (call: FetchCall) => Response | Promise<Response>): 
   return { fetch: fetchFn, calls };
 }
 
-const ok = (inputs: unknown[], totalTokens: number) =>
+/** Vetor do tamanho pedido: o índice, 0,5 e zeros. */
+const vector = (index: number, dimensions: number) => [
+  index,
+  0.5,
+  ...Array.from({ length: dimensions - 2 }, () => 0),
+];
+
+const ok = (inputs: unknown[], totalTokens: number, dimensions = 1024) =>
   new Response(
     JSON.stringify({
       object: "list",
       // Fora de ordem de propósito: o adapter ordena por `index`.
       data: inputs
-        .map((_, index) => ({ object: "embedding", embedding: [index, 0.5], index }))
+        .map((_, index) => ({ object: "embedding", embedding: vector(index, dimensions), index }))
         .reverse(),
       model: "voyage-3.5",
       usage: { total_tokens: totalTokens },
@@ -66,17 +73,14 @@ describe("VoyageEmbedder", () => {
       input_type: "document",
       output_dimension: 1024,
     });
-    expect(result.embeddings).toEqual([
-      [0, 0.5],
-      [1, 0.5],
-    ]);
+    expect(result.embeddings).toEqual([vector(0, 1024), vector(1, 1024)]);
     expect(result.usages).toEqual([
       { provider: "voyage", model: "voyage-3.5", inputTokens: 42, outputTokens: 0 },
     ]);
   });
 
   it("consulta usa input_type query; modelo e dimensões vêm das opções", async () => {
-    const { fetch, calls } = fakeFetch((call) => ok(call.body.input as unknown[], 3));
+    const { fetch, calls } = fakeFetch((call) => ok(call.body.input as unknown[], 3, 512));
     const embedder = new VoyageEmbedder({ apiKey: "k", model: "voyage-4", dimensions: 512, fetch });
     await embedder.embed(["posso logar CPF?"], "query");
     expect(calls[0]!.body).toMatchObject({
@@ -160,6 +164,16 @@ describe("VoyageEmbedder", () => {
       .embed(["a", "b"], "document")
       .catch((e) => e);
     expect(error).toBeInstanceOf(EmbeddingsUnavailableError);
+
+    // Vetores do tamanho errado (o banco recusaria o trecho): a resposta foi cobrada, o consumo vai no erro.
+    const short = fakeFetch((call) => ok(call.body.input as unknown[], 7, 512));
+    const wrongSize = await new VoyageEmbedder({ apiKey: "k", fetch: short.fetch })
+      .embed(["a"], "document")
+      .catch((e) => e);
+    expect(wrongSize).toBeInstanceOf(EmbeddingsUnavailableError);
+    expect(wrongSize.usages).toEqual([
+      { provider: "voyage", model: "voyage-3.5", inputTokens: 7, outputTokens: 0 },
+    ]);
   });
 
   it("sem chave, falha no primeiro uso com mensagem clara", async () => {

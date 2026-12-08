@@ -9,6 +9,8 @@ import {
 } from "@issue-pilot/contracts";
 import { apiBaseUrl } from "@/lib/env";
 import { getSessionToken } from "@/lib/session";
+// API inalcançável: o mesmo texto do erro inesperado da API (INTERNAL_ERROR).
+import { KNOWLEDGE_TEXTS } from "../knowledge-options";
 
 /** Folga para os campos de texto e as bordas do multipart, além do arquivo. */
 const MAX_BODY_BYTES = KNOWLEDGE_MAX_FILE_BYTES + 1024 * 1024;
@@ -16,9 +18,6 @@ const MAX_BODY_BYTES = KNOWLEDGE_MAX_FILE_BYTES + 1024 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const failure = (status: number, error: ApiErrorBody) => Response.json(error, { status });
-
-/** API inalcançável: o mesmo texto do erro inesperado da API (INTERNAL_ERROR). */
-const UPLOAD_FAILED_MESSAGE = "Erro inesperado. Tente de novo em instantes.";
 
 /** Como nas server actions do Next: pedido de outra origem não usa a sessão do usuário. */
 function sameOrigin(request: Request): boolean {
@@ -76,6 +75,6 @@ export async function POST(request: Request): Promise<Response> {
     // API fora do ar ou conexão cortada no meio do envio. Só o tipo do erro no log: a mensagem do `fetch`
     // pode trazer o endereço interno da API.
     console.error(`Envio à base de conhecimento falhou: ${(error as Error)?.name ?? "erro"}`);
-    return failure(502, { code: "INTERNAL_ERROR", message: UPLOAD_FAILED_MESSAGE });
+    return failure(502, { code: "INTERNAL_ERROR", message: KNOWLEDGE_TEXTS.uploadFailed });
   }
 }

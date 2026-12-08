@@ -270,6 +270,7 @@ describe("knowledgeRepo: ingestão", () => {
       );
     const first = await claim();
     expect(first?.version.ingestionStatus).toBe("processing");
+    expect(first?.version.ingestionAttempts).toBe(1);
     expect(first?.document.id).toBe(doc.id);
     expect(await claim()).toBeNull();
   });
@@ -285,6 +286,8 @@ describe("knowledgeRepo: ingestão", () => {
       knowledgeRepo.claimVersionForIngestion(tx, versionId, new Date(Date.now() + 60_000)),
     );
     expect(retaken?.version.ingestionStatus).toBe("processing");
+    // Cada vez que a versão é assumida conta: o worker encerra a versão acima do teto do domínio.
+    expect(retaken?.version.ingestionAttempts).toBe(2);
   });
 
   it("indexar grava os trechos, com escopo e tipo do documento, e atualiza indexed_version", async () => {

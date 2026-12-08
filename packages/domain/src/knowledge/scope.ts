@@ -2,15 +2,7 @@
 // Sem I/O: quem chama resolve o projeto do repositório. As regras de leitura são as das regras da empresa.
 import { can, type EffectivePermission } from "../identity/permissions.js";
 import type { ScopeType } from "../rules/rule.js";
-import { canReadRuleScope, ruleAppliesToRepository, type ResolvedScope } from "../rules/scope.js";
-
-/** O documento vale para o repositório? Tenant, o projeto do repositório e o próprio repositório. */
-export function documentAppliesToRepository(
-  document: Pick<ResolvedScope, "scopeType" | "scopeId">,
-  repository: { id: string; projectId: string },
-): boolean {
-  return ruleAppliesToRepository(document, repository);
-}
+import { canReadRuleScope, type ResolvedScope } from "../rules/scope.js";
 
 export interface SearchScope {
   scopeType: ScopeType;

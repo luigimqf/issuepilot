@@ -18,6 +18,7 @@ import {
 } from "@issue-pilot/db";
 import {
   INGESTION_ERROR_MESSAGES,
+  KNOWLEDGE_MAX_INGESTION_CLAIMS,
   KNOWLEDGE_PROCESSING_STALE_MS,
   knowledgeEventPayload,
   suggestsRules,
@@ -80,7 +81,8 @@ export async function recordEmbeddingUsage(
  * Falha definitiva (arquivo sem texto ou ilegível): a versão fica `failed` com o motivo e o evento
  * `knowledge.document_ingestion_failed`. Falha passageira (storage, embeddings ou a gravação dos trechos): a
  * versão volta a `pending` e o erro sobe, para o job tentar de novo; com `lastAttempt`, ela fica `failed`
- * com o texto genérico.
+ * com o texto genérico. Versão assumida mais de `KNOWLEDGE_MAX_INGESTION_CLAIMS` vezes (o worker caiu no meio
+ * em todas) também fica `failed`, sem ser processada de novo.
  */
 export async function ingestDocumentVersion(
   deps: IngestionDeps,
@@ -120,6 +122,11 @@ export async function ingestDocumentVersion(
     throw error;
   };
 
+  // Assumida vezes demais: o worker caiu no meio em todas elas. Encerra antes de baixar o arquivo de novo.
+  if (claimed.version.ingestionAttempts > KNOWLEDGE_MAX_INGESTION_CLAIMS) {
+    return fail("unavailable", INGESTION_ERROR_MESSAGES.failed);
+  }
+
   // Uma versão mais nova já está indexada (a busca não volta para esta): a versão entra no histórico como
   // indexada, sem trechos e sem gastar embeddings. `indexed_version` nunca desce, então a conferência vale.
   const supersededAtClaim =
@@ -132,11 +139,17 @@ export async function ingestDocumentVersion(
     try {
       const bytes = await deps.storage.get(claimed.version.storageKey);
       const extracted = await extractText(bytes, mimeType);
-      // Varredura de segredos antes do embedding; o trecho é gravado já com o marcador.
-      const pieces = chunkDocument({ mimeType, ...extracted }).map((chunk) => ({
+      // Varredura de segredos no texto inteiro, antes de dividir: a sobreposição entre trechos repete o fim
+      // do trecho anterior, e um segredo cortado ali (um bloco PEM sem o BEGIN) escaparia da varredura por
+      // trecho. `text` já é a junção das páginas, então a divisão do PDF não muda.
+      const text = redactSecrets(extracted.text).text;
+      const pieces = chunkDocument({ mimeType, text }).map((chunk) => ({
         ...chunk,
         content: redactSecrets(chunk.content).text,
       }));
+      // Só títulos, sem corpo: não há o que indexar. Sem isto a versão ficaria "Indexado" sem trechos e
+      // tiraria a versão anterior da busca.
+      if (pieces.length === 0) throw new NoTextError();
       const { embeddings, usages } = await deps.embedder.embed(
         pieces.map((piece) => piece.content),
         "document",

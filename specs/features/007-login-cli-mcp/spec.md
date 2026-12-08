@@ -119,4 +119,4 @@ Funcionalidade: Login do CLI
 
 <!-- O agente NÃO deve implementar nada que dependa de um item desta lista. -->
 
-Nenhuma.
+- Limite de frequência da busca (registrado na revisão da 006, 2026-12-08): cada `POST /knowledge/search` gera um embedding pago na Voyage, e a 006 não limita quantas buscas um usuário ou tenant faz. Com `search_knowledge` no plugin, o modelo do cliente pode chamar a busca em sequência. É preciso limite (por usuário, por tenant, por janela de tempo) e qual resposta dar ao passar dele (`RATE_LIMITED`, 429, já existe no contrato)?

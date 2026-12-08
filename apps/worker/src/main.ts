@@ -25,6 +25,7 @@ import { createKnowledgeServices } from "@issue-pilot/knowledge";
 import { Redis } from "ioredis";
 import { log } from "./logger.js";
 import { createQueues } from "./queues.js";
+import { schedulersEnabled, syncSchedulers } from "./schedulers.js";
 
 const redisUrl = process.env.REDIS_URL;
 if (!redisUrl) throw new Error("Variável REDIS_URL não definida (veja .env.example).");
@@ -94,16 +95,12 @@ const queues = createQueues({
   },
 });
 
+// Recusa WORKER_SCHEDULERS=off fora de NODE_ENV=test. O e2e desliga os agendados (ver schedulers.ts).
+const scheduled = schedulersEnabled(process.env);
 for (const { name, schedulers = [] } of queues) {
   if (schedulers.length === 0) continue;
   const queue = new Queue(name, { connection, prefix });
-  for (const scheduler of schedulers) {
-    await queue.upsertJobScheduler(
-      scheduler.id,
-      { pattern: scheduler.pattern, tz: "UTC" },
-      { name: scheduler.jobName },
-    );
-  }
+  await syncSchedulers(queue, schedulers, scheduled);
   await queue.close();
 }
 
@@ -111,7 +108,7 @@ const workers = queues.map(
   ({ name, processor, concurrency }) =>
     new Worker(name, processor, { connection, prefix, concurrency: concurrency ?? 1 }),
 );
-log("info", "worker pronto", { queues: queues.map((q) => q.name), prefix });
+log("info", "worker pronto", { queues: queues.map((q) => q.name), prefix, scheduled });
 
 async function shutdown(signal: string): Promise<void> {
   log("info", "encerrando worker", { signal });

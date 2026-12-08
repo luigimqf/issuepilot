@@ -17,7 +17,7 @@ import {
   type DbClient,
   type KnowledgeDocumentView,
 } from "@issue-pilot/db";
-import { INGESTION_ERROR_MESSAGES } from "@issue-pilot/domain";
+import { INGESTION_ERROR_MESSAGES, KNOWLEDGE_MAX_INGESTION_CLAIMS } from "@issue-pilot/domain";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -314,6 +314,81 @@ describe("ingestDocumentVersion", () => {
     expect(chunk!.content).not.toContain(secret);
     expect(chunk!.content).toContain("[segredo removido]");
     expect(embedder.calls[0]!.texts.join("\n")).not.toContain(secret);
+  });
+
+  it("chave privada no fim de um trecho não vaza pela sobreposição do trecho seguinte", async () => {
+    const t = await createTenant();
+    const keyLine = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj";
+    const pem = [
+      "-----BEGIN PRIVATE KEY-----",
+      ...Array.from({ length: 9 }, () => keyLine),
+      "-----END PRIVATE KEY-----",
+    ].join("\n");
+    const paragraph = (label: string) => `${label} `.repeat(200).trim();
+    // Dois parágrafos e a chave cabem no primeiro trecho; sem a varredura antes da divisão, o parágrafo
+    // seguinte abriria o segundo trecho, que começaria com a sobreposição (o fim da chave, sem o BEGIN).
+    const body = [paragraph("alfa"), paragraph("beta"), pem, paragraph("gama"), paragraph("delta")];
+    const doc = await upload(
+      t,
+      "guia-de-chaves.md",
+      text(`# Chaves\n\n${body.join("\n\n")}\n\n${paragraph("omega")}`),
+      "api_docs",
+    );
+    const embedder = new FakeEmbedder();
+    await ingest(t, doc.versions[0]!.id, { embedder });
+    const chunks = await chunksOf(t, doc.versions[0]!.id);
+    expect(chunks.length).toBeGreaterThan(1);
+    const stored = chunks.map((c) => c.content).join("\n");
+    const sent = embedder.calls.flatMap((call) => call.texts).join("\n");
+    for (const content of [stored, sent]) {
+      expect(content).not.toContain(keyLine);
+      expect(content).not.toContain("PRIVATE KEY");
+    }
+    expect(stored).toContain("[segredo removido]");
+  });
+
+  it("Markdown só com títulos falha como arquivo vazio e não tira a versão anterior da busca", async () => {
+    const t = await createTenant();
+    const doc = await upload(t, "guia-api.md", fixture("guia-api.md"), "api_docs");
+    await ingest(t, doc.versions[0]!.id);
+    const before = await chunksOf(t, doc.versions[0]!.id);
+    const v2 = await uploadVersion(t, doc, text("# Guia da API\n\n## Paginação\n\n## Erros\n"));
+    const embedder = new FakeEmbedder();
+    expect(await ingest(t, v2.id, { embedder })).toEqual({ status: "failed", reason: "no_text" });
+    expect(embedder.calls).toEqual([]);
+    const after = await reload(t, doc.id);
+    expect(after.indexedVersion).toBe(1);
+    expect(after.versions[0]).toMatchObject({
+      ingestionStatus: "failed",
+      ingestionError: INGESTION_ERROR_MESSAGES.emptyFile,
+    });
+    expect(await chunksOf(t, doc.versions[0]!.id)).toHaveLength(before.length);
+  });
+
+  it("versão assumida vezes demais (o worker caiu no meio em todas) fica Falhou sem novo embedding", async () => {
+    const t = await createTenant();
+    const doc = await upload(t, "guia-api.md", fixture("guia-api.md"), "api_docs");
+    const versionId = doc.versions[0]!.id;
+    // Cinco vezes assumida e devolvida à fila, como nas retomadas da varredura.
+    for (let claim = 0; claim < KNOWLEDGE_MAX_INGESTION_CLAIMS; claim += 1) {
+      await db.withTenant(t.tenantId, async (tx) => {
+        expect(
+          await knowledgeRepo.claimVersionForIngestion(tx, versionId, new Date(0)),
+        ).not.toBeNull();
+        await knowledgeRepo.releaseVersionForRetry(tx, versionId);
+      });
+    }
+    const embedder = new FakeEmbedder();
+    expect(await ingest(t, versionId, { embedder })).toEqual({
+      status: "failed",
+      reason: "unavailable",
+    });
+    expect(embedder.calls).toEqual([]);
+    expect((await reload(t, doc.id)).versions[0]).toMatchObject({
+      ingestionStatus: "failed",
+      ingestionError: INGESTION_ERROR_MESSAGES.failed,
+    });
+    expect(await events(t, "knowledge.document_ingestion_failed")).toHaveLength(1);
   });
 
   it("a versão nova substitui os trechos da anterior e passa a ser a indexada", async () => {

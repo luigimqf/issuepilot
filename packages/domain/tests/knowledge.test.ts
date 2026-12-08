@@ -1,16 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
-  DomainError,
   INGESTION_STATUS_LABELS,
   INGESTION_STATUSES,
   KNOWLEDGE_DOC_TYPE_LABELS,
   KNOWLEDGE_DOC_TYPES,
   knowledgeEventPayload,
-  nextIngestionStatus,
   RULE_SUGGESTION_DOC_TYPES,
   suggestsRules,
-  type IngestionOutcome,
-  type IngestionStatus,
 } from "../src/index.js";
 
 describe("catálogos da base de conhecimento", () => {
@@ -48,33 +44,6 @@ describe("catálogos da base de conhecimento", () => {
     expect(suggestsRules("glossary")).toBe(false);
     expect(suggestsRules("adr")).toBe(false);
     expect(suggestsRules("api_docs")).toBe(false);
-  });
-});
-
-describe("nextIngestionStatus (ciclo do glossário)", () => {
-  const valid: Array<[IngestionStatus, IngestionOutcome, IngestionStatus]> = [
-    ["pending", "start", "processing"],
-    ["processing", "succeed", "indexed"],
-    ["processing", "fail", "failed"],
-  ];
-
-  it.each(valid)("%s + %s → %s", (status, outcome, next) => {
-    expect(nextIngestionStatus(status, outcome)).toBe(next);
-  });
-
-  const outcomes: IngestionOutcome[] = ["start", "succeed", "fail"];
-  const invalid = INGESTION_STATUSES.flatMap((status) =>
-    outcomes
-      .filter((outcome) => !valid.some(([s, o]) => s === status && o === outcome))
-      .map((outcome) => [status, outcome] as const),
-  );
-
-  it("as outras nove combinações são recusadas", () => {
-    expect(invalid).toHaveLength(9);
-  });
-
-  it.each(invalid)("%s + %s é transição inválida", (status, outcome) => {
-    expect(() => nextIngestionStatus(status, outcome)).toThrow(DomainError);
   });
 });
 

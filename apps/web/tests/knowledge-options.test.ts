@@ -7,11 +7,14 @@ import {
   documentsApiQuery,
   formatBytes,
   inUseNotice,
+  KNOWLEDGE_TEXTS,
   isBusy,
   knowledgeHref,
   parseFilters,
   restrictedNotice,
   scopeLabel,
+  sendKnowledgeFile,
+  UPLOAD_PATH,
 } from "../app/(console)/base-de-conhecimento/knowledge-options";
 
 const PROJECT = "0193a1b2-0000-7000-8000-000000000001";
@@ -141,5 +144,53 @@ describe("textos calculados", () => {
     expect(restrictedNotice(["Pagamentos", "CRM"])).toBe(
       "Você envia documentos dos projetos Pagamentos e CRM e dos repositórios deles. Os documentos da empresa aparecem só para leitura.",
     );
+  });
+});
+
+describe("envio do arquivo ao Route Handler", () => {
+  const DOCUMENT = "0193a1b2-0000-7000-8000-000000000002";
+  const UNEXPECTED = "Erro inesperado. Tente de novo em instantes.";
+  const form = () => new FormData();
+
+  it("documento novo e nova versão vão ao Route Handler; o erro da API volta como veio", async () => {
+    const calls: string[] = [];
+    const fetchFn = (async (url: string) => {
+      calls.push(url);
+      return Response.json(
+        { code: "UNSUPPORTED_MEDIA_TYPE", message: KNOWLEDGE_MESSAGES.unsupportedFormat },
+        { status: 415 },
+      );
+    }) as unknown as typeof fetch;
+    expect(await sendKnowledgeFile(form(), undefined, fetchFn)).toEqual({
+      ok: false,
+      status: 415,
+      error: { code: "UNSUPPORTED_MEDIA_TYPE", message: KNOWLEDGE_MESSAGES.unsupportedFormat },
+    });
+    await sendKnowledgeFile(form(), DOCUMENT, fetchFn);
+    expect(calls).toEqual([UPLOAD_PATH, `${UPLOAD_PATH}?documentId=${DOCUMENT}`]);
+  });
+
+  it("sem resposta legível ou sem rede, o texto da spec para a falha inesperada", async () => {
+    const html = (async () =>
+      new Response("<html>502</html>", { status: 502 })) as unknown as typeof fetch;
+    const offline = (async () => {
+      throw new TypeError("Failed to fetch");
+    }) as unknown as typeof fetch;
+    expect(await sendKnowledgeFile(form(), undefined, html)).toEqual({
+      ok: false,
+      status: 502,
+      error: { code: "INTERNAL_ERROR", message: UNEXPECTED },
+    });
+    expect(await sendKnowledgeFile(form(), undefined, offline)).toEqual({
+      ok: false,
+      status: 0,
+      error: { code: "INTERNAL_ERROR", message: UNEXPECTED },
+    });
+    expect(KNOWLEDGE_TEXTS.uploadFailed).toBe(UNEXPECTED);
+  });
+
+  it("envio aceito", async () => {
+    const accepted = (async () => Response.json({}, { status: 202 })) as unknown as typeof fetch;
+    expect(await sendKnowledgeFile(form(), undefined, accepted)).toEqual({ ok: true });
   });
 });
