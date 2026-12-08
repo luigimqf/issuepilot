@@ -161,6 +161,7 @@ Funcionalidade: Feedback com validação de conflito
 - Q6: validação de conflito no servidor com a Claude API (ADR-0007).
 - Aviso aos aprovadores: comentário no Jira + badge em "Aprovações pendentes" no console; sem e-mail no MVP.
 - Deixado pronto pela 005 (2026-12-06): `GET /rules?effectiveForRepositoryId=` e `rulesRepo.listEffectiveRules` devolvem as regras ativas que valem para um repositório (tenant, projeto e o próprio repositório), com a versão atual; `packages/ai` tem a interface de juiz com saída estruturada, o adapter da Claude API, o fake, `redactSecrets` e o consumo gravado em `ai_usage_records` (`aiUsageRepo`). Nada da validação de conflito do feedback foi implementado na 005.
+- Deixado pronto pela 006 (2026-12-07): a busca na base de conhecimento (`searchKnowledge` de `@issue-pilot/knowledge`, usada pela API e disponível ao worker) devolve trechos com documento e versão, para o cenário "Conflito com trecho da base de conhecimento"; `Rule.sourceDocument` (`documentId`, `title`, `version`) diz de que documento veio uma regra sugerida pela IA. Arquivar o documento recusa as sugeridas pendentes dele; as aprovadas continuam valendo. Nada da validação de conflito do feedback foi implementado na 006.
 
 ## Perguntas em aberto
 

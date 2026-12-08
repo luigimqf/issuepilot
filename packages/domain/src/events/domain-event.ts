@@ -2,6 +2,7 @@
 // transação da mudança que descrevem. O payload nunca leva dados sensíveis (tokens, segredos).
 
 import type { IssueTemplateEventType } from "../issue-templates/template.js";
+import type { KnowledgeEventType } from "../knowledge/events.js";
 import type { ProfileEventType, RepositoryProfileEventType } from "../profiles/profile.js";
 import type { ProjectEventType } from "../projects/project.js";
 import type { RuleEventType } from "../rules/events.js";
@@ -39,6 +40,7 @@ export interface NewDomainEvent {
     | RepositoryProfileEventType
     | IssueTemplateEventType
     | RuleEventType
+    | KnowledgeEventType
     | (string & {});
   actorType: ActorType;
   /** `users.id`, nome do agente ou do provedor; nulo para o Platform Admin/sistema. */

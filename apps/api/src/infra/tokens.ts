@@ -13,3 +13,7 @@ export const CREDENTIAL_VAULT = Symbol("CREDENTIAL_VAULT");
 export const REDIS = Symbol("REDIS");
 /** `RuleConsistencyQueue`: fila da checagem de consistência regra × regra (BullMQ; fake nos testes). */
 export const RULE_CONSISTENCY_QUEUE = Symbol("RULE_CONSISTENCY_QUEUE");
+/** `KnowledgeServices` de @issue-pilot/knowledge: storage dos documentos e embedder da busca (ADR-0009). */
+export const KNOWLEDGE_SERVICES = Symbol("KNOWLEDGE_SERVICES");
+/** `KnowledgeIngestionQueue`: fila da ingestão de documentos (BullMQ; fake nos testes). */
+export const KNOWLEDGE_INGESTION_QUEUE = Symbol("KNOWLEDGE_INGESTION_QUEUE");

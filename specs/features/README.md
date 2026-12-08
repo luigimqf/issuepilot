@@ -4,7 +4,8 @@ Fatias verticais em ordem de implementação. Todas as decisões foram fechadas 
 
 - **001, 002, 003 e 004:** concluídas.
 - **005:** concluída em 2026-12-07.
-- **006–015:** spec pronta para aprovação; `plan.md` e `tasks.md` são escritos (P4b/P4c) quando chegar a vez, já com o código real das anteriores.
+- **006:** implementada em 2026-12-07; falta o roteiro manual com Voyage, Claude API e MinIO reais (T46).
+- **007–015:** spec pronta para aprovação; `plan.md` e `tasks.md` são escritos (P4b/P4c) quando chegar a vez, já com o código real das anteriores.
 
 | # | Feature | Requisitos | Depende de | Entrega |
 |---|---|---|---|---|

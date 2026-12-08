@@ -7,6 +7,7 @@ import {
   eventsRepo,
   appendEvent,
   identityRepo,
+  knowledgeRepo,
   projectsRepo,
   repositoriesRepo,
   rulesRepo,
@@ -95,9 +96,36 @@ function createRule(t: Tenant, seed: RuleSeed = {}) {
   );
 }
 
-function createSuggested(t: Tenant, seed: RuleSeed = {}, sourceDocumentVersionId = randomUUID()) {
+/** Documento com a versão 1, para a regra sugerida apontar (a FK chegou com a feature 006). */
+async function documentVersion(
+  t: { tenantId: string; userId: string },
+  title = "politica-lgpd.pdf",
+) {
+  const doc = await client.withTenant(t.tenantId, (tx) =>
+    knowledgeRepo.insertDocument(tx, {
+      id: randomUUID(),
+      versionId: randomUUID(),
+      tenantId: t.tenantId,
+      title,
+      docType: "compliance",
+      scopeType: "tenant",
+      scopeId: null,
+      uploadedBy: t.userId,
+      file: {
+        fileName: title,
+        mimeType: "application/pdf",
+        sizeBytes: 1450,
+        sha256: "a".repeat(64),
+      },
+    }),
+  );
+  return { documentId: doc.id, versionId: doc.versions[0]!.id };
+}
+
+async function createSuggested(t: Tenant, seed: RuleSeed = {}, sourceDocumentVersionId?: string) {
+  const source = sourceDocumentVersionId ?? (await documentVersion(t)).versionId;
   return client.withTenant(t.tenantId, (tx) =>
-    rulesRepo.insertSuggestedRule(tx, { ...ruleValues(t, seed), sourceDocumentVersionId }),
+    rulesRepo.insertSuggestedRule(tx, { ...ruleValues(t, seed), sourceDocumentVersionId: source }),
   );
 }
 
@@ -132,6 +160,7 @@ describe("escrita", () => {
       category: "compliance",
       severity: "blocker",
       sourceDocumentVersionId: null,
+      sourceDocument: null,
       approvedBy: null,
       approvedByName: null,
     });
@@ -148,9 +177,13 @@ describe("escrita", () => {
   });
 
   it("sugerida nasce sem autor, com o documento de origem", async () => {
-    const source = randomUUID();
-    const rule = await createSuggested(acme, {}, source);
-    expect(rule).toMatchObject({ status: "suggested", sourceDocumentVersionId: source });
+    const source = await documentVersion(acme);
+    const rule = await createSuggested(acme, {}, source.versionId);
+    expect(rule).toMatchObject({
+      status: "suggested",
+      sourceDocumentVersionId: source.versionId,
+      sourceDocument: { documentId: source.documentId, title: "politica-lgpd.pdf", version: 1 },
+    });
     const [version] = await client.withTenant(acme.tenantId, (tx) =>
       rulesRepo.listRuleVersions(tx, rule.id),
     );
@@ -461,5 +494,89 @@ describe("leitura", () => {
       rulesRepo.findRule(tx, ids.tenant!),
     );
     expect(found).toBeNull();
+  });
+});
+
+describe("regras sugeridas a partir de um documento (feature 006)", () => {
+  it("listRuleTitlesFromDocument traz os títulos de todas as versões do documento, em qualquer status", async () => {
+    const t = await createTenant();
+    const source = await documentVersion(t);
+    const v2 = await client.withTenant(t.tenantId, (tx) =>
+      knowledgeRepo.addDocumentVersion(tx, source.documentId, {
+        versionId: randomUUID(),
+        uploadedBy: t.userId,
+        file: {
+          fileName: "politica-lgpd.pdf",
+          mimeType: "application/pdf",
+          sizeBytes: 1450,
+          sha256: "b".repeat(64),
+        },
+      }),
+    );
+    const other = await documentVersion(t, "guia-api.md");
+    const pending = await createSuggested(t, { title: "Pendente" }, source.versionId);
+    const approved = await createSuggested(t, { title: "Aprovada" }, source.versionId);
+    const rejected = await createSuggested(t, { title: "Recusada" }, v2!.versions[0]!.id);
+    await createSuggested(t, { title: "De outro documento" }, other.versionId);
+    await createRule(t, { title: "Criada no console" });
+    await client.withTenant(t.tenantId, async (tx) => {
+      await rulesRepo.setRuleStatus(tx, approved.id, {
+        from: "suggested",
+        to: "active",
+        approvedBy: t.userId,
+      });
+      await rulesRepo.setRuleStatus(tx, rejected.id, { from: "suggested", to: "rejected" });
+    });
+    const titles = await client.withTenant(t.tenantId, (tx) =>
+      rulesRepo.listRuleTitlesFromDocument(tx, source.documentId),
+    );
+    expect(titles.sort()).toEqual(["Aprovada", "Pendente", "Recusada"]);
+    expect(pending.sourceDocument).toEqual({
+      documentId: source.documentId,
+      title: "politica-lgpd.pdf",
+      version: 1,
+    });
+  });
+
+  it("rejectSuggestedRulesOfDocument recusa só as sugeridas pendentes daquele documento", async () => {
+    const t = await createTenant();
+    const source = await documentVersion(t);
+    const other = await documentVersion(t, "guia-api.md");
+    const pending = await createSuggested(t, { title: "Pendente" }, source.versionId);
+    const approved = await createSuggested(t, { title: "Aprovada" }, source.versionId);
+    const ofOther = await createSuggested(t, { title: "De outro documento" }, other.versionId);
+    await client.withTenant(t.tenantId, (tx) =>
+      rulesRepo.setRuleStatus(tx, approved.id, {
+        from: "suggested",
+        to: "active",
+        approvedBy: t.userId,
+      }),
+    );
+    const rejected = await client.withTenant(t.tenantId, (tx) =>
+      rulesRepo.rejectSuggestedRulesOfDocument(tx, source.documentId),
+    );
+    expect(rejected.map((rule) => [rule.id, rule.status])).toEqual([[pending.id, "rejected"]]);
+    const statuses = await client.withTenant(t.tenantId, async (tx) =>
+      Promise.all(
+        [approved, ofOther].map(async (r) => (await rulesRepo.findRule(tx, r.id))?.status),
+      ),
+    );
+    expect(statuses).toEqual(["active", "suggested"]);
+    const again = await client.withTenant(t.tenantId, (tx) =>
+      rulesRepo.rejectSuggestedRulesOfDocument(tx, source.documentId),
+    );
+    expect(again).toEqual([]);
+  });
+
+  it("a lista de regras traz a origem resolvida", async () => {
+    const t = await createTenant();
+    const source = await documentVersion(t);
+    await createSuggested(t, { title: "Sugerida" }, source.versionId);
+    await createRule(t, { title: "Do console" });
+    const { rows } = await list(t);
+    expect(rows.map((rule) => [rule.title, rule.sourceDocument?.title ?? null])).toEqual([
+      ["Do console", null],
+      ["Sugerida", "politica-lgpd.pdf"],
+    ]);
   });
 });

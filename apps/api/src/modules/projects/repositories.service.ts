@@ -13,11 +13,18 @@ import {
   isUniqueViolation,
   projectsRepo,
   repositoriesRepo,
+  knowledgeRepo,
   rulesRepo,
   type DbClient,
   type RepositoryRow,
 } from "@issue-pilot/db";
-import { can, hasAccessToProject, ruleEventPayload, type Permission } from "@issue-pilot/domain";
+import {
+  can,
+  hasAccessToProject,
+  knowledgeEventPayload,
+  ruleEventPayload,
+  type Permission,
+} from "@issue-pilot/domain";
 import { uuidv7 } from "uuidv7";
 import { ApiError } from "../../common/errors/api-error.js";
 import type { UserAuth } from "../../common/guards/auth.types.js";
@@ -151,6 +158,18 @@ export class RepositoriesService {
             payload: ruleEventPayload(rule, unlinkedPayload),
           });
         }
+      }
+      // Os documentos da base de conhecimento de escopo `repository` também ficam, arquivados (feature 006):
+      // saem da lista e da busca. As sugeridas que vieram deles já foram recusadas acima, pelo escopo.
+      for (const document of await knowledgeRepo.archiveRepositoryDocuments(tx, repositoryId)) {
+        await appendEvent(tx, {
+          tenantId: auth.tenantId,
+          eventType: "knowledge.document_archived",
+          actorType: "user",
+          actorId: auth.userId,
+          projectId: repo.projectId,
+          payload: knowledgeEventPayload(document, null, unlinkedPayload),
+        });
       }
       await repositoriesRepo.deleteRepository(tx, repositoryId);
       await appendEvent(tx, {

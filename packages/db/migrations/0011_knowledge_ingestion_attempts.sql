@@ -1,0 +1,1 @@
+ALTER TABLE "knowledge_document_versions" ADD COLUMN "ingestion_attempts" integer DEFAULT 0 NOT NULL;

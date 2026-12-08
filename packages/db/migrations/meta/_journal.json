@@ -64,6 +64,27 @@
       "when": 1796653778504,
       "tag": "0008_rule_consistency_failures",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796676649130,
+      "tag": "0009_knowledge",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796690080985,
+      "tag": "0010_knowledge_sweep_grace",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796737240000,
+      "tag": "0011_knowledge_ingestion_attempts",
+      "breakpoints": true
     }
   ]
 }

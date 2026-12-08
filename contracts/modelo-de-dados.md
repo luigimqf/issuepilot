@@ -80,8 +80,8 @@ erDiagram
 | `rule_category` | `compliance`, `security`, `architecture`, `code`, `business` (criado no banco na feature 005) |
 | `rule_severity` | `blocker`, `warning`, `info` (criado no banco na feature 005) |
 | `rule_status` | `suggested`, `active`, `rejected`, `archived` (criado no banco na feature 005) |
-| `knowledge_doc_type` | `compliance`, `business_rules`, `architecture`, `code_guide`, `glossary`, `adr`, `api_docs` |
-| `ingestion_status` | `pending`, `processing`, `indexed`, `failed` |
+| `knowledge_doc_type` | `compliance`, `business_rules`, `architecture`, `code_guide`, `glossary`, `adr`, `api_docs` (criado no banco na feature 006) |
+| `ingestion_status` | `pending`, `processing`, `indexed`, `failed` (criado no banco na feature 006) |
 | `plan_task_status` | `pending`, `done`, `invalidated` |
 | `feedback_source` | `developer`, `reviewer` |
 | `feedback_outcome` | `accepted`, `rejected_conflict`, `scope_change`, `overridden` |
@@ -295,7 +295,7 @@ Perfil técnico próprio de um repositório (feature 004): sobrepõe a stack e o
 
 **Índices:** `(tenant_id, provider, external_id)` único; `(tenant_id, full_name)` único.
 **FK:** `(tenant_id, project_id)` → `projects`.
-**Exclusão:** física (gera `repository.unlinked`). As regras ativas de escopo `repository` daquele repositório são arquivadas na mesma transação, com um `rule.archived` por regra (feature 005).
+**Exclusão:** física (gera `repository.unlinked`). As regras ativas de escopo `repository` daquele repositório são arquivadas na mesma transação, com um `rule.archived` por regra (feature 005). Os documentos da base de conhecimento de escopo `repository` daquele repositório também são arquivados nessa transação, com um `knowledge.document_archived` por documento (feature 006).
 **Quem pode ler/escrever:** quem enxerga o projeto lê; `projects.manage` (tenant inteiro ou no projeto) vincula e desvincula; quem enxerga o projeto pode pedir a revalidação do `CLAUDE.md`.
 **Regra:** o push atualiza também `default_branch` e `full_name` (branch padrão trocado, repositório renomeado).
 
@@ -391,7 +391,7 @@ Chave de dados por tenant para envelope encryption (Q13).
 | current_version | int | sim | começa em 1; sobe no próprio `UPDATE` que precede a inserção da versão |
 | consistency_checked_version | int | não | última versão conferida pelo job de consistência; nulo enquanto nenhuma foi |
 | consistency_failures | int | sim | tentativas da versão atual em que a resposta do modelo veio inutilizável (recusa, corte, formato); começa em 0 e volta a 0 com versão nova, aprovação ou checagem concluída (migração `0008`) |
-| source_document_version_id | uuid | não | quando sugerida pela IA. Sem FK até `knowledge_document_versions` existir (feature 006) |
+| source_document_version_id | uuid | não | quando sugerida pela IA. FK composta `(tenant_id, source_document_version_id)` → `knowledge_document_versions` (feature 006; criada como `NOT VALID`: vale para toda linha nova) |
 | approved_by | uuid | não | FK `(tenant_id, approved_by)` → `users`; preenchido na aprovação de regra sugerida |
 | approved_at | timestamptz | não | |
 | created_at, updated_at | timestamptz | sim | UTC |
@@ -421,19 +421,26 @@ Chave de dados por tenant para envelope encryption (Q13).
 
 ### KnowledgeDocument (`knowledge_documents`), KnowledgeDocumentVersion (`knowledge_document_versions`) e KnowledgeChunk (`knowledge_chunks`)
 
+As três tabelas nascem na feature 006.
+
 `knowledge_documents`:
 
 | Campo | Tipo | Obrigatório | Regras |
 |---|---|---|---|
 | id | uuid | sim | |
 | tenant_id | uuid | sim | FK |
-| title | text | sim | |
+| title | text | sim | aparado; padrão: nome do arquivo da versão 1 |
 | doc_type | knowledge_doc_type | sim | |
 | scope_type | scope_type | sim | |
-| scope_id | uuid | não | |
-| current_version | int | sim | |
+| scope_id | uuid | não | `projects.id` ou `repositories.id`; nulo se, e só se, `scope_type = 'tenant'` (`CHECK`). Sem FK, como em `rules` |
+| current_version | int | sim | última versão enviada; sobe no próprio `UPDATE` que abre a versão nova |
+| indexed_version | int | não | versão `indexed` mais recente: é a que a busca usa. Nulo enquanto nenhuma foi indexada |
 | archived_at | timestamptz | não | |
 | created_at, updated_at | timestamptz | sim | UTC |
+
+**Índices:** `(tenant_id, scope_type, scope_id)`.
+**Exclusão:** documento é arquivado (`archived_at`), nunca apagado, e não há desarquivar. Arquivar tira o documento da lista e da busca e recusa as regras sugeridas pendentes que vieram dele (`rule.rejected`, `reason: document_archived`). Desvincular um repositório arquiva os documentos de escopo `repository` dele na mesma transação (`knowledge.document_archived`, `reason: repository_unlinked`); o documento mantém o `scope_id` do repositório apagado. Documento de projeto arquivado continua na busca dos repositórios dele.
+**Quem pode ler/escrever:** qualquer usuário do tenant lê os documentos de escopo `tenant`; quem enxerga o projeto lê os documentos dele e os dos repositórios dele. `knowledge.upload` no tenant inteiro envia, versiona e arquiva qualquer documento; restrito a um projeto, só os desse projeto e dos repositórios dele.
 
 `knowledge_document_versions`:
 
@@ -441,16 +448,21 @@ Chave de dados por tenant para envelope encryption (Q13).
 |---|---|---|---|
 | id | uuid | sim | |
 | tenant_id | uuid | sim | FK |
-| document_id | uuid | sim | FK |
-| version | int | sim | único por documento |
+| document_id | uuid | sim | FK composta `(tenant_id, document_id)` |
+| version | int | sim | único `(tenant_id, document_id, version)` |
 | storage_key | text | sim | `tenants/{tenantId}/knowledge/{documentId}/{version}` |
-| mime_type | text | sim | `application/pdf` ou `text/markdown` no MVP |
+| file_name | text | sim | nome original do arquivo enviado |
+| mime_type | text | sim | `application/pdf` ou `text/markdown` no MVP; pode mudar de uma versão para a outra |
 | size_bytes | bigint | sim | ≤ 20 MB (20 971 520) |
 | sha256 | text | sim | |
-| ingestion_status | ingestion_status | sim | |
-| ingestion_error | text | não | |
-| uploaded_by | uuid | sim | FK `users` |
+| ingestion_status | ingestion_status | sim | `pending → processing → indexed \| failed` |
+| ingestion_error | text | não | motivo exibido quando `failed` |
+| ingestion_attempts | int | sim | quantas vezes o worker assumiu a versão; começa em 0. Acima de 5, a versão fica `failed` com o texto genérico em vez de ser processada de novo (migração `0011`) |
+| rules_suggested_at | timestamptz | não | quando o job de sugestão de regras terminou para a versão, com ou sem regras; nulo enquanto não rodou. A varredura do worker (`knowledge_versions_to_sweep`, migração `0010`) reenfileira a sugestão de versão indexada há mais de 15 minutos com este campo nulo, e a ingestão de versão parada só de documento não arquivado |
+| uploaded_by | uuid | sim | FK composta `(tenant_id, uploaded_by)` → `users` |
 | created_at, updated_at | timestamptz | sim | UTC |
+
+**Índices:** `(tenant_id, document_id)`.
 
 `knowledge_chunks`:
 
@@ -458,9 +470,10 @@ Chave de dados por tenant para envelope encryption (Q13).
 |---|---|---|---|
 | id | uuid | sim | |
 | tenant_id | uuid | sim | FK |
-| document_version_id | uuid | sim | FK |
-| ordinal | int | sim | |
-| content | text | sim | |
+| document_version_id | uuid | sim | FK composta `(tenant_id, document_version_id)` |
+| ordinal | int | sim | único `(tenant_id, document_version_id, ordinal)` |
+| heading | text | não | título da seção de onde o trecho veio |
+| content | text | sim | gravado já sem segredos: o que a varredura encontra vira um marcador antes do embedding |
 | embedding | vector(1024) | sim | Voyage AI `voyage-3.5` |
 | scope_type | scope_type | sim | copiado do documento (filtro) |
 | scope_id | uuid | não | idem |
@@ -468,7 +481,8 @@ Chave de dados por tenant para envelope encryption (Q13).
 | created_at | timestamptz | sim | UTC |
 
 **Índices:** HNSW em `embedding` (`vector_cosine_ops`); `(tenant_id, scope_type, scope_id)`.
-**Regra:** a busca usa só chunks de versões `indexed` e atuais, e sempre filtra por tenant (RLS) e escopo aplicável ao repositório/projeto.
+**Regra:** a busca usa só os trechos da versão `indexed` mais recente (`knowledge_documents.indexed_version`) de documentos não arquivados, e sempre filtra por tenant (RLS) e escopo aplicável ao repositório/projeto. A versão anterior continua respondendo até a nova ficar `indexed`, e também se a nova falhar.
+**Trechos de versões anteriores:** ao indexar uma versão, os trechos das versões anteriores do documento são apagados na mesma transação. O arquivo continua no storage e a linha da versão, no histórico.
 
 ### Issue (`issues`)
 
@@ -640,7 +654,7 @@ Log imutável de tudo o que acontece. Alimenta a auditoria e o analytics futuro.
 | actor_type | actor_type | sim | |
 | actor_id | text | não | `users.id`, nome do agente ou do provedor |
 | on_behalf_of_user_id | uuid | não | quando `actor_type = agent`: dev que executou (header `X-Issue-Pilot-Agent`) |
-| event_type | text | sim | ex. `issue.transitioned`, `spec.version_created`, `checkpoint.approved`, `feedback.submitted`, `gate.recorded`, `override.requested`, `override.decided`, `scope_change.decided`, `tenant.settings_updated`, `rule.version_created` (com `rule_version_ids` e, em regra de projeto ou repositório, `project_id`), `rule.approved`, `rule.rejected`, `rule.archived`, `role.assigned`, `integration.connected`, `cli_token.issued`, `project.created`, `project.updated`, `project.archived`, `project.unarchived`, `repository.linked`, `repository.unlinked`, `repository.claude_md_checked` (só quando status ou seções faltando mudam), `company_profile.updated`, `project_profile.updated`, `repository_profile.updated`, `repository_profile.removed`, `issue_template.created`, `issue_template.updated`, `issue_template.deleted` |
+| event_type | text | sim | ex. `issue.transitioned`, `spec.version_created`, `checkpoint.approved`, `feedback.submitted`, `gate.recorded`, `override.requested`, `override.decided`, `scope_change.decided`, `tenant.settings_updated`, `rule.version_created` (com `rule_version_ids` e, em regra de projeto ou repositório, `project_id`), `rule.approved`, `rule.rejected`, `rule.archived`, `role.assigned`, `integration.connected`, `cli_token.issued`, `project.created`, `project.updated`, `project.archived`, `project.unarchived`, `repository.linked`, `repository.unlinked`, `repository.claude_md_checked` (só quando status ou seções faltando mudam), `company_profile.updated`, `project_profile.updated`, `repository_profile.updated`, `repository_profile.removed`, `issue_template.created`, `issue_template.updated`, `issue_template.deleted`, `knowledge.document_uploaded` (versão 1 e novas versões), `knowledge.document_indexed`, `knowledge.document_ingestion_failed`, `knowledge.document_archived`. Em regra sugerida pela IA, `rule.version_created` tem `actor_type = system`. Os eventos `knowledge.*` levam ids, tipo, escopo, versão, tamanho e formato; nunca o título, o nome do arquivo nem o conteúdo |
 | from_state | issue_state | não | em transições |
 | to_state | issue_state | não | em transições |
 | spec_version | int | não | |
@@ -733,7 +747,7 @@ Avisos de consistência calculados no worker (ADR-0007) e exibidos na saúde da 
 
 ## Regras de integridade entre entidades
 
-- Toda FK entre tabelas de negócio é composta com `tenant_id`; é impossível referenciar linha de outro tenant. Exceções sem FK, conferidas no service dentro de `withTenant`: `rules.scope_id` (o repositório pode ser apagado e a regra fica) e `consistency_findings.rule_version_ids` (array).
+- Toda FK entre tabelas de negócio é composta com `tenant_id`; é impossível referenciar linha de outro tenant. Exceções sem FK, conferidas no service dentro de `withTenant`: `rules.scope_id` (o repositório pode ser apagado e a regra fica), `knowledge_documents.scope_id` e `knowledge_chunks.scope_id` (pelo mesmo motivo) e `consistency_findings.rule_version_ids` (array).
 - `issues.state` só muda pela máquina de estados; cada mudança grava um `domain_events` com `from_state`/`to_state` na mesma transação.
 - `spec_versions`, `rule_versions`, `gate_runs`, `ai_usage_records` e `domain_events` são somente inserção.
 - Um `pull_requests` só é criado se o head da branch for o `commit_sha` dos `gate_runs` aprovados da última iteração.
@@ -741,7 +755,7 @@ Avisos de consistência calculados no worker (ADR-0007) e exibidos na saúde da 
 - `specs.approved_version` só é definido na transição `spec_review → spec_approved` e precisa ser igual a `current_version`.
 - Um `override` só pode ser `approved` por usuário com `overrides.approve` e diferente de `requested_by`.
 - O tenant sempre tem ao menos um `role_assignments` de `tenant_admin` sem `project_id`.
-- `knowledge_chunks` de versões não atuais ou não `indexed` não entram na busca.
+- Só os `knowledge_chunks` da versão `indexed` mais recente de um documento não arquivado entram na busca.
 - Um repositório pertence a um único projeto; uma tarefa pertence ao projeto cujo `issue_tracker_project_key` corresponde à chave da tarefa.
 
 ## Dados iniciais (seed)

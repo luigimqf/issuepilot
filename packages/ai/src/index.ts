@@ -23,7 +23,33 @@ export {
   RULE_CONSISTENCY_PROMPT_VERSION,
   RULE_CONSISTENCY_SYSTEM_PROMPT,
 } from "./consistency/prompt.v2.js";
+export { AnthropicRuleSuggester, RULE_SUGGESTION_EFFORT } from "./anthropic/rule-suggestion.js";
+export type { AnthropicClientOptions } from "./anthropic/shared.js";
 export { createAiClients, type AiClients, type AiEnv } from "./factory.js";
+export {
+  FAKE_AI_SUGGESTIONS,
+  FAKE_RULE_SUGGESTION_MODEL,
+  FakeRuleSuggester,
+  fakeSuggestionUsage,
+} from "./fake/suggester.js";
+export {
+  buildRuleSuggestionMessage,
+  RULE_SUGGESTION_MAX_CHARS,
+  RULE_SUGGESTION_PROMPT_VERSION,
+  RULE_SUGGESTION_SYSTEM_PROMPT,
+} from "./suggestion/prompt.v1.js";
+export {
+  cleanSuggestions,
+  normalizeRuleTitle,
+  RULE_SUGGESTION_CATEGORIES,
+  RULE_SUGGESTION_LIMITS,
+  RULE_SUGGESTION_MAX_RULES,
+  RULE_SUGGESTION_SEVERITIES,
+  type RuleSuggester,
+  type RuleSuggestionInput,
+  type RuleSuggestionResult,
+  type SuggestedRule,
+} from "./suggestion/suggester.js";
 export {
   FAKE_AI_CONFLICTS,
   FAKE_AI_PROVIDER,

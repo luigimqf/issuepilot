@@ -7,6 +7,7 @@ import {
   consistencyFindingsRepo,
   createDbClient,
   identityRepo,
+  knowledgeRepo,
   rulesRepo,
   type DbClient,
 } from "../src/index.js";
@@ -18,6 +19,32 @@ function requiredEnv(name: string): string {
 }
 
 let client: DbClient;
+
+/** Documento com a versão 1, para a regra sugerida apontar (a FK chegou com a feature 006). */
+async function documentVersion(
+  t: { tenantId: string; userId: string },
+  title = "politica-lgpd.pdf",
+) {
+  const doc = await client.withTenant(t.tenantId, (tx) =>
+    knowledgeRepo.insertDocument(tx, {
+      id: randomUUID(),
+      versionId: randomUUID(),
+      tenantId: t.tenantId,
+      title,
+      docType: "compliance",
+      scopeType: "tenant",
+      scopeId: null,
+      uploadedBy: t.userId,
+      file: {
+        fileName: title,
+        mimeType: "application/pdf",
+        sizeBytes: 1450,
+        sha256: "a".repeat(64),
+      },
+    }),
+  );
+  return { documentId: doc.id, versionId: doc.versions[0]!.id };
+}
 
 /**
  * Espera até alguma conexão do banco de teste estar parada numa trava executando um comando que casa com
@@ -298,6 +325,7 @@ describe("pendências da checagem de consistência", () => {
     expect(await failures(edited.id)).toBe(0);
     expect(await failures(checked.id)).toBe(0);
 
+    const source = await documentVersion(t);
     const suggested = await client.withTenant(t.tenantId, async (tx) => {
       const rule = await rulesRepo.insertSuggestedRule(tx, {
         id: randomUUID(),
@@ -309,7 +337,7 @@ describe("pendências da checagem de consistência", () => {
         description: "Da IA.",
         category: "compliance",
         severity: "info",
-        sourceDocumentVersionId: randomUUID(),
+        sourceDocumentVersionId: source.versionId,
       });
       await rulesRepo.recordConsistencyFailure(tx, rule.id, 1);
       await rulesRepo.setRuleStatus(tx, rule.id, {

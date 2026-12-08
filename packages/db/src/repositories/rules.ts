@@ -5,6 +5,7 @@ import { and, asc, count, desc, eq, inArray, isNull, lt, or, sql, type SQL } fro
 import { alias } from "drizzle-orm/pg-core";
 import type { Tx } from "../client.js";
 import { projects, users } from "../schema/identity.js";
+import { knowledgeDocuments, knowledgeDocumentVersions } from "../schema/knowledge.js";
 import { repositories } from "../schema/projects.js";
 import { rules, ruleVersions } from "../schema/rules.js";
 
@@ -27,6 +28,14 @@ export interface RuleView extends RuleRow {
   /** Nome do projeto ou `dono/nome` do repositório; nulo no `tenant` e em repositório desvinculado. */
   scopeName: string | null;
   approvedByName: string | null;
+  /** Documento e versão de onde a IA sugeriu a regra (feature 006); nulo em regra criada pelo console. */
+  sourceDocument: RuleSourceDocument | null;
+}
+
+export interface RuleSourceDocument {
+  documentId: string;
+  title: string;
+  version: number;
 }
 
 export interface RuleVersionView extends RuleVersionRow {
@@ -57,6 +66,9 @@ function selectViews(tx: Tx) {
       projectId: projectIdSql,
       scopeName: scopeNameSql,
       approvedByName: approver.name,
+      sourceDocumentId: knowledgeDocuments.id,
+      sourceDocumentTitle: knowledgeDocuments.title,
+      sourceDocumentVersion: knowledgeDocumentVersions.version,
     })
     .from(rules)
     .innerJoin(
@@ -72,12 +84,30 @@ function selectViews(tx: Tx) {
       repositories,
       and(eq(rules.scopeType, "repository"), eq(repositories.id, rules.scopeId)),
     )
-    .leftJoin(approver, eq(approver.id, rules.approvedBy));
+    .leftJoin(approver, eq(approver.id, rules.approvedBy))
+    .leftJoin(
+      knowledgeDocumentVersions,
+      eq(knowledgeDocumentVersions.id, rules.sourceDocumentVersionId),
+    )
+    .leftJoin(knowledgeDocuments, eq(knowledgeDocuments.id, knowledgeDocumentVersions.documentId));
 }
 
 type ViewRow = Awaited<ReturnType<typeof selectViews>>[number];
 
-const toView = ({ rule, ...rest }: ViewRow): RuleView => ({ ...rule, ...rest });
+const toView = ({
+  rule,
+  sourceDocumentId,
+  sourceDocumentTitle,
+  sourceDocumentVersion,
+  ...rest
+}: ViewRow): RuleView => ({
+  ...rule,
+  ...rest,
+  sourceDocument:
+    sourceDocumentId !== null && sourceDocumentTitle !== null && sourceDocumentVersion !== null
+      ? { documentId: sourceDocumentId, title: sourceDocumentTitle, version: sourceDocumentVersion }
+      : null,
+});
 
 /** Em ordem de título (sem diferenciar maiúsculas). */
 const byTitle = [asc(sql`lower(${ruleVersions.title})`), asc(rules.id)];
@@ -234,7 +264,7 @@ export function insertRule(
 
 /**
  * Regra sugerida pela IA a partir de uma versão de documento (feature 006): nasce `suggested`, sem autor.
- * `sourceDocumentVersionId` ainda não tem FK (a tabela de documentos chega com a 006).
+ * `sourceDocumentVersionId` é a versão do documento de origem (FK desde a feature 006).
  */
 export function insertSuggestedRule(
   tx: Tx,
@@ -345,6 +375,63 @@ export async function retireRepositoryRules(
     return rows.map(toView);
   };
   return { archived: await views(archived), rejected: await views(rejected) };
+}
+
+/** Ids das versões de um documento (subconsulta). */
+const versionsOfDocument = (tx: Tx, documentId: string) =>
+  tx
+    .select({ id: knowledgeDocumentVersions.id })
+    .from(knowledgeDocumentVersions)
+    .where(eq(knowledgeDocumentVersions.documentId, documentId));
+
+/**
+ * Títulos (da versão atual) das regras que a IA já sugeriu a partir de qualquer versão do documento, em
+ * qualquer status: a sugestão de uma versão nova não repete o que já foi sugerido, aprovado ou recusado.
+ */
+export async function listRuleTitlesFromDocument(tx: Tx, documentId: string): Promise<string[]> {
+  const rows = await tx
+    .select({ title: ruleVersions.title })
+    .from(rules)
+    .innerJoin(
+      ruleVersions,
+      and(
+        eq(ruleVersions.tenantId, rules.tenantId),
+        eq(ruleVersions.ruleId, rules.id),
+        eq(ruleVersions.version, rules.currentVersion),
+      ),
+    )
+    .where(inArray(rules.sourceDocumentVersionId, versionsOfDocument(tx, documentId)));
+  return rows.map((row) => row.title);
+}
+
+/**
+ * Arquivamento do documento: recusa as regras sugeridas pendentes que vieram dele (as já ativas não mudam).
+ * Devolve as recusadas, para o evento de cada uma.
+ */
+export async function rejectSuggestedRulesOfDocument(
+  tx: Tx,
+  documentId: string,
+): Promise<RuleView[]> {
+  const rejected = await tx
+    .update(rules)
+    .set({ status: "rejected", updatedAt: sql`now()` })
+    .where(
+      and(
+        eq(rules.status, "suggested"),
+        inArray(rules.sourceDocumentVersionId, versionsOfDocument(tx, documentId)),
+      ),
+    )
+    .returning({ id: rules.id });
+  if (rejected.length === 0) return [];
+  const rows = await selectViews(tx)
+    .where(
+      inArray(
+        rules.id,
+        rejected.map((r) => r.id),
+      ),
+    )
+    .orderBy(...byTitle);
+  return rows.map(toView);
 }
 
 /** Histórico da regra, da versão mais nova para a mais antiga, com o nome do autor. */

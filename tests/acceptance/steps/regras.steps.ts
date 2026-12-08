@@ -21,6 +21,7 @@ interface RuleBody {
   approvedBy?: string | null;
   approvedAt?: string | null;
   sourceDocumentVersionId?: string | null;
+  sourceDocument?: { documentId: string; title: string; version: number } | null;
 }
 
 interface RuleSeed {
@@ -69,10 +70,11 @@ async function decideViaApi(world: World, ruleId: string, action: string) {
   expect(res.status, JSON.stringify(res.body)).toBe(200);
 }
 
-/** Regra sugerida, como a feature 006 vai gravar depois de indexar um documento. */
+/** Regra sugerida a partir de "politica-lgpd.pdf" v1, como o worker grava depois de indexar (feature 006). */
 async function suggestRule(world: World, title: string): Promise<RuleBody> {
   const tenantId = world.meTenant!.id;
-  const sourceDocumentVersionId = randomUUID();
+  const source = await world.seedDocumentVersion(world.meTenant!);
+  const sourceDocumentVersionId = source.versionId;
   const row = await world.db.withTenant(tenantId, (tx) =>
     rulesRepo.insertSuggestedRule(tx, {
       id: randomUUID(),
@@ -384,7 +386,6 @@ Then("regras arquivadas, recusadas ou sugeridas não aparecem", async ({ world }
 // ── Sugeridas ──
 Given(
   /^uma regra "sugerida" pela IA a partir de "([^"]*)" v(\d+)$/,
-  // O nome do documento só aparece na tela com a 006; aqui a regra guarda o id da versão do documento.
   async ({ world }, _document: string, _version: string) => {
     await suggestRule(world, "Dados pessoais só com base legal registrada");
   },
@@ -408,6 +409,8 @@ Then("a regra fica ativa, com aprovador e documento de origem registrados", asyn
     currentVersion: 1,
     approvedBy: world.me!.id,
     sourceDocumentVersionId: seeded.sourceDocumentVersionId,
+    // Feature 006: o documento e a versão de origem vêm resolvidos.
+    sourceDocument: { title: "politica-lgpd.pdf", version: 1 },
   });
   expect(rule.approvedAt).toBeTruthy();
 });

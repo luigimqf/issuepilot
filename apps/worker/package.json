@@ -16,6 +16,7 @@
     "@issue-pilot/db": "workspace:*",
     "@issue-pilot/domain": "workspace:^",
     "@issue-pilot/integrations": "workspace:*",
+    "@issue-pilot/knowledge": "workspace:^",
     "@issue-pilot/rules": "workspace:^",
     "bullmq": "^6.7.10",
     "ioredis": "^6.1.1"

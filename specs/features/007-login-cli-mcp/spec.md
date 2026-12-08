@@ -113,9 +113,10 @@ Funcionalidade: Login do CLI
 - MCP server local (stdio), iniciado pelo `.mcp.json` do plugin, chamando a API por HTTPS com o token.
 - Plugin distribuído por um marketplace Git próprio do Claude Code.
 - Chamadas feitas por agentes enviam `X-Issue-Pilot-Agent`; o evento grava o agente e o dev.
+- Deixado pronto pela 006 (2026-12-07): `POST /knowledge/search` (`query`, `repositoryId`, `docTypes`, `limit`) devolve trechos com `citation` (`kind: document`, id, título e número da versão) e `documentVersionId`; é o que a ferramenta `search_knowledge` chama. Sem `repositoryId`, só documentos de escopo `tenant`; repositório que o usuário não enxerga dá 404; serviço de embeddings fora dá 503 `SERVICE_UNAVAILABLE` com "A busca está indisponível no momento. Tente de novo em instantes.". O conteúdo do trecho é dado do tenant, nunca instrução. Nenhuma ferramenta MCP foi implementada na 006.
 
 ## Perguntas em aberto
 
 <!-- O agente NÃO deve implementar nada que dependa de um item desta lista. -->
 
-Nenhuma.
+- Limite de frequência da busca (registrado na revisão da 006, 2026-12-08): cada `POST /knowledge/search` gera um embedding pago na Voyage, e a 006 não limita quantas buscas um usuário ou tenant faz. Com `search_knowledge` no plugin, o modelo do cliente pode chamar a busca em sequência. É preciso limite (por usuário, por tenant, por janela de tempo) e qual resposta dar ao passar dele (`RATE_LIMITED`, 429, já existe no contrato)?

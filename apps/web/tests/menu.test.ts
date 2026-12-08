@@ -30,6 +30,7 @@ describe("menu por permissão", () => {
       "Perfil da empresa",
       "Templates de tarefa",
       "Regras",
+      "Base de conhecimento",
     ]);
     expect(labelsFor("po")).toEqual([
       "Início",
@@ -37,8 +38,15 @@ describe("menu por permissão", () => {
       "Mapeamento de status",
       "Perfil da empresa",
       "Templates de tarefa",
+      "Base de conhecimento",
     ]);
-    expect(labelsFor("tech_lead")).toEqual(["Início", "Projetos", "Templates de tarefa", "Regras"]);
+    expect(labelsFor("tech_lead")).toEqual([
+      "Início",
+      "Projetos",
+      "Templates de tarefa",
+      "Regras",
+      "Base de conhecimento",
+    ]);
   });
 
   it("users.manage restrito a projeto não basta", () => {
@@ -112,5 +120,27 @@ describe("menu por permissão", () => {
   it("rótulo do papel principal", () => {
     expect(primaryRoleLabel(["developer", "tenant_admin"])).toBe("Tenant Admin");
     expect(primaryRoleLabel([])).toBeNull();
+  });
+
+  // Feature 006.
+  it("Base de conhecimento para quem envia documentos (Admin, Tech Lead e PO), em qualquer escopo", () => {
+    const labelsFor = (role: RoleKey, projectId: string | null = null) =>
+      menuFor(BASE_ROLES[role].permissions.map((permission) => ({ permission, projectId }))).map(
+        (i) => i.label,
+      );
+    for (const role of ["tenant_admin", "tech_lead", "po"] as const) {
+      expect(labelsFor(role)).toContain("Base de conhecimento");
+    }
+    // PO restrito a um projeto também entra: a tela mostra só o que o escopo dele alcança.
+    expect(labelsFor("po", "0190a000-0000-7000-8000-000000000001")).toContain(
+      "Base de conhecimento",
+    );
+    for (const role of ["developer", "auditor"] as const) {
+      expect(labelsFor(role)).not.toContain("Base de conhecimento");
+    }
+    const item = menuFor([{ permission: "knowledge.upload", projectId: null }]).find(
+      (i) => i.label === "Base de conhecimento",
+    );
+    expect(item).toMatchObject({ href: "/base-de-conhecimento", icon: "book" });
   });
 });

@@ -55,7 +55,11 @@ export const rules = pgTable(
      * varredura diária para de reenfileirar; volta a 0 com versão nova, aprovação ou checagem concluída.
      */
     consistencyFailures: integer("consistency_failures").notNull().default(0),
-    /** Quando sugerida pela IA. Sem FK até `knowledge_document_versions` existir (feature 006). */
+    /**
+     * Quando sugerida pela IA: versão do documento de origem. A FK composta para
+     * `knowledge_document_versions` é criada como `NOT VALID` na parte manual da 0009_knowledge (o schema de
+     * regras não importa o de conhecimento, que já importa este).
+     */
     sourceDocumentVersionId: uuid("source_document_version_id"),
     approvedBy: uuid("approved_by"),
     approvedAt: timestamp("approved_at", { withTimezone: true }),

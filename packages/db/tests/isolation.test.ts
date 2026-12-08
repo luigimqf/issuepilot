@@ -36,6 +36,9 @@ type Fixture = {
   ruleVersionId: string;
   findingId: string;
   aiUsageId: string;
+  documentId: string;
+  documentVersionId: string;
+  chunkId: string;
   eventId: string;
 };
 
@@ -71,6 +74,9 @@ async function seedTenant(label: string): Promise<Fixture> {
     ruleVersionId: randomUUID(),
     findingId: randomUUID(),
     aiUsageId: randomUUID(),
+    documentId: randomUUID(),
+    documentVersionId: randomUUID(),
+    chunkId: randomUUID(),
     eventId: "",
   };
   await app.begin(async (tx) => {
@@ -122,6 +128,20 @@ async function seedTenant(label: string): Promise<Fixture> {
     await tx`
       insert into ai_usage_records (id, tenant_id, operation, provider, model, input_tokens, output_tokens)
       values (${f.aiUsageId}, ${f.tenantId}, 'consistency_check', 'fake', 'fake-model', 10, 2)`;
+    await tx`
+      insert into knowledge_documents (id, tenant_id, title, doc_type, scope_type)
+      values (${f.documentId}, ${f.tenantId}, 'politica-lgpd.pdf', 'compliance', 'tenant')`;
+    await tx`
+      insert into knowledge_document_versions
+        (id, tenant_id, document_id, version, storage_key, file_name, mime_type, size_bytes, sha256, uploaded_by)
+      values (${f.documentVersionId}, ${f.tenantId}, ${f.documentId}, 1,
+              ${`tenants/${f.tenantId}/knowledge/${f.documentId}/1`}, 'politica-lgpd.pdf', 'application/pdf',
+              1450, ${"0".repeat(64)}, ${f.userId})`;
+    await tx`
+      insert into knowledge_chunks
+        (id, tenant_id, document_version_id, ordinal, content, embedding, scope_type, doc_type)
+      values (${f.chunkId}, ${f.tenantId}, ${f.documentVersionId}, 0, 'Nenhum sistema pode logar CPF.',
+              ${`[${Array.from({ length: 1024 }, () => "0.03").join(",")}]`}::vector, 'tenant', 'compliance')`;
     const [event] = await tx`
       insert into domain_events (tenant_id, actor_type, actor_id, event_type, payload)
       values (${f.tenantId}, 'user', ${f.userId}, 'role.assigned', ${tx.json({ roleKey: "tenant_admin" })})
@@ -152,6 +172,9 @@ const BUSINESS_TABLES = [
   ["rules", "ruleId"],
   ["rule_versions", "ruleVersionId"],
   ["consistency_findings", "findingId"],
+  ["knowledge_documents", "documentId"],
+  ["knowledge_document_versions", "documentVersionId"],
+  ["knowledge_chunks", "chunkId"],
   ["ai_usage_records", "aiUsageId"],
   ["domain_events", "eventId"],
 ] as const;

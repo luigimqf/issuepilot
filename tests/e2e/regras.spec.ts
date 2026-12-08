@@ -6,7 +6,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { createDbClient, rulesRepo, type DbClient } from "@issue-pilot/db";
 import { expect, test, type Page } from "@playwright/test";
 import postgres from "postgres";
-import { World, type TenantFixture } from "../support/world.js";
+import { seedDocumentVersion, World, type TenantFixture } from "../support/world.js";
 
 let db: DbClient;
 let sql: postgres.Sql;
@@ -104,8 +104,9 @@ async function decide(world: World, tenant: TenantFixture, ruleId: string, actio
   expect(res.status, JSON.stringify(res.body)).toBe(200);
 }
 
-/** Regra sugerida, como a feature 006 vai gravar (não há rota para isso). Sem projeto, de escopo tenant. */
-function suggestRule(tenant: TenantFixture, title: string, projectId?: string) {
+/** Regra sugerida a partir de um documento, como o worker grava (feature 006). Sem projeto, de escopo tenant. */
+async function suggestRule(tenant: TenantFixture, title: string, projectId?: string) {
+  const source = await seedDocumentVersion(db, tenant);
   return db.withTenant(tenant.id, (tx) =>
     rulesRepo.insertSuggestedRule(tx, {
       id: randomUUID(),
@@ -117,7 +118,7 @@ function suggestRule(tenant: TenantFixture, title: string, projectId?: string) {
       description: `Descrição de ${title}.`,
       category: "compliance",
       severity: "warning",
-      sourceDocumentVersionId: randomUUID(),
+      sourceDocumentVersionId: source.versionId,
     }),
   );
 }

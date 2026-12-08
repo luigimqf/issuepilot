@@ -112,6 +112,7 @@ Funcionalidade: Spec e checkpoint 1
 - `spec_generating` sem `save_spec` por 2 h volta ao estado anterior (feature 009).
 - Varredura de segredos no contexto servido pela API (`get_issue_context`, `search_knowledge`) e antes de qualquer chamada de IA no servidor.
 - Spec gerada em `ready` quando já existe spec (retorno após mudança de escopo) é uma nova versão sobre a existente (delta), não uma spec do zero.
+- Deixado pronto pela 006 (2026-12-07): `POST /knowledge/search` e `knowledgeRepo.searchChunks` devolvem os trechos da versão `indexed` mais recente de cada documento que vale para o repositório (tenant, projeto e o próprio repositório), com a citação de documento e versão e o `documentVersionId` (o que a spec grava como fonte). O conteúdo dos trechos passa pela varredura de segredos na ingestão, antes de ser gravado; a consulta também, antes do embedding. A API gera o embedding da consulta (ADR-0009). Nada da geração de spec foi implementado na 006.
 
 ## Perguntas em aberto
 

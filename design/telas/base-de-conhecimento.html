@@ -1,0 +1,854 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mockup · Base de conhecimento — issue-pilot</title>
+    <!--
+      Mockup da feature 006 (RF-010): tela Base de conhecimento.
+      Textos da tabela "Textos da interface" de specs/features/006-base-conhecimento/spec.md.
+      Textos marcados com o selo "proposto" NÃO estão na spec e precisam de aprovação.
+      CSS base de regras.html (tokens de design/tokens.json, claro e escuro).
+      Use os botões do topo para alternar o estado mostrado e o tema.
+    -->
+    <style>
+      :root {
+        --primary: #2563eb;
+        --primary-foreground: #ffffff;
+        --background: #ffffff;
+        --foreground: #0f172a;
+        --muted: #f1f5f9;
+        --muted-foreground: #64748b;
+        --border: #e2e8f0;
+        --success: #16a34a;
+        --warning: #d97706;
+        --danger: #dc2626;
+        --radius-sm: 0.25rem;
+        --radius-md: 0.5rem;
+        --radius-lg: 0.75rem;
+        --font-sans: Inter, system-ui, sans-serif;
+        --font-mono: "JetBrains Mono", ui-monospace, monospace;
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        --primary: #60a5fa;
+        --primary-foreground: #0b1120;
+        --background: #0b1120;
+        --foreground: #e2e8f0;
+        --muted: #1e293b;
+        --muted-foreground: #94a3b8;
+        --border: #334155;
+        --success: #22c55e;
+        --warning: #f59e0b;
+        --danger: #f87171;
+        color-scheme: dark;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: var(--font-sans);
+        font-size: 14px;
+        line-height: 1.5;
+        color: var(--foreground);
+        background: var(--background);
+      }
+      button, input, select { font: inherit; color: inherit; }
+
+      /* Barra do mockup (não faz parte da tela) */
+      .mock-bar {
+        position: sticky; top: 0; z-index: 50;
+        display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;
+        padding: 0.5rem 1rem; border-bottom: 1px dashed var(--border);
+        background: var(--muted); font-size: 12px;
+      }
+      .mock-bar strong { margin-right: 0.5rem; }
+      .mock-bar button {
+        border: 1px solid var(--border); background: var(--background);
+        border-radius: var(--radius-sm); padding: 0.125rem 0.5rem; cursor: pointer;
+      }
+      .mock-bar button[aria-pressed="true"] { border-color: var(--primary); color: var(--primary); }
+      .proposed {
+        display: inline-block; margin-left: 0.25rem; padding: 0 0.25rem;
+        border: 1px dashed var(--warning); border-radius: var(--radius-sm);
+        font-size: 10px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase;
+        color: var(--muted-foreground); vertical-align: middle;
+      }
+      body.hide-proposed .proposed { display: none; }
+
+      /* Shell */
+      .shell { display: grid; grid-template-columns: 232px 1fr; min-height: calc(100vh - 41px); }
+      .sidebar {
+        border-right: 1px solid var(--border); padding: 1rem 0.75rem;
+        display: flex; flex-direction: column; gap: 1rem;
+      }
+      .brand { font-weight: 600; padding: 0 0.5rem; }
+      .tenant { font-size: 12px; color: var(--muted-foreground); padding: 0 0.5rem; }
+      .nav { display: flex; flex-direction: column; gap: 2px; }
+      .nav a {
+        display: flex; align-items: center; gap: 0.5rem; padding: 0.375rem 0.5rem;
+        border-radius: var(--radius-md); color: var(--muted-foreground); text-decoration: none;
+      }
+      .nav a[aria-current="page"] { background: var(--muted); color: var(--foreground); font-weight: 500; }
+      .nav svg, .icon { width: 16px; height: 16px; flex: none; }
+      .user-menu {
+        margin-top: auto; display: flex; gap: 0.5rem; align-items: center;
+        padding: 0.5rem; border-top: 1px solid var(--border); font-size: 12px;
+      }
+      .avatar {
+        width: 28px; height: 28px; border-radius: 999px; background: var(--muted);
+        display: grid; place-items: center; font-weight: 600; font-size: 11px;
+      }
+      main { padding: 1.5rem 2rem 3rem; max-width: 1120px; width: 100%; min-width: 0; }
+
+      /* Cabeçalho */
+      .page-header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1.25rem; }
+      h1 { font-size: 20px; font-weight: 600; margin: 0; }
+      h2 { font-size: 15px; font-weight: 600; margin: 0; }
+      .subtle { color: var(--muted-foreground); }
+
+      /* Botões */
+      .btn {
+        display: inline-flex; align-items: center; gap: 0.375rem; justify-content: center;
+        height: 34px; padding: 0 0.875rem; border-radius: var(--radius-md);
+        border: 1px solid var(--border); background: var(--background); cursor: pointer; font-weight: 500;
+      }
+      .btn-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
+      .btn-ghost { border-color: transparent; background: transparent; }
+      .btn-sm { height: 28px; padding: 0 0.5rem; font-size: 13px; }
+      .btn:focus-visible, input:focus-visible, select:focus-visible, .nav a:focus-visible {
+        outline: 2px solid var(--primary); outline-offset: 2px;
+      }
+
+      /* Cartões e tabelas */
+      .card { border: 1px solid var(--border); border-radius: var(--radius-lg); margin-bottom: 1.5rem; }
+      .card-header { display: flex; justify-content: space-between; align-items: center; padding: 0.875rem 1rem; border-bottom: 1px solid var(--border); }
+      .card-body { padding: 1rem; }
+      .table-wrap { overflow-x: auto; }
+      table { width: 100%; border-collapse: collapse; }
+      th, td { text-align: left; padding: 0.625rem 1rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
+      th { font-size: 12px; font-weight: 500; color: var(--muted-foreground); white-space: nowrap; }
+      tr:last-child td { border-bottom: 0; }
+      .person { display: flex; flex-direction: column; }
+      .person small { color: var(--muted-foreground); }
+      .badges { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+      .badge {
+        display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.0625rem 0.5rem;
+        border-radius: 999px; border: 1px solid var(--border); font-size: 12px; white-space: nowrap;
+      }
+      .badge .scope { color: var(--muted-foreground); }
+      .badge button { border: 0; background: none; padding: 0; cursor: pointer; color: var(--muted-foreground); line-height: 1; }
+      .status { display: inline-flex; align-items: center; gap: 0.375rem; font-size: 13px; }
+      .dot { width: 8px; height: 8px; border-radius: 999px; background: var(--success); }
+      .dot.off { background: var(--muted-foreground); }
+      .dot.warn { background: var(--warning); }
+      .mono { font-family: var(--font-mono); font-size: 12px; }
+      .actions { display: flex; gap: 0.25rem; justify-content: flex-end; }
+
+      /* Formulários */
+      .field { display: flex; flex-direction: column; gap: 0.375rem; margin-bottom: 1rem; }
+      label, .label { font-weight: 500; }
+      .help { font-size: 12px; color: var(--muted-foreground); }
+      input[type="email"], input[type="text"], input[type="number"], select {
+        height: 36px; padding: 0 0.625rem; border: 1px solid var(--border);
+        border-radius: var(--radius-md); background: var(--background); width: 100%;
+      }
+      input[type="number"] { width: 96px; }
+      .invalid { border-color: var(--danger) !important; }
+      .error-text { font-size: 12px; color: var(--danger); display: flex; gap: 0.25rem; align-items: center; }
+      .radios { display: flex; gap: 1rem; flex-wrap: wrap; }
+      .radios label { font-weight: 400; display: flex; gap: 0.375rem; align-items: center; }
+      .row { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+
+      /* Alertas e toasts */
+      .alert {
+        display: flex; gap: 0.5rem; align-items: flex-start; padding: 0.75rem 1rem;
+        border: 1px solid var(--border); border-left: 4px solid var(--danger);
+        border-radius: var(--radius-md); margin-bottom: 1rem;
+      }
+      .toast {
+        position: fixed; right: 1.5rem; bottom: 1.5rem; z-index: 40;
+        display: flex; gap: 0.5rem; align-items: center; padding: 0.75rem 1rem;
+        border: 1px solid var(--border); border-left: 4px solid var(--success);
+        border-radius: var(--radius-md); background: var(--background); box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+      }
+
+      /* Diálogo */
+      .overlay { position: fixed; inset: 0; z-index: 45; background: rgb(15 23 42 / 0.45); display: grid; place-items: center; padding: 1rem; }
+      .dialog {
+        width: min(480px, 100%); background: var(--background); border: 1px solid var(--border);
+        border-radius: var(--radius-lg); box-shadow: 0 16px 48px rgb(0 0 0 / 0.2);
+      }
+      .dialog header { padding: 1rem 1.25rem 0; }
+      .dialog .body { padding: 1rem 1.25rem; }
+      .dialog footer { display: flex; justify-content: flex-end; gap: 0.5rem; padding: 0 1.25rem 1.25rem; }
+
+      /* Estado vazio e página sem tenant */
+      .empty { text-align: center; padding: 2rem 1rem; color: var(--muted-foreground); }
+      .empty svg { width: 28px; height: 28px; margin-bottom: 0.5rem; }
+      .no-tenant { min-height: calc(100vh - 41px); display: grid; place-items: center; padding: 2rem; text-align: center; }
+      .no-tenant .box { max-width: 420px; }
+
+      [hidden] { display: none !important; }
+
+      @media (max-width: 760px) {
+        .shell { grid-template-columns: 1fr; }
+        .sidebar { flex-direction: row; flex-wrap: wrap; align-items: center; border-right: 0; border-bottom: 1px solid var(--border); }
+        .nav { flex-direction: row; }
+        .user-menu { margin-top: 0; border-top: 0; margin-left: auto; }
+        main { padding: 1rem; }
+        .page-header { flex-direction: column; align-items: stretch; }
+        .row { grid-template-columns: 1fr; }
+        .hide-sm { display: none; }
+      }
+    
+      /* Projetos */
+      .toolbar { display: flex; gap: 0.75rem; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; }
+      .toolbar label { font-weight: 400; display: flex; gap: 0.375rem; align-items: center; }
+      .project-title { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+      .key { font-family: var(--font-mono); font-size: 12px; padding: 0 0.375rem; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--muted-foreground); }
+      .card.archived { opacity: 0.75; }
+      .seal { display: inline-flex; align-items: center; gap: 0.375rem; padding: 0.0625rem 0.5rem; border-radius: 999px; font-size: 12px; font-weight: 500; border: 1px solid; white-space: nowrap; }
+      .seal.ok { color: var(--success); border-color: var(--success); }
+      .seal.bad { color: var(--danger); border-color: var(--danger); }
+      .seal.warn { color: var(--warning); border-color: var(--warning); white-space: normal; }
+      .seal.unknown { color: var(--muted-foreground); border-color: var(--border); }
+      .blocking { display: block; margin-top: 0.25rem; font-size: 12px; color: var(--danger); }
+      .repo-list { display: flex; flex-direction: column; gap: 0; max-height: 280px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-md); }
+      .repo-option { display: flex; gap: 0.625rem; align-items: center; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--border); font-weight: 400; }
+      .repo-option:last-child { border-bottom: 0; }
+      .repo-option small { color: var(--muted-foreground); margin-left: auto; white-space: nowrap; }
+      input[type="search"] { height: 36px; padding: 0 0.625rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--background); width: 100%; margin-bottom: 0.75rem; }
+      .alert.info { border-left-color: var(--primary); }
+      a { color: var(--primary); }
+      .dialog.wide { width: min(560px, 100%); }
+
+      /* Perfis e templates (feature 004) */
+      textarea {
+        padding: 0.5rem 0.625rem; border: 1px solid var(--border); border-radius: var(--radius-md);
+        background: var(--background); width: 100%; font: inherit; color: inherit; resize: vertical;
+      }
+      textarea:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+      fieldset.group { padding: 0.5rem 1rem 1rem; min-width: 0; }
+      fieldset.group legend, fieldset.tfield legend { font-size: 15px; font-weight: 600; padding: 0 0.375rem; }
+      fieldset.group > .help { margin: 0 0 0.75rem; }
+      .rows { display: flex; flex-direction: column; }
+      .pair { display: grid; grid-template-columns: 1fr 2fr auto; gap: 0.75rem; align-items: start; }
+      .single { display: grid; grid-template-columns: 1fr auto; gap: 0.75rem; align-items: start; }
+      .pair > .btn, .single > .btn { margin-top: 1.625rem; }
+      .pair .field, .single .field { margin-bottom: 0.75rem; }
+      .empty.slim { padding: 0.75rem 0; text-align: left; }
+      .form-actions { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
+      .defs { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; margin: 0.5rem 0 1rem; }
+      .defs dt { font-weight: 500; }
+      .defs dd { margin: 0; color: var(--muted-foreground); }
+      #readonly h2 { margin-top: 1rem; }
+      #readonly h2:first-child { margin-top: 0; }
+      fieldset.tfield { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 0.5rem 0.875rem 0.75rem; margin: 0 0 0.875rem; min-width: 0; }
+      fieldset.tfield legend { font-size: 13px; }
+      .check { display: inline-flex; gap: 0.375rem; align-items: center; font-weight: 400; margin-bottom: 0.875rem; }
+      .dialog.tall { width: min(680px, 100%); max-height: calc(100vh - 2rem); display: flex; flex-direction: column; }
+      .dialog.tall .body { overflow: auto; }
+      .mock-note { margin-top: 2rem; border: 1px dashed var(--border); border-radius: var(--radius-md); padding: 0.5rem 0.75rem; font-size: 12px; }
+      .mock-note pre { font-family: var(--font-mono); background: var(--muted); padding: 0.75rem; border-radius: var(--radius-sm); overflow: auto; }
+      .profile { border-top: 1px solid var(--border); }
+      .profile > button.toggle { width: 100%; display: flex; align-items: center; gap: 0.5rem; padding: 0.625rem 1rem; border: 0; background: none; cursor: pointer; font-weight: 500; text-align: left; }
+      .profile .panel { padding: 0 1rem 1rem; }
+      .profile .defs { grid-template-columns: minmax(140px, max-content) 1fr; }
+      @media (max-width: 760px) {
+        .pair { grid-template-columns: 1fr auto; }
+        .pair .field:nth-child(2) { grid-column: 1; }
+      }
+      /* Regras (feature 005) */
+      .tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--border); margin-bottom: 1rem; }
+      .tabs [role="tab"] {
+        border: 0; background: none; padding: 0.5rem 0.75rem; cursor: pointer; font-weight: 500;
+        color: var(--muted-foreground); border-bottom: 2px solid transparent; margin-bottom: -1px;
+      }
+      .tabs [role="tab"][aria-selected="true"] { color: var(--foreground); border-bottom-color: var(--primary); }
+      .tabs [role="tab"]:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+      .toolbar { align-items: flex-end; }
+      .filter { display: flex; flex-direction: column; gap: 0.25rem; }
+      .filter label { font-size: 12px; font-weight: 500; color: var(--muted-foreground); }
+      .filter select { width: auto; min-width: 160px; }
+      .rules { list-style: none; margin: 0 0 1rem; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); }
+      .rule { padding: 0.875rem 1rem; border-bottom: 1px solid var(--border); }
+      .rule:last-child { border-bottom: 0; }
+      .rule-head { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+      .rule-head h2 { font-size: 14px; }
+      .rule-head .actions { margin-left: auto; }
+      .version { font-family: var(--font-mono); font-size: 12px; padding: 0 0.375rem; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--muted-foreground); }
+      .rule-meta { display: flex; flex-wrap: wrap; gap: 0.375rem; align-items: center; margin: 0.375rem 0; }
+      /* Texto na cor normal; a cor da severidade fica só no ponto (contraste do axe em texto pequeno). */
+      .tag { display: inline-flex; align-items: center; gap: 0.375rem; padding: 0.0625rem 0.5rem; border: 1px solid var(--border); border-radius: 999px; font-size: 12px; white-space: nowrap; }
+      .tag.state { background: var(--muted); font-weight: 500; }
+      .dot.danger { background: var(--danger); }
+      .origin { font-size: 12px; color: var(--muted-foreground); }
+      .rule-desc { margin: 0; color: var(--muted-foreground); max-width: 80ch; }
+      .muted-rule h2 { color: var(--muted-foreground); }
+      .conflict {
+        display: flex; gap: 0.5rem; align-items: flex-start; margin-top: 0.625rem; padding: 0.5rem 0.75rem;
+        border: 1px solid var(--border); border-left: 4px solid var(--warning); border-radius: var(--radius-md);
+      }
+      .conflict .icon { color: var(--warning); margin-top: 2px; }
+      .conflict-title { font-weight: 500; }
+      .source { display: flex; gap: 0.375rem; align-items: center; margin: 0.5rem 0 0; font-size: 12px; color: var(--muted-foreground); }
+      .pager { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+      .btn[disabled] { opacity: 0.5; cursor: default; }
+      .btn-danger { border-color: var(--danger); color: var(--danger); }
+      .versions { list-style: none; margin: 0 0 1rem; padding: 0; }
+      .versions li { padding: 0.75rem 0; border-bottom: 1px solid var(--border); }
+      .versions li:first-child { padding-top: 0; }
+      .version-head { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+      @media (max-width: 760px) {
+        .rule-head .actions { margin-left: 0; width: 100%; justify-content: flex-start; }
+        .filter select { min-width: 0; width: 100%; }
+        .filter { flex: 1 1 140px; }
+      }
+      /* Base de conhecimento (feature 006) */
+      .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+      .dropzone {
+        display: flex; flex-direction: column; align-items: center; gap: 0.25rem; text-align: center;
+        padding: 1.5rem 1rem; margin-bottom: 1.25rem; cursor: pointer; font-weight: 400;
+        border: 2px dashed var(--border); border-radius: var(--radius-lg); background: var(--muted);
+      }
+      .dropzone .icon { width: 24px; height: 24px; color: var(--muted-foreground); }
+      .dropzone-text { font-weight: 500; }
+      /* Sobre o fundo muted, o texto de apoio fica na cor normal (o cinza dá 4,34:1 no axe). */
+      .dropzone .help, .file-chip .subtle { color: var(--foreground); }
+      .dropzone:hover, .dropzone.dragging { border-color: var(--primary); }
+      .dropzone.dragging { background: var(--background); }
+      .dropzone:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
+      .live-note { display: flex; gap: 0.375rem; align-items: center; margin: 0 0 0.5rem; font-size: 12px; }
+      .docs { list-style: none; margin: 0 0 1rem; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); }
+      .doc { padding: 0.875rem 1rem; border-bottom: 1px solid var(--border); }
+      .doc:last-child { border-bottom: 0; }
+      .doc-head { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+      .doc-head h2 { font-size: 14px; overflow-wrap: anywhere; }
+      .doc-head .actions { margin-left: auto; flex-wrap: wrap; }
+      .doc-meta { display: flex; flex-wrap: wrap; gap: 0.375rem; align-items: center; margin-top: 0.375rem; }
+      /* Texto na cor normal; a cor do status fica só no ponto (contraste do axe em texto pequeno). */
+      .dot.busy { background: var(--primary); animation: pulse 1.2s ease-in-out infinite; }
+      @keyframes pulse { 50% { opacity: 0.35; } }
+      @media (prefers-reduced-motion: reduce) { .dot.busy { animation: none; } }
+      .failure {
+        display: flex; gap: 0.5rem; align-items: flex-start; margin-top: 0.625rem; padding: 0.5rem 0.75rem;
+        border: 1px solid var(--border); border-left: 4px solid var(--danger); border-radius: var(--radius-md);
+      }
+      .failure .icon { color: var(--danger); margin-top: 2px; }
+      .in-use { display: flex; gap: 0.375rem; align-items: center; margin: 0.5rem 0 0; font-size: 12px; color: var(--muted-foreground); }
+      .file-chip {
+        display: flex; gap: 0.5rem; align-items: center; padding: 0.5rem 0.75rem; margin-bottom: 1rem;
+        border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--muted);
+      }
+      .file-chip span:first-of-type { font-weight: 500; overflow-wrap: anywhere; }
+      .file-chip .subtle { margin-left: auto; white-space: nowrap; }
+      input[type="file"] { width: 100%; }
+      .toast-stack { position: fixed; right: 1.5rem; bottom: 1.5rem; z-index: 40; display: flex; flex-direction: column; gap: 0.5rem; }
+      .toast-stack .toast { position: static; }
+      .mock-note ul { margin: 0.5rem 0 0; padding-left: 1.25rem; }
+      @media (max-width: 760px) {
+        .doc-head .actions { margin-left: 0; width: 100%; justify-content: flex-start; }
+        /* Seis itens de menu não cabem numa linha: quebram, e a página não ganha rolagem horizontal. */
+        .nav { flex-wrap: wrap; }
+        .live-note { align-items: flex-start; }
+      }
+    </style>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <!-- Ícones Lucide (home, users, folder-git-2, plus, x, check, alert-circle, refresh-cw, github, plug) -->
+      <symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10a2 2 0 0 1 .7-1.5l7-6a2 2 0 0 1 2.6 0l7 6a2 2 0 0 1 .7 1.5v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-8h6v8"/></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v5"/><circle cx="13" cy="12" r="2"/><path d="M18 19c-2.8 0-5-2.2-5-5v8"/><circle cx="20" cy="19" r="2"/></symbol>
+      <symbol id="i-plug" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></symbol>
+      <symbol id="i-map" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.1 5.6a2 2 0 0 0 1.8 0l3.7-1.8A1 1 0 0 1 21 4.6v12.8a1 1 0 0 1-.6.9l-4.5 2.2a2 2 0 0 1-1.8 0l-4.2-2.1a2 2 0 0 0-1.8 0l-3.7 1.8A1 1 0 0 1 3 19.4V6.6a1 1 0 0 1 .6-.9l4.5-2.2a2 2 0 0 1 1.8 0z"/><path d="M15 5.8v15"/><path d="M9 3.2v15"/></symbol>
+      <symbol id="i-building" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="20" x="4" y="2" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01"/><path d="M16 6h.01"/><path d="M12 6h.01"/><path d="M12 10h.01"/><path d="M12 14h.01"/><path d="M16 10h.01"/><path d="M16 14h.01"/><path d="M8 10h.01"/><path d="M8 14h.01"/></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></symbol>
+      <symbol id="i-scale" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/></symbol>
+      <symbol id="i-history" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></symbol>
+      <symbol id="i-triangle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+      <symbol id="i-book" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol>
+      <symbol id="i-upload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m17 8-5-5-5 5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+    </svg>
+    <div class="mock-bar" role="toolbar" aria-label="Controles do mockup (não fazem parte da tela)">
+      <strong>Mockup</strong>
+      <span>Estado:</span>
+      <button data-state="lista" aria-pressed="true">Lista (quatro status)</button>
+      <button data-state="vazio">Sem documentos</button>
+      <button data-state="filtro-vazio">Filtro sem resultado</button>
+      <button data-state="soltar">Arrastando arquivo</button>
+      <button data-state="enviar">Enviar documento</button>
+      <button data-state="enviar-projeto">Enviar: projeto</button>
+      <button data-state="enviar-repositorio">Enviar: repositório</button>
+      <button data-state="enviando">Enviando</button>
+      <button data-state="erro-formato">Erro: formato</button>
+      <button data-state="erro-tamanho">Erro: tamanho</button>
+      <button data-state="erro-titulo">Erro: título curto</button>
+      <button data-state="erro-projeto">Erro: sem projeto</button>
+      <button data-state="erro-repositorio">Erro: sem repositório</button>
+      <button data-state="falhas">Motivos de falha</button>
+      <button data-state="historico">Histórico</button>
+      <button data-state="nova-versao">Enviar nova versão</button>
+      <button data-state="erro-arquivado">Erro: documento arquivado</button>
+      <button data-state="arquivar">Arquivar</button>
+      <button data-state="sucesso">Mensagens de sucesso</button>
+      <button data-state="restrito">PO só de Pagamentos</button>
+      <button data-state="leitura">Só leitura (Developer)</button>
+      <span style="margin-left: 1rem">Tema:</span>
+      <button data-theme-choice="light" aria-pressed="true">Claro</button>
+      <button data-theme-choice="dark">Escuro</button>
+      <span style="margin-left: 1rem"></span>
+      <button id="toggle-proposed" aria-pressed="true">Mostrar selos "proposto"</button>
+    </div>
+
+    <div class="shell" id="console">
+      <aside class="sidebar">
+        <div>
+          <div class="brand">issue-pilot</div>
+          <div class="tenant">Acme</div>
+        </div>
+        <nav class="nav" aria-label="Menu principal">
+          <a href="#"><svg><use href="#i-home" /></svg>Início</a>
+          <a href="#"><svg><use href="#i-folder" /></svg>Projetos</a>
+          <a href="#" data-po><svg><use href="#i-map" /></svg>Mapeamento de status</a>
+          <a href="#" data-po><svg><use href="#i-building" /></svg>Perfil da empresa</a>
+          <a href="#" data-manager><svg><use href="#i-file" /></svg>Templates de tarefa</a>
+          <a href="#" data-manager aria-current="page"><svg><use href="#i-book" /></svg>Base de conhecimento</a>
+        </nav>
+        <div class="user-menu">
+          <div class="avatar" aria-hidden="true" id="avatar">PP</div>
+          <div class="hide-sm">
+            <div id="who">Paula Prado</div>
+            <div class="subtle" id="role">PO / PM</div>
+          </div>
+        </div>
+      </aside>
+
+      <main>
+        <div class="page-header">
+          <div>
+            <h1>Base de conhecimento</h1>
+            <p class="subtle" style="margin: 0.25rem 0 0">Documentos da empresa que a IA usa como contexto, sempre citando o documento e a versão.<span class="proposed">proposto</span></p>
+          </div>
+        </div>
+
+        <div class="alert info" data-show="restrito">
+          <svg class="icon" style="color: var(--primary)"><use href="#i-alert" /></svg>
+          <div>Você envia documentos do projeto Pagamentos e dos repositórios dele. Os documentos da empresa aparecem só para leitura.<span class="proposed">proposto</span></div>
+        </div>
+        <div class="alert info" data-show="leitura">
+          <svg class="icon" style="color: var(--primary)"><use href="#i-alert" /></svg>
+          <div>Você pode consultar os documentos, mas só Admin, Tech Lead e PO podem enviar, versionar ou arquivar.<span class="proposed">proposto</span></div>
+        </div>
+
+        <!-- Área de upload: some para quem só lê. -->
+        <div data-hide="leitura">
+          <div class="alert" role="alert" data-show="erro-formato">
+            <svg class="icon" style="color: var(--danger)"><use href="#i-alert" /></svg>
+            <div><strong>planilha.xlsx</strong><br />Formato não suportado. Envie PDF ou Markdown.</div>
+          </div>
+          <div class="alert" role="alert" data-show="erro-tamanho">
+            <svg class="icon" style="color: var(--danger)"><use href="#i-alert" /></svg>
+            <div><strong>manual-completo.pdf</strong><br />Arquivo muito grande. O limite é 20 MB.</div>
+          </div>
+          <label class="dropzone" id="dropzone" for="arquivo">
+            <svg class="icon"><use href="#i-upload" /></svg>
+            <span class="dropzone-text">Arraste PDFs ou arquivos Markdown aqui, ou clique para escolher.</span>
+            <span class="help">PDF ou Markdown (.md), até 20 MB por arquivo.<span class="proposed">proposto</span></span>
+            <input type="file" id="arquivo" accept=".pdf,.md,.markdown" class="sr-only" />
+          </label>
+        </div>
+
+        <div class="toolbar" data-hide="vazio">
+          <div class="filter">
+            <label for="f-status">Status<span class="proposed">proposto</span></label>
+            <select id="f-status">
+              <option value="">Todos</option>
+              <option>Na fila</option>
+              <option>Indexando</option>
+              <option>Indexado</option>
+              <option>Falhou</option>
+            </select>
+          </div>
+          <div class="filter">
+            <label for="f-tipo">Tipo de documento<span class="proposed">proposto</span></label>
+            <select id="f-tipo">
+              <option value="">Todos</option>
+              <option>Compliance</option>
+              <option>Regras de negócio</option>
+              <option>Arquitetura</option>
+              <option>Guia de código</option>
+              <option>Glossário</option>
+              <option>ADR</option>
+              <option>Documentação de API</option>
+            </select>
+          </div>
+          <div class="filter">
+            <label for="f-escopo">Escopo<span class="proposed">proposto</span></label>
+            <select id="f-escopo">
+              <option value="">Todos</option>
+              <option>Toda a empresa</option>
+              <option>Projeto Pagamentos</option>
+              <option>Projeto CRM</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Lista -->
+        <div data-show="lista soltar enviar enviar-projeto enviar-repositorio enviando erro-formato erro-tamanho erro-titulo erro-projeto erro-repositorio historico nova-versao erro-arquivado arquivar sucesso restrito leitura">
+          <p class="subtle live-note" data-hide="leitura"><svg class="icon"><use href="#i-refresh" /></svg>A lista se atualiza sozinha enquanto houver documento na fila ou indexando.<span class="proposed">proposto</span></p>
+          <ul class="docs" aria-label="Documentos">
+            <li class="doc">
+              <div class="doc-head">
+                <svg class="icon subtle"><use href="#i-file" /></svg>
+                <h2>guia-de-arquitetura.md</h2>
+                <span class="version">v1</span>
+                <span class="tag state"><span class="dot off"></span>Na fila</span>
+                <div class="actions" data-hide="leitura">
+                  <button class="btn btn-ghost btn-sm" data-open="historico" aria-label="Histórico de guia-de-arquitetura.md"><svg class="icon"><use href="#i-history" /></svg>Histórico<span class="proposed">proposto</span></button>
+                  <button class="btn btn-ghost btn-sm" data-open="nova-versao" data-own aria-label="Enviar nova versão de guia-de-arquitetura.md">Enviar nova versão</button>
+                  <button class="btn btn-ghost btn-sm" data-open="arquivar" data-own aria-label="Arquivar guia-de-arquitetura.md">Arquivar</button>
+                </div>
+              </div>
+              <div class="doc-meta">
+                <span class="tag">Arquitetura</span>
+                <span class="tag">Projeto Pagamentos</span>
+                <span class="origin">Enviado por Paula Prado em 07/12/2026 14:32 · 84 KB<span class="proposed">proposto</span></span>
+              </div>
+            </li>
+            <li class="doc">
+              <div class="doc-head">
+                <svg class="icon subtle"><use href="#i-file" /></svg>
+                <h2>guia-api.md</h2>
+                <span class="version">v2</span>
+                <span class="tag state"><span class="dot busy"></span>Indexando</span>
+                <div class="actions" data-hide="leitura">
+                  <button class="btn btn-ghost btn-sm" data-open="historico" aria-label="Histórico de guia-api.md"><svg class="icon"><use href="#i-history" /></svg>Histórico</button>
+                  <button class="btn btn-ghost btn-sm" data-open="nova-versao" data-own aria-label="Enviar nova versão de guia-api.md">Enviar nova versão</button>
+                  <button class="btn btn-ghost btn-sm" data-open="arquivar" data-own aria-label="Arquivar guia-api.md">Arquivar</button>
+                </div>
+              </div>
+              <div class="doc-meta">
+                <span class="tag">Documentação de API</span>
+                <span class="tag">Repositório acme/payments</span>
+                <span class="origin">Enviado por Tiago Lima em 07/12/2026 14:30 · 12 KB</span>
+              </div>
+              <p class="in-use"><svg class="icon"><use href="#i-check" /></svg>A versão 1 continua respondendo às buscas até a versão 2 ser indexada.<span class="proposed">proposto</span></p>
+            </li>
+            <li class="doc">
+              <div class="doc-head">
+                <svg class="icon subtle"><use href="#i-file" /></svg>
+                <h2>politica-lgpd.pdf</h2>
+                <span class="version">v1</span>
+                <span class="tag state"><span class="dot"></span>Indexado</span>
+                <div class="actions" data-hide="leitura">
+                  <button class="btn btn-ghost btn-sm" data-open="historico" aria-label="Histórico de politica-lgpd.pdf"><svg class="icon"><use href="#i-history" /></svg>Histórico</button>
+                  <button class="btn btn-ghost btn-sm" data-open="nova-versao" data-tenant-doc aria-label="Enviar nova versão de politica-lgpd.pdf">Enviar nova versão</button>
+                  <button class="btn btn-ghost btn-sm" data-open="arquivar" data-tenant-doc aria-label="Arquivar politica-lgpd.pdf">Arquivar</button>
+                </div>
+              </div>
+              <div class="doc-meta">
+                <span class="tag">Compliance</span>
+                <span class="tag">Toda a empresa</span>
+                <span class="origin">Enviado por Paula Prado em 05/12/2026 09:10 · 1,2 MB</span>
+              </div>
+            </li>
+            <li class="doc">
+              <div class="doc-head">
+                <svg class="icon subtle"><use href="#i-file" /></svg>
+                <h2>contrato-digitalizado.pdf</h2>
+                <span class="version">v1</span>
+                <span class="tag state"><span class="dot danger"></span>Falhou</span>
+                <div class="actions" data-hide="leitura">
+                  <button class="btn btn-ghost btn-sm" data-open="historico" aria-label="Histórico de contrato-digitalizado.pdf"><svg class="icon"><use href="#i-history" /></svg>Histórico</button>
+                  <button class="btn btn-ghost btn-sm" data-open="nova-versao" data-tenant-doc aria-label="Enviar nova versão de contrato-digitalizado.pdf">Enviar nova versão</button>
+                  <button class="btn btn-ghost btn-sm" data-open="arquivar" data-tenant-doc aria-label="Arquivar contrato-digitalizado.pdf">Arquivar</button>
+                </div>
+              </div>
+              <div class="doc-meta">
+                <span class="tag">Regras de negócio</span>
+                <span class="tag">Toda a empresa</span>
+                <span class="origin">Enviado por Paula Prado em 04/12/2026 17:45 · 3,8 MB</span>
+              </div>
+              <div class="failure">
+                <svg class="icon"><use href="#i-alert" /></svg>
+                <div>Não encontramos texto neste PDF. Envie uma versão com texto selecionável.</div>
+              </div>
+            </li>
+          </ul>
+          <div class="pager">
+            <span class="subtle">4 documentos<span class="proposed">proposto</span></span>
+            <div class="actions">
+              <button class="btn btn-sm" disabled>Anterior</button>
+              <button class="btn btn-sm" disabled>Próxima</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Motivos de falha (todos os textos possíveis) -->
+        <div data-show="falhas">
+          <ul class="docs" aria-label="Documentos">
+            <li class="doc">
+              <div class="doc-head"><svg class="icon subtle"><use href="#i-file" /></svg><h2>contrato-digitalizado.pdf</h2><span class="version">v1</span><span class="tag state"><span class="dot danger"></span>Falhou</span></div>
+              <div class="failure"><svg class="icon"><use href="#i-alert" /></svg><div>Não encontramos texto neste PDF. Envie uma versão com texto selecionável.</div></div>
+            </li>
+            <li class="doc">
+              <div class="doc-head"><svg class="icon subtle"><use href="#i-file" /></svg><h2>rascunho.md</h2><span class="version">v1</span><span class="tag state"><span class="dot danger"></span>Falhou</span></div>
+              <div class="failure"><svg class="icon"><use href="#i-alert" /></svg><div>O arquivo está vazio. Envie um arquivo com texto.<span class="proposed">proposto</span></div></div>
+            </li>
+            <li class="doc">
+              <div class="doc-head"><svg class="icon subtle"><use href="#i-file" /></svg><h2>normas-internas.pdf</h2><span class="version">v3</span><span class="tag state"><span class="dot danger"></span>Falhou</span></div>
+              <div class="failure"><svg class="icon"><use href="#i-alert" /></svg><div>Não foi possível ler o arquivo. Confira se ele não está corrompido ou protegido por senha.<span class="proposed">proposto</span></div></div>
+              <p class="in-use"><svg class="icon"><use href="#i-check" /></svg>A versão 2 continua respondendo às buscas.<span class="proposed">proposto</span></p>
+            </li>
+            <li class="doc">
+              <div class="doc-head"><svg class="icon subtle"><use href="#i-file" /></svg><h2>guia-de-codigo.md</h2><span class="version">v1</span><span class="tag state"><span class="dot danger"></span>Falhou</span></div>
+              <div class="failure"><svg class="icon"><use href="#i-alert" /></svg><div>Não foi possível indexar o documento. Envie o arquivo de novo.<span class="proposed">proposto</span></div></div>
+            </li>
+          </ul>
+        </div>
+
+        <!-- Estados vazios -->
+        <div class="card" data-show="vazio">
+          <div class="empty">
+            <svg><use href="#i-book" /></svg>
+            <div><strong>Nenhum documento ainda.</strong><span class="proposed">proposto</span></div>
+            <div>Envie políticas, guias e decisões da empresa. A IA passa a citá-los nas specs.<span class="proposed">proposto</span></div>
+          </div>
+        </div>
+        <div class="card" data-show="filtro-vazio">
+          <div class="empty">
+            <div><strong>Nenhum documento com esses filtros.</strong><span class="proposed">proposto</span></div>
+            <button class="btn btn-sm" style="margin-top: 0.5rem" data-open="lista">Limpar filtros<span class="proposed">proposto</span></button>
+          </div>
+        </div>
+
+        <div class="mock-note">
+          <strong>Notas do mockup (não fazem parte da tela)</strong>
+          <ul>
+            <li>O menu <em>Base de conhecimento</em> aparece para quem tem <code>knowledge.upload</code> em algum escopo (Admin, Tech Lead e PO). Os demais abrem a tela pelo endereço, só para leitura.</li>
+            <li>Soltar ou escolher um arquivo confere formato e tamanho na hora e abre o diálogo de envio. Um arquivo por vez.</li>
+            <li>Documentos arquivados saem da lista. Não há desarquivar.</li>
+            <li>Não há campo de busca nesta tela: a busca por similaridade é a ferramenta <code>search_knowledge</code> do plugin (feature 007). Se o serviço de embeddings estiver fora, o plugin recebe "A busca está indisponível no momento. Tente de novo em instantes."</li>
+            <li>Datas em America/Sao_Paulo.</li>
+          </ul>
+        </div>
+      </main>
+    </div>
+
+    <!-- Diálogo: enviar documento -->
+    <div class="overlay" data-show="enviar enviar-projeto enviar-repositorio enviando erro-titulo erro-projeto erro-repositorio">
+      <div class="dialog wide" role="dialog" aria-modal="true" aria-labelledby="enviar-titulo">
+        <header><h2 id="enviar-titulo">Enviar documento<span class="proposed">proposto</span></h2></header>
+        <div class="body">
+          <div class="file-chip"><svg class="icon"><use href="#i-file" /></svg><span>politica-lgpd.pdf</span><span class="subtle">1,2 MB</span></div>
+          <div class="field">
+            <label for="titulo">Título<span class="proposed">proposto</span></label>
+            <input type="text" id="titulo" value="politica-lgpd.pdf" aria-describedby="titulo-help" />
+            <span class="help" id="titulo-help">É o nome que aparece nas citações. Por padrão, o nome do arquivo.<span class="proposed">proposto</span></span>
+            <span class="error-text" id="titulo-error" hidden><svg class="icon"><use href="#i-alert" /></svg>O título precisa ter ao menos 2 caracteres.<span class="proposed">proposto</span></span>
+          </div>
+          <div class="field">
+            <label for="tipo">Tipo de documento<span class="proposed">proposto</span></label>
+            <select id="tipo" aria-describedby="tipo-help">
+              <option>Compliance</option>
+              <option>Regras de negócio</option>
+              <option>Arquitetura</option>
+              <option>Guia de código</option>
+              <option>Glossário</option>
+              <option>ADR</option>
+              <option>Documentação de API</option>
+            </select>
+            <span class="help" id="tipo-help">De documentos de Compliance, Regras de negócio, Arquitetura e Guia de código a IA também sugere regras, que ficam para aprovação na tela Regras.<span class="proposed">proposto</span></span>
+          </div>
+          <fieldset class="tfield">
+            <legend>Escopo<span class="proposed">proposto</span></legend>
+            <div class="radios" style="margin-bottom: 0.75rem">
+              <label><input type="radio" name="escopo" value="tenant" checked />Toda a empresa</label>
+              <label><input type="radio" name="escopo" value="project" />Projeto</label>
+              <label><input type="radio" name="escopo" value="repository" />Repositório</label>
+            </div>
+            <div class="row" id="escopo-alvo" hidden>
+              <div class="field" style="margin-bottom: 0.25rem">
+                <label for="projeto">Projeto</label>
+                <select id="projeto">
+                  <option value="">Escolha um projeto</option>
+                  <option>Pagamentos</option>
+                  <option>CRM</option>
+                </select>
+                <span class="error-text" id="projeto-error" hidden><svg class="icon"><use href="#i-alert" /></svg>Escolha o projeto em que o documento vale.<span class="proposed">proposto</span></span>
+              </div>
+              <div class="field" id="repositorio-field" style="margin-bottom: 0.25rem" hidden>
+                <label for="repositorio">Repositório</label>
+                <select id="repositorio">
+                  <option value="">Escolha um repositório</option>
+                  <option>acme/payments</option>
+                  <option>acme/web</option>
+                </select>
+                <span class="help" id="repositorio-help">Repositórios vinculados ao projeto escolhido.</span>
+                <span class="error-text" id="repositorio-error" hidden><svg class="icon"><use href="#i-alert" /></svg>Escolha o repositório em que o documento vale.<span class="proposed">proposto</span></span>
+              </div>
+            </div>
+            <p class="help" style="margin: 0.5rem 0 0">A busca só usa o documento para os repositórios em que ele vale: todos, os do projeto ou só o repositório escolhido.<span class="proposed">proposto</span></p>
+          </fieldset>
+        </div>
+        <footer>
+          <button class="btn" data-close>Cancelar</button>
+          <button class="btn btn-primary" id="enviar-btn" data-open="sucesso">Enviar<span class="proposed">proposto</span></button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- Diálogo: histórico -->
+    <div class="overlay" data-show="historico">
+      <div class="dialog wide" role="dialog" aria-modal="true" aria-labelledby="historico-titulo">
+        <header><h2 id="historico-titulo">Histórico de guia-api.md<span class="proposed">proposto</span></h2></header>
+        <div class="body">
+          <ol class="versions" aria-label="Versões, da mais nova para a mais antiga">
+            <li>
+              <div class="version-head"><span class="version">v2</span><span class="tag state"><span class="dot busy"></span>Indexando</span></div>
+              <div class="origin">guia-api.md · 12 KB · enviada por Tiago Lima em 07/12/2026 14:30<span class="proposed">proposto</span></div>
+            </li>
+            <li>
+              <div class="version-head"><span class="version">v1</span><span class="tag state"><span class="dot"></span>Indexado</span><span class="tag">Em uso na busca<span class="proposed">proposto</span></span></div>
+              <div class="origin">guia-api.md · 11 KB · enviada por Tiago Lima em 01/12/2026 10:02</div>
+            </li>
+          </ol>
+        </div>
+        <footer><button class="btn" data-close>Fechar</button></footer>
+      </div>
+    </div>
+
+    <!-- Diálogo: enviar nova versão -->
+    <div class="overlay" data-show="nova-versao erro-arquivado">
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="versao-titulo">
+        <header><h2 id="versao-titulo">Enviar nova versão de guia-api.md<span class="proposed">proposto</span></h2></header>
+        <div class="body">
+          <div class="alert" role="alert" data-show="erro-arquivado">
+            <svg class="icon" style="color: var(--danger)"><use href="#i-alert" /></svg>
+            <div>Este documento foi arquivado e não recebe novas versões.<span class="proposed">proposto</span></div>
+          </div>
+          <div class="field">
+            <label for="arquivo-versao">Arquivo<span class="proposed">proposto</span></label>
+            <input type="file" id="arquivo-versao" accept=".pdf,.md,.markdown" />
+            <span class="help">PDF ou Markdown, até 20 MB. O formato pode ser diferente do da versão anterior.<span class="proposed">proposto</span></span>
+          </div>
+          <p class="help" style="margin: 0">A versão atual continua respondendo às buscas até a nova ser indexada. Título, tipo e escopo do documento não mudam.<span class="proposed">proposto</span></p>
+        </div>
+        <footer>
+          <button class="btn" data-close>Cancelar</button>
+          <button class="btn btn-primary" data-open="sucesso">Enviar nova versão</button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- Diálogo: arquivar -->
+    <div class="overlay" data-show="arquivar">
+      <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="arquivar-titulo" aria-describedby="arquivar-texto">
+        <header><h2 id="arquivar-titulo">Arquivar politica-lgpd.pdf?<span class="proposed">proposto</span></h2></header>
+        <div class="body">
+          <p id="arquivar-texto" style="margin: 0">O documento sai desta lista e da busca. As regras sugeridas a partir dele que ainda não foram decididas são recusadas; as regras já aprovadas continuam valendo. Não é possível desfazer.<span class="proposed">proposto</span></p>
+        </div>
+        <footer>
+          <button class="btn" data-close>Cancelar</button>
+          <button class="btn btn-danger" data-open="sucesso">Arquivar</button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- Mensagens de sucesso -->
+    <div class="toast-stack" data-show="sucesso">
+      <div class="toast" role="status"><svg class="icon" style="color: var(--success)"><use href="#i-check" /></svg>Documento enviado. A indexação começa em instantes.<span class="proposed">proposto</span></div>
+      <div class="toast" role="status"><svg class="icon" style="color: var(--success)"><use href="#i-check" /></svg>Nova versão enviada.<span class="proposed">proposto</span></div>
+      <div class="toast" role="status"><svg class="icon" style="color: var(--success)"><use href="#i-check" /></svg>Documento arquivado.<span class="proposed">proposto</span></div>
+    </div>
+
+    <script>
+      const root = document.documentElement;
+      const $ = (id) => document.getElementById(id);
+      const all = (selector) => [...document.querySelectorAll(selector)];
+
+      const PEOPLE = {
+        default: ["Paula Prado", "PO / PM", "PP"],
+        restrito: ["Paulo Pires", "PO / PM · Pagamentos", "PP"],
+        leitura: ["Diego Dias", "Developer", "DD"],
+      };
+      const DIALOG_STATES = ["enviar", "enviar-projeto", "enviar-repositorio", "enviando", "erro-titulo", "erro-projeto", "erro-repositorio"];
+
+      function setScope(kind) {
+        all('input[name="escopo"]').forEach((radio) => (radio.checked = radio.value === kind));
+        $("escopo-alvo").hidden = kind === "tenant";
+        $("repositorio-field").hidden = kind !== "repository";
+      }
+
+      function setState(state) {
+        all("[data-state]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.state === state)));
+        all("[data-show]").forEach((el) => (el.hidden = !el.dataset.show.split(" ").includes(state)));
+        all("[data-hide]").forEach((el) => (el.hidden = el.dataset.hide.split(" ").includes(state)));
+
+        $("dropzone").classList.toggle("dragging", state === "soltar");
+        $("dropzone").querySelector(".dropzone-text").textContent =
+          state === "soltar" ? "Solte o arquivo para enviar." : "Arraste PDFs ou arquivos Markdown aqui, ou clique para escolher.";
+
+        // Só leitura: sem menu de quem gerencia. PO restrito: sem ações nos documentos da empresa.
+        const readOnly = state === "leitura";
+        all("[data-manager], [data-po]").forEach((el) => (el.hidden = readOnly));
+        all("[data-tenant-doc]").forEach((el) => (el.hidden = state === "restrito"));
+
+        const shortTitle = state === "erro-titulo";
+        $("titulo").value = shortTitle ? "a" : "politica-lgpd.pdf";
+        $("titulo").classList.toggle("invalid", shortTitle);
+        $("titulo-error").hidden = !shortTitle;
+        const noProject = state === "erro-projeto";
+        const noRepository = state === "erro-repositorio";
+        setScope(noProject || state === "enviar-projeto" ? "project" : noRepository || state === "enviar-repositorio" ? "repository" : "tenant");
+        $("projeto").classList.toggle("invalid", noProject);
+        $("projeto-error").hidden = !noProject;
+        $("projeto").selectedIndex = noProject ? 0 : 1;
+        $("repositorio").classList.toggle("invalid", noRepository);
+        $("repositorio-error").hidden = !noRepository;
+        $("repositorio-help").hidden = noRepository;
+        $("repositorio").selectedIndex = noRepository || state !== "enviar-repositorio" ? 0 : 1;
+        const sending = state === "enviando";
+        $("enviar-btn").disabled = sending;
+        $("enviar-btn").firstChild.textContent = sending ? "Enviando…" : "Enviar";
+
+        const [who, role, initials] = PEOPLE[state] ?? PEOPLE.default;
+        $("who").textContent = who;
+        $("role").textContent = role;
+        $("avatar").textContent = initials;
+      }
+
+      function setTheme(theme) {
+        root.dataset.theme = theme;
+        all("[data-theme-choice]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.themeChoice === theme)));
+      }
+
+      all("[data-state]").forEach((b) => b.addEventListener("click", () => setState(b.dataset.state)));
+      all("[data-theme-choice]").forEach((b) => b.addEventListener("click", () => setTheme(b.dataset.themeChoice)));
+      all("[data-open]").forEach((b) => b.addEventListener("click", () => setState(b.dataset.open)));
+      all("[data-close]").forEach((b) => b.addEventListener("click", () => setState("lista")));
+      all('input[name="escopo"]').forEach((radio) => radio.addEventListener("change", () => setScope(radio.value)));
+      $("arquivo").addEventListener("click", (event) => {
+        event.preventDefault();
+        setState("enviar");
+      });
+      $("f-status").addEventListener("change", (e) => setState(e.target.value === "Falhou" ? "falhas" : "lista"));
+      $("f-tipo").addEventListener("change", (e) => setState(e.target.value === "Glossário" ? "filtro-vazio" : "lista"));
+      $("toggle-proposed").addEventListener("click", (e) => {
+        const show = document.body.classList.toggle("hide-proposed") === false;
+        e.currentTarget.setAttribute("aria-pressed", String(show));
+      });
+
+      setTheme(matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      setState("lista");
+    </script>
+  </body>
+</html>

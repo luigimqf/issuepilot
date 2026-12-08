@@ -535,7 +535,7 @@ function RuleItem({
       {suggested && (
         <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
           <FileText className="size-3.5 shrink-0" aria-hidden />
-          {RULE_TEXTS.suggestedSource}
+          {RULE_TEXTS.suggestedSource(rule.sourceDocument)}
         </p>
       )}
       {rule.conflicts.map((conflict) => (

@@ -34,3 +34,24 @@ describe("catálogo de regras: domínio = contrato (feature 005)", () => {
     expect(domain.RULE_CATEGORY_LABELS).toEqual(contracts.RULE_CATEGORY_LABELS);
   });
 });
+
+describe("catálogo da base de conhecimento: domínio = contrato (feature 006)", () => {
+  it("tipos de documento e status da ingestão", () => {
+    expect([...domain.KNOWLEDGE_DOC_TYPES]).toEqual([...contracts.KNOWLEDGE_DOC_TYPES]);
+    expect([...domain.INGESTION_STATUSES]).toEqual([...contracts.INGESTION_STATUSES]);
+  });
+
+  it("rótulos dos tipos e dos status", () => {
+    expect(domain.KNOWLEDGE_DOC_TYPE_LABELS).toEqual(contracts.KNOWLEDGE_DOC_TYPE_LABELS);
+    expect(domain.INGESTION_STATUS_LABELS).toEqual(contracts.INGESTION_STATUS_LABELS);
+  });
+
+  it("motivos de falha da ingestão", () => {
+    expect(domain.INGESTION_ERROR_MESSAGES).toEqual({
+      noText: contracts.KNOWLEDGE_MESSAGES.noText,
+      emptyFile: contracts.KNOWLEDGE_MESSAGES.emptyFile,
+      unreadable: contracts.KNOWLEDGE_MESSAGES.unreadable,
+      failed: contracts.KNOWLEDGE_MESSAGES.ingestionFailed,
+    });
+  });
+});

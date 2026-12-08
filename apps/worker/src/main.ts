@@ -2,6 +2,13 @@ import { Queue, Worker } from "bullmq";
 import { createAiClients } from "@issue-pilot/ai";
 import { createDbClient } from "@issue-pilot/db";
 import {
+  KNOWLEDGE_INGEST_JOB,
+  KNOWLEDGE_INGEST_JOB_OPTIONS,
+  KNOWLEDGE_QUEUE,
+  KNOWLEDGE_RULES_SUGGEST_JOB,
+  KNOWLEDGE_RULES_SUGGEST_JOB_OPTIONS,
+  knowledgeIngestJobId,
+  knowledgeRulesSuggestJobId,
   RULE_CONSISTENCY_CHECK_JOB,
   RULE_CONSISTENCY_JOB_OPTIONS,
   ruleConsistencyJobId,
@@ -14,9 +21,11 @@ import {
   LazyMasterKeyProvider,
   masterKeyConfigFromEnv,
 } from "@issue-pilot/integrations";
+import { createKnowledgeServices } from "@issue-pilot/knowledge";
 import { Redis } from "ioredis";
 import { log } from "./logger.js";
 import { createQueues } from "./queues.js";
+import { schedulersEnabled, syncSchedulers } from "./schedulers.js";
 
 const redisUrl = process.env.REDIS_URL;
 if (!redisUrl) throw new Error("Variável REDIS_URL não definida (veja .env.example).");
@@ -43,6 +52,15 @@ await connection.ping();
 // Fila `rules`: a varredura diária reenfileira as checagens de consistência que ficaram pendentes.
 const rulesQueue = new Queue<RuleConsistencyJobData>(RULES_QUEUE, { connection, prefix });
 
+// Fila `knowledge`: o worker enfileira a sugestão de regras depois de indexar, e a varredura reenfileira o
+// que ficou parado.
+const knowledgeQueue = new Queue(KNOWLEDGE_QUEUE, { connection, prefix });
+
+// Recusa AI_PROVIDER=fake fora de NODE_ENV=test. A chave da Claude API só é exigida no primeiro uso.
+const ai = createAiClients(process.env);
+// Recusa STORAGE_PROVIDER=fake e EMBEDDINGS_PROVIDER=fake fora de NODE_ENV=test, como a API.
+const knowledge = createKnowledgeServices(process.env);
+
 // Recusa KMS_PROVIDER desconhecido na subida, como a API.
 const masterKey = masterKeyConfigFromEnv(process.env);
 const db = createDbClient(databaseUrl);
@@ -53,26 +71,36 @@ const queues = createQueues({
   vault: new CredentialVault(new LazyMasterKeyProvider(masterKey)),
   redis: connection,
   webhookBaseUrl,
-  // Recusa AI_PROVIDER=fake fora de NODE_ENV=test. A chave da Claude API só é exigida no primeiro uso.
-  ruleConsistency: createAiClients(process.env).ruleConsistency,
+  ruleConsistency: ai.ruleConsistency,
   enqueueRuleConsistency: async (job) => {
     await rulesQueue.add(RULE_CONSISTENCY_CHECK_JOB, job, {
       ...RULE_CONSISTENCY_JOB_OPTIONS,
       jobId: ruleConsistencyJobId(job),
     });
   },
+  storage: knowledge.storage,
+  embedder: knowledge.embedder,
+  ruleSuggester: ai.ruleSuggester,
+  enqueueKnowledgeIngest: async (job) => {
+    await knowledgeQueue.add(KNOWLEDGE_INGEST_JOB, job, {
+      ...KNOWLEDGE_INGEST_JOB_OPTIONS,
+      jobId: knowledgeIngestJobId(job),
+    });
+  },
+  enqueueKnowledgeRulesSuggest: async (job) => {
+    await knowledgeQueue.add(KNOWLEDGE_RULES_SUGGEST_JOB, job, {
+      ...KNOWLEDGE_RULES_SUGGEST_JOB_OPTIONS,
+      jobId: knowledgeRulesSuggestJobId(job),
+    });
+  },
 });
 
+// Recusa WORKER_SCHEDULERS=off fora de NODE_ENV=test. O e2e desliga os agendados (ver schedulers.ts).
+const scheduled = schedulersEnabled(process.env);
 for (const { name, schedulers = [] } of queues) {
   if (schedulers.length === 0) continue;
   const queue = new Queue(name, { connection, prefix });
-  for (const scheduler of schedulers) {
-    await queue.upsertJobScheduler(
-      scheduler.id,
-      { pattern: scheduler.pattern, tz: "UTC" },
-      { name: scheduler.jobName },
-    );
-  }
+  await syncSchedulers(queue, schedulers, scheduled);
   await queue.close();
 }
 
@@ -80,12 +108,13 @@ const workers = queues.map(
   ({ name, processor, concurrency }) =>
     new Worker(name, processor, { connection, prefix, concurrency: concurrency ?? 1 }),
 );
-log("info", "worker pronto", { queues: queues.map((q) => q.name), prefix });
+log("info", "worker pronto", { queues: queues.map((q) => q.name), prefix, scheduled });
 
 async function shutdown(signal: string): Promise<void> {
   log("info", "encerrando worker", { signal });
   await Promise.all(workers.map((worker) => worker.close()));
   await rulesQueue.close();
+  await knowledgeQueue.close();
   await connection.quit();
   await db.close();
   process.exit(0);

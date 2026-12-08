@@ -13,7 +13,7 @@
     "lint": "eslint . --max-warnings=0 && prettier --check .",
     "format": "prettier --write .",
     "typecheck": "turbo run typecheck && tsc -p tsconfig.json",
-    "test": "turbo run test",
+    "test": "tsx scripts/dev/test-with-cleanup.ts",
     "test:e2e": "turbo run build --filter=@issue-pilot/api --filter=@issue-pilot/worker --filter=@issue-pilot/web && bddgen && playwright test",
     "db:bootstrap": "pnpm --filter @issue-pilot/db db:bootstrap",
     "db:generate": "pnpm --filter @issue-pilot/db db:generate",

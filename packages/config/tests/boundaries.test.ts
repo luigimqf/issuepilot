@@ -52,3 +52,85 @@ describe("packages/domain sem fornecedor nem I/O", () => {
     ).toHaveLength(1);
   });
 });
+
+describe("IA do servidor (ADR-0007 e ADR-0009)", () => {
+  it.each([
+    ['import { createAiClients } from "@issue-pilot/ai";', "apps/api/src/exemplo.ts"],
+    ['import { createEmbedder } from "@issue-pilot/ai/embeddings";', "apps/api/src/exemplo.ts"],
+    ['import { checkRuleConsistency } from "@issue-pilot/rules";', "apps/api/src/exemplo.ts"],
+    ['import { createAiClients } from "@issue-pilot/ai";', "apps/web/app/exemplo.ts"],
+    ['import Anthropic from "@anthropic-ai/sdk";', "apps/worker/src/exemplo.ts"],
+    ['import Anthropic from "@anthropic-ai/sdk";', "packages/knowledge/src/exemplo.ts"],
+  ])("%s em %s é proibido", async (code, file) => {
+    expect(await restrictedImports(`${code}\nexport {};\n`, file)).toHaveLength(1);
+  });
+
+  it("a API chega aos embeddings por @issue-pilot/knowledge", async () => {
+    expect(
+      await restrictedImports(
+        'import { searchKnowledge } from "@issue-pilot/knowledge";\nexport { searchKnowledge };\n',
+        "apps/api/src/exemplo.ts",
+      ),
+    ).toEqual([]);
+  });
+
+  it("packages/knowledge só importa o subcaminho de embeddings de @issue-pilot/ai", async () => {
+    expect(
+      await restrictedImports(
+        'import { createEmbedder } from "@issue-pilot/ai/embeddings";\nexport { createEmbedder };\n',
+        "packages/knowledge/src/exemplo.ts",
+      ),
+    ).toEqual([]);
+    expect(
+      await restrictedImports(
+        'import { createAiClients } from "@issue-pilot/ai";\nexport { createAiClients };\n',
+        "packages/knowledge/src/exemplo.ts",
+      ),
+    ).toEqual([expect.stringContaining("ADR-0009")]);
+    expect(
+      await restrictedImports(
+        'import { suggestRulesFromDocument } from "@issue-pilot/rules";\nexport {};\n',
+        "packages/knowledge/src/exemplo.ts",
+      ),
+    ).toEqual([expect.stringContaining("ADR-0009")]);
+  });
+
+  it("o worker e packages/rules usam o pacote inteiro", async () => {
+    for (const file of ["apps/worker/src/exemplo.ts", "packages/rules/src/exemplo.ts"]) {
+      expect(
+        await restrictedImports(
+          'import { createAiClients } from "@issue-pilot/ai";\nexport { createAiClients };\n',
+          file,
+        ),
+      ).toEqual([]);
+    }
+  });
+});
+
+describe("storage e extração de PDF só em packages/knowledge", () => {
+  it.each([
+    ['import { S3Client } from "@aws-sdk/client-s3";', "apps/api/src/exemplo.ts"],
+    ['import { S3Client } from "@aws-sdk/client-s3";', "apps/worker/src/exemplo.ts"],
+    ['import { extractText } from "unpdf";', "apps/worker/src/exemplo.ts"],
+    ['import { extractText } from "unpdf";', "packages/rules/src/exemplo.ts"],
+  ])("%s em %s é proibido", async (code, file) => {
+    expect(await restrictedImports(`${code}\nexport {};\n`, file)).toEqual([
+      expect.stringContaining("@issue-pilot/knowledge"),
+    ]);
+  });
+
+  it("packages/knowledge pode importar os dois; o KMS continua liberado em integrations", async () => {
+    expect(
+      await restrictedImports(
+        'import { S3Client } from "@aws-sdk/client-s3";\nimport { extractText } from "unpdf";\nexport { S3Client, extractText };\n',
+        "packages/knowledge/src/exemplo.ts",
+      ),
+    ).toEqual([]);
+    expect(
+      await restrictedImports(
+        'import { KMSClient } from "@aws-sdk/client-kms";\nexport { KMSClient };\n',
+        "packages/integrations/src/exemplo.ts",
+      ),
+    ).toEqual([]);
+  });
+});
