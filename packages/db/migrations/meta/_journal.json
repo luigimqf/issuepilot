@@ -71,6 +71,13 @@
       "when": 1796676649130,
       "tag": "0009_knowledge",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796690080985,
+      "tag": "0010_knowledge_sweep_grace",
+      "breakpoints": true
     }
   ]
 }

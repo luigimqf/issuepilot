@@ -43,6 +43,12 @@ export const KNOWLEDGE_RULES_SUGGEST_JOB_OPTIONS = {
 export const KNOWLEDGE_PENDING_STALE_MS = 5 * 60_000;
 /** Versão `processing` há mais tempo que isso é retomada (o worker caiu no meio). */
 export const KNOWLEDGE_PROCESSING_STALE_MS = 15 * 60_000;
+/**
+ * Versão indexada sem sugestão de regras há mais tempo que isso é reenfileirada pela varredura (o
+ * enfileiramento logo depois da indexação falhou). O prazo evita concorrer com o caminho normal e dá tempo
+ * para a limpeza dos testes marcar o que eles deixam no banco local compartilhado com o worker do compose.
+ */
+export const KNOWLEDGE_SUGGEST_STALE_MS = 15 * 60_000;
 
 /** Id do job: um por versão (o BullMQ ignora o segundo; não aceita ":" em id próprio). */
 export function knowledgeIngestJobId(job: Pick<KnowledgeIngestJobData, "versionId">): string {

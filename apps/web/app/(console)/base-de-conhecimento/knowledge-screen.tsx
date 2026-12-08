@@ -195,8 +195,9 @@ function Screen({
 
       {error && <Alert>{error}</Alert>}
       {!managesSomething && <Notice>{KNOWLEDGE_TEXTS.readOnly}</Notice>}
-      {!canManageTenant && managedProjectNames.length > 0 && (
-        <Notice>{restrictedNotice(managedProjectNames)}</Notice>
+      {/* Só projetos ativos: em projeto arquivado não se envia documento novo (como nas outras telas). */}
+      {!canManageTenant && uploadProjects.length > 0 && (
+        <Notice>{restrictedNotice(uploadProjects.map((project) => project.name))}</Notice>
       )}
 
       {canUpload && (
@@ -270,7 +271,8 @@ function Screen({
         </Empty>
       ) : (
         <>
-          {busy && (
+          {/* Como no mockup, quem só lê não vê a nota da atualização automática (a lista se atualiza igual). */}
+          {busy && managesSomething && (
             <p className="mb-2 flex items-start gap-1.5 text-xs text-muted-foreground sm:items-center">
               <RefreshCw className="size-3.5 shrink-0" aria-hidden />
               {KNOWLEDGE_TEXTS.autoRefresh}
@@ -937,6 +939,7 @@ function ArchiveDialog({
   return (
     <Dialog open={document !== null} onOpenChange={(open) => !open && onClose()}>
       <DialogContent
+        role="alertdialog"
         title={`${KNOWLEDGE_MESSAGES.archive} ${document?.title ?? ""}?`}
         description={KNOWLEDGE_TEXTS.archive}
       >

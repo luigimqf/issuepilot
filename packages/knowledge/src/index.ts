@@ -13,13 +13,7 @@ export {
   UnreadableFileError,
   type ExtractedDocument,
 } from "./extraction.js";
-export {
-  assertFileSize,
-  detectFileKind,
-  FileTooLargeError,
-  KNOWLEDGE_MAX_FILE_BYTES,
-  type KnowledgeMimeType,
-} from "./file-kind.js";
+export { detectFileKind, type KnowledgeMimeType } from "./file-kind.js";
 export {
   createDocumentStorage,
   DEFAULT_STORAGE_FAKE_DIR,

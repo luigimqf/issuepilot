@@ -114,6 +114,8 @@ export const knowledgeUploadFieldsSchema = z
   .object({
     title: z
       .string()
+      // O Postgres não grava NUL em `text`: sem isso, o título viraria um 500 em vez de ser aceito.
+      .overwrite((value) => value.replaceAll(String.fromCharCode(0), ""))
       .trim()
       .min(KNOWLEDGE_LIMITS.titleMin, KNOWLEDGE_MESSAGES.titleTooShort)
       .max(KNOWLEDGE_LIMITS.title)

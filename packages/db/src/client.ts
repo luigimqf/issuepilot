@@ -28,6 +28,8 @@ export interface KnowledgeSweepOptions {
   pendingBefore: Date;
   /** Versões `processing` paradas desde antes deste instante. */
   processingBefore: Date;
+  /** Versões indexadas sem sugestão de regras desde antes deste instante. */
+  suggestBefore: Date;
   /** Tipos de documento de que a IA sugere regras. */
   suggestionDocTypes: readonly string[];
 }
@@ -65,8 +67,9 @@ export interface DbClient {
    */
   listTenantsWithPendingRuleConsistency(maxFailures: number): Promise<string[]>;
   /**
-   * Worker: versões de documento com a ingestão parada (`pending` ou `processing` além do prazo) e versões
-   * indexadas que ainda não passaram pela sugestão de regras (função SECURITY DEFINER, devolve só os ids).
+   * Worker: versões de documentos não arquivados com a ingestão parada (`pending` ou `processing` além do
+   * prazo) e versões indexadas que, além do prazo, ainda não passaram pela sugestão de regras (função
+   * SECURITY DEFINER, devolve só os ids).
    */
   listKnowledgeVersionsToSweep(options: KnowledgeSweepOptions): Promise<KnowledgeSweepEntry[]>;
   close(): Promise<void>;
@@ -153,6 +156,7 @@ export function createDbClient(url: string, options: { max?: number } = {}): DbC
         from knowledge_versions_to_sweep(
           ${options.pendingBefore.toISOString()}::timestamptz,
           ${options.processingBefore.toISOString()}::timestamptz,
+          ${options.suggestBefore.toISOString()}::timestamptz,
           ${[...options.suggestionDocTypes]}::text[]
         )`;
       return rows.map((r) => ({

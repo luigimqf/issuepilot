@@ -457,7 +457,7 @@ As três tabelas nascem na feature 006.
 | sha256 | text | sim | |
 | ingestion_status | ingestion_status | sim | `pending → processing → indexed \| failed` |
 | ingestion_error | text | não | motivo exibido quando `failed` |
-| rules_suggested_at | timestamptz | não | quando o job de sugestão de regras terminou para a versão, com ou sem regras; nulo enquanto não rodou |
+| rules_suggested_at | timestamptz | não | quando o job de sugestão de regras terminou para a versão, com ou sem regras; nulo enquanto não rodou. A varredura do worker (`knowledge_versions_to_sweep`, migração `0010`) reenfileira a sugestão de versão indexada há mais de 15 minutos com este campo nulo, e a ingestão de versão parada só de documento não arquivado |
 | uploaded_by | uuid | sim | FK composta `(tenant_id, uploaded_by)` → `users` |
 | created_at, updated_at | timestamptz | sim | UTC |
 

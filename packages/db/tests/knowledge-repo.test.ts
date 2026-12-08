@@ -406,6 +406,7 @@ describe("knowledgeRepo: ingestão", () => {
     const indexedGlossary = await createDocument(acme, { docType: "glossary" });
     const suggested = await createDocument(acme);
     const archived = await createDocument(acme);
+    const archivedPending = await createDocument(acme);
     await client.withTenant(globex.tenantId, (tx) =>
       knowledgeRepo.claimVersionForIngestion(tx, processing.versions[0]!.id, new Date(0)),
     );
@@ -415,6 +416,7 @@ describe("knowledgeRepo: ingestão", () => {
     await client.withTenant(acme.tenantId, async (tx) => {
       await knowledgeRepo.markRulesSuggested(tx, suggested.versions[0]!.id);
       await knowledgeRepo.archiveDocument(tx, archived.id);
+      await knowledgeRepo.archiveDocument(tx, archivedPending.id);
     });
 
     const future = new Date(Date.now() + 60_000);
@@ -422,6 +424,7 @@ describe("knowledgeRepo: ingestão", () => {
     const all = await client.listKnowledgeVersionsToSweep({
       pendingBefore: future,
       processingBefore: future,
+      suggestBefore: future,
       suggestionDocTypes: types,
     });
     const mine = (versionId: string) => all.filter((entry) => entry.versionId === versionId);
@@ -440,16 +443,21 @@ describe("knowledgeRepo: ingestão", () => {
     expect(mine(indexedGlossary.versions[0]!.id)).toEqual([]);
     expect(mine(suggested.versions[0]!.id)).toEqual([]);
     expect(mine(archived.versions[0]!.id)).toEqual([]);
+    // Versão na fila de documento arquivado: o worker não a assume, então a varredura também não a traz.
+    expect(mine(archivedPending.versions[0]!.id)).toEqual([]);
 
     // Dentro do prazo, a ingestão ainda não é considerada parada.
     const past = new Date(Date.now() - 60 * 60_000);
     const recent = await client.listKnowledgeVersionsToSweep({
       pendingBefore: past,
       processingBefore: past,
+      suggestBefore: past,
       suggestionDocTypes: types,
     });
     expect(recent.filter((e) => e.versionId === pending.versions[0]!.id)).toEqual([]);
     expect(recent.filter((e) => e.versionId === processing.versions[0]!.id)).toEqual([]);
+    // Recém-indexada: a sugestão ainda é do caminho normal (o worker a enfileira depois de indexar).
+    expect(recent.filter((e) => e.versionId === indexedCompliance.versions[0]!.id)).toEqual([]);
   });
 });
 

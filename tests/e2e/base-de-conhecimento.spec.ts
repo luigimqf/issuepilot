@@ -163,7 +163,7 @@ test("acessibilidade: sem violações sérias na tela e nos diálogos (claro e e
     await item(page, LGPD)
       .getByRole("button", { name: `Arquivar ${LGPD}` })
       .click();
-    await expect(page.getByRole("dialog", { name: `Arquivar ${LGPD}?` })).toBeVisible();
+    await expect(page.getByRole("alertdialog", { name: `Arquivar ${LGPD}?` })).toBeVisible();
     await expectNoSeriousViolations(page, `arquivar (${scheme})`);
     await page.keyboard.press("Escape");
 
@@ -202,6 +202,14 @@ test("menu por papel; sem a permissão, o endereço direto mostra só leitura", 
   await expect(document.getByText("Toda a empresa", { exact: true })).toBeVisible();
   await expect(document.getByRole("button")).toHaveCount(0);
   await expectNoSeriousViolations(page, "só leitura, com documento");
+
+  // Documento na fila: a lista se atualiza, mas quem só lê não vê a nota (como no mockup).
+  await seedDocumentVersion(db, tenant, "na-fila.pdf");
+  await page.reload();
+  await expect(item(page, "na-fila.pdf").getByText("Na fila", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("A lista se atualiza sozinha enquanto houver documento na fila ou indexando."),
+  ).toHaveCount(0);
 
   for (const [label, role] of [
     ["lead", "tech_lead"],
@@ -494,7 +502,7 @@ test("arquivar tira o documento da lista e recusa a regra sugerida pendente", as
   await openKnowledge(page);
   const document = item(page, LGPD);
   await document.getByRole("button", { name: `Arquivar ${LGPD}` }).click();
-  const dialog = page.getByRole("dialog", { name: `Arquivar ${LGPD}?` });
+  const dialog = page.getByRole("alertdialog", { name: `Arquivar ${LGPD}?` });
   await expect(
     dialog.getByText(
       "O documento sai desta lista e da busca. As regras sugeridas a partir dele que ainda não foram decididas são recusadas; as regras já aprovadas continuam valendo. Não é possível desfazer.",

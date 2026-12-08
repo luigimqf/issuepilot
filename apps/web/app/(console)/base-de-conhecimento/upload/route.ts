@@ -17,6 +17,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const failure = (status: number, error: ApiErrorBody) => Response.json(error, { status });
 
+/** API inalcançável: o mesmo texto do erro inesperado da API (INTERNAL_ERROR). */
+const UPLOAD_FAILED_MESSAGE = "Erro inesperado. Tente de novo em instantes.";
+
 /** Como nas server actions do Next: pedido de outra origem não usa a sessão do usuário. */
 function sameOrigin(request: Request): boolean {
   const origin = request.headers.get("origin");
@@ -56,16 +59,23 @@ export async function POST(request: Request): Promise<Response> {
   }
   const path = documentId ? `/knowledge/documents/${documentId}/versions` : "/knowledge/documents";
 
-  const upstream = await fetch(`${apiBaseUrl()}${path}`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${token}`, "content-type": contentType },
-    body: request.body,
-    // Corpo em fluxo: o arquivo não é carregado inteiro na memória do console.
-    duplex: "half",
-    cache: "no-store",
-  } as RequestInit);
-  return new Response(await upstream.text(), {
-    status: upstream.status,
-    headers: { "content-type": upstream.headers.get("content-type") ?? "application/json" },
-  });
+  try {
+    const upstream = await fetch(`${apiBaseUrl()}${path}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": contentType },
+      body: request.body,
+      // Corpo em fluxo: o arquivo não é carregado inteiro na memória do console.
+      duplex: "half",
+      cache: "no-store",
+    } as RequestInit);
+    return new Response(await upstream.text(), {
+      status: upstream.status,
+      headers: { "content-type": upstream.headers.get("content-type") ?? "application/json" },
+    });
+  } catch (error) {
+    // API fora do ar ou conexão cortada no meio do envio. Só o tipo do erro no log: a mensagem do `fetch`
+    // pode trazer o endereço interno da API.
+    console.error(`Envio à base de conhecimento falhou: ${(error as Error)?.name ?? "erro"}`);
+    return failure(502, { code: "INTERNAL_ERROR", message: UPLOAD_FAILED_MESSAGE });
+  }
 }

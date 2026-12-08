@@ -1,8 +1,6 @@
-// Tipo e tamanho do arquivo enviado à base de conhecimento (spec 006). O formato é decidido pela extensão e
-// pelo conteúdo; o tipo informado pelo navegador é ignorado.
-
-/** Limite de 20 MB por arquivo (spec 006 › Decisões registradas). */
-export const KNOWLEDGE_MAX_FILE_BYTES = 20 * 1024 * 1024;
+// Tipo do arquivo enviado à base de conhecimento (spec 006). O formato é decidido pela extensão e pelo
+// conteúdo; o tipo informado pelo navegador é ignorado. O limite de tamanho é `KNOWLEDGE_MAX_FILE_BYTES` de
+// `@issue-pilot/contracts`, aplicado na borda (API e console).
 
 export type KnowledgeMimeType = "application/pdf" | "text/markdown";
 
@@ -31,16 +29,4 @@ export function detectFileKind(fileName: string, bytes: Uint8Array): KnowledgeMi
     return isUtf8Text(bytes) ? "text/markdown" : null;
   }
   return null;
-}
-
-/** Arquivo acima do limite (a API responde 413). */
-export class FileTooLargeError extends Error {
-  constructor() {
-    super("Arquivo acima do limite de 20 MB.");
-    this.name = "FileTooLargeError";
-  }
-}
-
-export function assertFileSize(sizeBytes: number): void {
-  if (sizeBytes > KNOWLEDGE_MAX_FILE_BYTES) throw new FileTooLargeError();
 }

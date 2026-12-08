@@ -8,6 +8,7 @@ import type { DbClient } from "@issue-pilot/db";
 import {
   KNOWLEDGE_PENDING_STALE_MS,
   KNOWLEDGE_PROCESSING_STALE_MS,
+  KNOWLEDGE_SUGGEST_STALE_MS,
   RULE_SUGGESTION_DOC_TYPES,
   type KnowledgeIngestJobData,
   type KnowledgeRulesSuggestJobData,
@@ -106,9 +107,9 @@ export async function processKnowledgeRulesSuggest(
 }
 
 /**
- * Reenfileira o que ficou parado: versões `pending` há mais de 5 minutos, `processing` há mais de 15 e
- * versões indexadas de tipo elegível sem sugestão de regras. O id do job é por versão: o que já está na fila
- * não entra duas vezes.
+ * Reenfileira o que ficou parado: versões `pending` há mais de 5 minutos e `processing` há mais de 15 (de
+ * documentos não arquivados) e versões indexadas de tipo elegível sem sugestão de regras há mais de 15. O id
+ * do job é por versão: o que já está na fila não entra duas vezes.
  */
 export async function sweepKnowledgeIngestion(
   deps: Pick<KnowledgeJobDeps, "db" | "enqueueKnowledgeIngest" | "enqueueKnowledgeRulesSuggest">,
@@ -117,6 +118,7 @@ export async function sweepKnowledgeIngestion(
   const entries = await deps.db.listKnowledgeVersionsToSweep({
     pendingBefore: new Date(now.getTime() - KNOWLEDGE_PENDING_STALE_MS),
     processingBefore: new Date(now.getTime() - KNOWLEDGE_PROCESSING_STALE_MS),
+    suggestBefore: new Date(now.getTime() - KNOWLEDGE_SUGGEST_STALE_MS),
     suggestionDocTypes: RULE_SUGGESTION_DOC_TYPES,
   });
   const summary = { ingest: 0, suggest: 0 };

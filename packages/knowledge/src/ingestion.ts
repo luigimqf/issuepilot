@@ -74,12 +74,13 @@ export async function recordEmbeddingUsage(
 }
 
 /**
- * Indexa a versão. Idempotente: só quem passa a versão de `pending` para `processing` segue adiante.
+ * Indexa a versão. Idempotente: só quem passa a versão de `pending` para `processing` segue adiante;
+ * versão de documento arquivado não é assumida (fica na fila, fora da varredura).
  *
  * Falha definitiva (arquivo sem texto ou ilegível): a versão fica `failed` com o motivo e o evento
- * `knowledge.document_ingestion_failed`. Falha passageira (storage ou embeddings fora): a versão volta a
- * `pending` e o erro sobe, para o job tentar de novo; com `lastAttempt`, ela fica `failed` com o texto
- * genérico.
+ * `knowledge.document_ingestion_failed`. Falha passageira (storage, embeddings ou a gravação dos trechos): a
+ * versão volta a `pending` e o erro sobe, para o job tentar de novo; com `lastAttempt`, ela fica `failed`
+ * com o texto genérico.
  */
 export async function ingestDocumentVersion(
   deps: IngestionDeps,
@@ -111,61 +112,82 @@ export async function ingestDocumentVersion(
     return { status: "failed", reason };
   };
 
-  const mimeType = claimed.version.mimeType as KnowledgeMimeType;
-  let chunks: NewChunkValues[];
-  try {
-    const bytes = await deps.storage.get(claimed.version.storageKey);
-    const extracted = await extractText(bytes, mimeType);
-    // Varredura de segredos antes do embedding; o trecho é gravado já com o marcador.
-    const pieces = chunkDocument({ mimeType, ...extracted }).map((chunk) => ({
-      ...chunk,
-      content: redactSecrets(chunk.content).text,
-    }));
-    const { embeddings, usages } = await deps.embedder.embed(
-      pieces.map((piece) => piece.content),
-      "document",
-    );
-    await recordEmbeddingUsage(deps.db, tenantId, usages);
-    chunks = pieces.map((piece, index) => ({
-      id: uuidv7(),
-      ordinal: piece.ordinal,
-      heading: piece.heading,
-      content: piece.content,
-      embedding: embeddings[index]!,
-    }));
-  } catch (error) {
-    if (error instanceof NoTextError) {
-      return fail(
-        "no_text",
-        mimeType === "application/pdf"
-          ? INGESTION_ERROR_MESSAGES.noText
-          : INGESTION_ERROR_MESSAGES.emptyFile,
-      );
-    }
-    if (error instanceof UnreadableFileError) {
-      return fail("unreadable", INGESTION_ERROR_MESSAGES.unreadable);
-    }
-    // Falha passageira: o consumo dos lotes que responderam antes dela foi cobrado.
-    if (error instanceof EmbeddingsUnavailableError) {
-      await recordEmbeddingUsage(deps.db, tenantId, error.usages);
-    }
+  // Falha passageira: a versão volta para a fila e o erro sobe, para o job tentar de novo. Na última
+  // tentativa, fica "Falhou" com o texto genérico (nunca presa em `processing`).
+  const retryOrFail = async (error: unknown): Promise<IngestionResult> => {
     if (options.lastAttempt) return fail("unavailable", INGESTION_ERROR_MESSAGES.failed);
     await deps.db.withTenant(tenantId, (tx) => knowledgeRepo.releaseVersionForRetry(tx, versionId));
     throw error;
+  };
+
+  // Uma versão mais nova já está indexada (a busca não volta para esta): a versão entra no histórico como
+  // indexada, sem trechos e sem gastar embeddings. `indexed_version` nunca desce, então a conferência vale.
+  const supersededAtClaim =
+    claimed.document.indexedVersion !== null &&
+    claimed.document.indexedVersion > claimed.version.version;
+
+  const mimeType = claimed.version.mimeType as KnowledgeMimeType;
+  let chunks: NewChunkValues[] = [];
+  if (!supersededAtClaim) {
+    try {
+      const bytes = await deps.storage.get(claimed.version.storageKey);
+      const extracted = await extractText(bytes, mimeType);
+      // Varredura de segredos antes do embedding; o trecho é gravado já com o marcador.
+      const pieces = chunkDocument({ mimeType, ...extracted }).map((chunk) => ({
+        ...chunk,
+        content: redactSecrets(chunk.content).text,
+      }));
+      const { embeddings, usages } = await deps.embedder.embed(
+        pieces.map((piece) => piece.content),
+        "document",
+      );
+      await recordEmbeddingUsage(deps.db, tenantId, usages);
+      chunks = pieces.map((piece, index) => ({
+        id: uuidv7(),
+        ordinal: piece.ordinal,
+        heading: piece.heading,
+        content: piece.content,
+        embedding: embeddings[index]!,
+      }));
+    } catch (error) {
+      if (error instanceof NoTextError) {
+        return fail(
+          "no_text",
+          mimeType === "application/pdf"
+            ? INGESTION_ERROR_MESSAGES.noText
+            : INGESTION_ERROR_MESSAGES.emptyFile,
+        );
+      }
+      if (error instanceof UnreadableFileError) {
+        return fail("unreadable", INGESTION_ERROR_MESSAGES.unreadable);
+      }
+      // O consumo dos lotes que responderam antes da falha foi cobrado.
+      if (error instanceof EmbeddingsUnavailableError) {
+        await recordEmbeddingUsage(deps.db, tenantId, error.usages);
+      }
+      return retryOrFail(error);
+    }
   }
 
-  const indexed = await deps.db.withTenant(tenantId, async (tx) => {
-    const result = await knowledgeRepo.markVersionIndexed(tx, versionId, chunks);
-    if (!result) return null;
-    await appendEvent(
-      tx,
-      eventOf(tenantId, "knowledge.document_indexed", result, {
-        chunks: result.superseded ? 0 : chunks.length,
-        ...(result.superseded ? { superseded: true } : {}),
-      }),
-    );
-    return result;
-  });
+  let indexed: Awaited<ReturnType<typeof knowledgeRepo.markVersionIndexed>>;
+  try {
+    indexed = await deps.db.withTenant(tenantId, async (tx) => {
+      const result = await knowledgeRepo.markVersionIndexed(tx, versionId, chunks);
+      if (!result) return null;
+      await appendEvent(
+        tx,
+        eventOf(tenantId, "knowledge.document_indexed", result, {
+          chunks: result.superseded ? 0 : chunks.length,
+          ...(result.superseded ? { superseded: true } : {}),
+        }),
+      );
+      return result;
+    });
+  } catch (error) {
+    // Gravação recusada (banco fora, dado que o banco não aceita): sem isto a versão ficaria em
+    // `processing`, e cada retomada da varredura geraria os embeddings de novo sem nunca chegar a "Falhou".
+    return retryOrFail(error);
+  }
   if (!indexed) return { status: "skipped" };
   return {
     status: "indexed",

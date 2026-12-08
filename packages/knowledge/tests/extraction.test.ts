@@ -2,15 +2,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  assertFileSize,
-  detectFileKind,
-  extractText,
-  FileTooLargeError,
-  KNOWLEDGE_MAX_FILE_BYTES,
-  NoTextError,
-  UnreadableFileError,
-} from "../src/index.js";
+import { detectFileKind, extractText, NoTextError, UnreadableFileError } from "../src/index.js";
 
 const fixture = (name: string) =>
   new Uint8Array(
@@ -48,15 +40,13 @@ describe("detectFileKind", () => {
   });
 });
 
-describe("assertFileSize", () => {
-  it("aceita até 20 MB e recusa acima", () => {
-    expect(() => assertFileSize(KNOWLEDGE_MAX_FILE_BYTES)).not.toThrow();
-    expect(() => assertFileSize(KNOWLEDGE_MAX_FILE_BYTES + 1)).toThrow(FileTooLargeError);
-    expect(KNOWLEDGE_MAX_FILE_BYTES).toBe(20_971_520);
-  });
-});
-
 describe("extractText", () => {
+  it("tira caracteres de controle (o NUL que o Postgres recusa), mantendo tabulação e linhas", async () => {
+    const raw = text("# Título\u0000\n\nlinha\u0007 com\tcontrole\u001b\r\nfim");
+    const { text: extracted } = await extractText(raw, "text/markdown");
+    expect(extracted).toBe("# Título\n\nlinha com\tcontrole\nfim");
+  });
+
   it("PDF com texto: devolve o texto de cada página, com acentos", async () => {
     const extracted = await extractText(fixture("politica-lgpd.pdf"), "application/pdf");
     expect(extracted.pages).toHaveLength(1);

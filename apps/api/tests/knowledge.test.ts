@@ -277,6 +277,44 @@ describe("POST /knowledge/documents", () => {
     expect(t.knowledgeQueue.jobs.filter((job) => job.tenantId === tenant.id)).toEqual([]);
   });
 
+  it("arquivo com 0 byte: PDF sem a assinatura é 415; Markdown entra e a ingestão o marca vazio", async () => {
+    const tenant = await newTenant();
+    const emptyPdf = await upload(tenant, { file: { name: "vazio.pdf", bytes: new Uint8Array() } });
+    expect(emptyPdf.status).toBe(415);
+    expect(emptyPdf.body.message).toBe(KNOWLEDGE_MESSAGES.unsupportedFormat);
+
+    const doc = await uploaded(tenant, {
+      file: { name: "vazio.md", bytes: new Uint8Array() },
+      fields: { docType: "api_docs" },
+    });
+    expect(doc.versions[0]).toMatchObject({ sizeBytes: 0, ingestionStatus: "pending" });
+    const result = await ingestDocumentVersion(
+      { db: t.db, storage: t.knowledge.storage, embedder: t.knowledge.embedder },
+      { tenantId: tenant.id, versionId: doc.versions[0]!.id },
+    );
+    expect(result).toEqual({ status: "failed", reason: "no_text" });
+    expect((await fetched(tenant, doc.id)).versions[0]).toMatchObject({
+      ingestionStatus: "failed",
+      ingestionError: KNOWLEDGE_MESSAGES.emptyFile,
+    });
+  });
+
+  it("NUL no título sai antes de gravar; no nome do arquivo, o multipart recusa (nunca 500)", async () => {
+    const tenant = await newTenant();
+    const doc = await uploaded(tenant, {
+      file: { name: "guia-api.md", bytes: fixture("guia-api.md") },
+      fields: { title: "Guia\u0000 da API", docType: "api_docs" },
+    });
+    expect(doc.title).toBe("Guia da API");
+    const named = await upload(tenant, {
+      file: { name: "guia\u0000.md", bytes: fixture("guia-api.md") },
+      fields: { docType: "api_docs" },
+    });
+    // NUL no nome do arquivo o leitor do multipart já recusa, antes da API (400, não 500).
+    expect(named.status).toBe(400);
+    expect(named.body).toMatchObject({ code: "VALIDATION_ERROR" });
+  });
+
   it("413: acima de 20 MB, com o texto da spec", async () => {
     const tenant = await newTenant();
     const big = new Uint8Array(KNOWLEDGE_MAX_FILE_BYTES + 1);
@@ -472,6 +510,14 @@ describe("POST /knowledge/documents/{id}/versions", () => {
       file: { name: "planilha.xlsx", bytes: fixture("planilha.xlsx") },
     });
     expect(xlsx.status).toBe(415);
+    const big = new Uint8Array(KNOWLEDGE_MAX_FILE_BYTES + 1);
+    big.set(text("%PDF-1.4"));
+    const tooLarge = await newVersion(tenant, doc.id, { file: { name: "grande.pdf", bytes: big } });
+    expect(tooLarge.status).toBe(413);
+    expect(tooLarge.body).toEqual({
+      code: "PAYLOAD_TOO_LARGE",
+      message: KNOWLEDGE_MESSAGES.tooLarge,
+    });
     expect((await newVersion(tenant, doc.id, { file: null })).status).toBe(400);
     expect((await newVersion(tenant, uuidv7())).status).toBe(404);
     // PO restrito lê o documento de tenant, mas não o gerencia.

@@ -2,7 +2,11 @@
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { EmbeddingsUnavailableError, FakeEmbedder } from "@issue-pilot/ai/embeddings";
+import {
+  EmbeddingsUnavailableError,
+  FakeEmbedder,
+  type Embedder,
+} from "@issue-pilot/ai/embeddings";
 import {
   aiUsageRepo,
   createDbClient,
@@ -111,7 +115,7 @@ const ingest = (
   t: Tenant,
   versionId: string,
   options: {
-    embedder?: FakeEmbedder;
+    embedder?: Embedder;
     storage?: DocumentStorage;
     lastAttempt?: boolean;
   } = {},
@@ -329,9 +333,63 @@ describe("ingestDocumentVersion", () => {
     const doc = await upload(t, "politica.md", text("# LGPD\n\nSem dados pessoais em logs."));
     const v2 = await uploadVersion(t, doc, text("# LGPD\n\nSem dados pessoais em logs, v2."));
     await ingest(t, v2.id);
-    const late = await ingest(t, doc.versions[0]!.id);
+    const embedder = new FakeEmbedder();
+    const late = await ingest(t, doc.versions[0]!.id, { embedder });
     expect(late).toMatchObject({ status: "indexed", superseded: true, suggestRules: false });
     expect((await reload(t, doc.id)).indexedVersion).toBe(2);
+    // A versão nova já estava indexada quando esta foi assumida: nenhum embedding é gerado (nem cobrado).
+    expect(embedder.calls).toEqual([]);
+    expect(await chunksOf(t, doc.versions[0]!.id)).toEqual([]);
+  });
+
+  it("gravação dos trechos recusada: volta para a fila e, na última tentativa, fica Falhou", async () => {
+    const t = await createTenant();
+    const doc = await upload(t, "guia-api.md", fixture("guia-api.md"), "api_docs");
+    const versionId = doc.versions[0]!.id;
+    // Vetor com dimensão errada: o banco recusa a gravação sempre, como faria com um dado inválido.
+    const calls: string[][] = [];
+    const broken: Embedder = {
+      embed: async (texts) => {
+        calls.push([...texts]);
+        return { embeddings: texts.map(() => [1, 2, 3]), usages: [] };
+      },
+    };
+
+    await expect(ingest(t, versionId, { embedder: broken })).rejects.toThrow();
+    // Não fica presa em `processing` (a varredura a retomaria para sempre, gerando embeddings a cada vez).
+    expect((await reload(t, doc.id)).versions[0]).toMatchObject({
+      ingestionStatus: "pending",
+      ingestionError: null,
+    });
+
+    const result = await ingest(t, versionId, { embedder: broken, lastAttempt: true });
+    expect(result).toEqual({ status: "failed", reason: "unavailable" });
+    expect((await reload(t, doc.id)).versions[0]).toMatchObject({
+      ingestionStatus: "failed",
+      ingestionError: INGESTION_ERROR_MESSAGES.failed,
+    });
+    expect(await events(t, "knowledge.document_ingestion_failed")).toHaveLength(1);
+    expect(calls).toHaveLength(2);
+    expect(await chunksOf(t, versionId)).toEqual([]);
+  });
+
+  it("caractere NUL no texto extraído não impede a gravação dos trechos", async () => {
+    const t = await createTenant();
+    // O detector de formato recusa NUL num Markdown enviado; o PDF.js pode devolvê-lo na extração.
+    const doc = await upload(t, "politica.md", text("# LGPD\n\nSem dados\u0000 pessoais em logs."));
+    expect(await ingest(t, doc.versions[0]!.id)).toMatchObject({ status: "indexed" });
+    const [chunk] = await chunksOf(t, doc.versions[0]!.id);
+    expect(chunk!.content).toContain("Sem dados pessoais em logs.");
+  });
+
+  it("versão de documento arquivado não é assumida nem gera embeddings", async () => {
+    const t = await createTenant();
+    const doc = await upload(t, "guia-api.md", fixture("guia-api.md"), "api_docs");
+    await db.withTenant(t.tenantId, (tx) => knowledgeRepo.archiveDocument(tx, doc.id));
+    const embedder = new FakeEmbedder();
+    expect(await ingest(t, doc.versions[0]!.id, { embedder })).toEqual({ status: "skipped" });
+    expect(embedder.calls).toEqual([]);
+    expect((await reload(t, doc.id)).versions[0]!.ingestionStatus).toBe("pending");
   });
 });
 

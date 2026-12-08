@@ -1,5 +1,5 @@
 // Embeddings (feature 006): adapter da Voyage com `fetch` simulado (sem rede), fake determinístico e fábrica.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createEmbedder,
   EmbeddingsUnavailableError,
@@ -219,14 +219,29 @@ describe("FakeEmbedder", () => {
   });
 
   it("com atraso configurado, espera só nos embeddings de documento (ingestão)", async () => {
-    const slow = new FakeEmbedder({ documentDelayMs: 120 });
-    let started = Date.now();
-    await slow.embed(["consulta"], "query");
-    expect(Date.now() - started).toBeLessThan(100);
-    started = Date.now();
-    const { embeddings } = await slow.embed(["trecho"], "document");
-    expect(Date.now() - started).toBeGreaterThanOrEqual(110);
-    expect(embeddings).toHaveLength(1);
+    // Relógio simulado: sem depender da carga da máquina do CI.
+    vi.useFakeTimers();
+    try {
+      const slow = new FakeEmbedder({ documentDelayMs: 120 });
+      // A consulta responde sem o relógio andar.
+      await expect(slow.embed(["consulta"], "query")).resolves.toMatchObject({
+        embeddings: [expect.any(Array)],
+      });
+
+      let answered = false;
+      const document = slow.embed(["trecho"], "document").then((result) => {
+        answered = true;
+        return result;
+      });
+      await vi.advanceTimersByTimeAsync(119);
+      expect(answered).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      const { embeddings } = await document;
+      expect(answered).toBe(true);
+      expect(embeddings).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

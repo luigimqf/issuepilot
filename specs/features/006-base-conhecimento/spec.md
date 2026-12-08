@@ -133,6 +133,16 @@ Textos aprovados com o mockup (Luigi, 2026-12-07), fora da tabela original:
 | Busca indisponível (API, 503) | A busca está indisponível no momento. Tente de novo em instantes. |
 | Tela Regras, origem da sugerida | Sugerida a partir de {título} · versão {n}. |
 
+Textos acrescentados na revisão independente (2026-12-08), no molde dos aprovados na feature 005:
+
+| Onde | Texto |
+|---|---|
+| Autor sem conta (linha do documento e histórico) | Usuário removido |
+| Total com um documento | 1 documento |
+| Envio restrito a vários projetos | Você envia documentos dos projetos {projetos} e dos repositórios deles. Os documentos da empresa aparecem só para leitura. |
+| Escopo tenant com projeto ou repositório (API, 400) | Documento de escopo tenant não leva projeto nem repositório. |
+| API inalcançável no envio (console, 502) | Erro inesperado. Tente de novo em instantes. |
+
 ## Decisões registradas
 
 - Q13: Voyage AI `voyage-3.5`, 1024 dimensões.
@@ -164,6 +174,10 @@ Textos aprovados com o mockup (Luigi, 2026-12-07), fora da tabela original:
   - a tela não tem campo de busca: a busca é a ferramenta `search_knowledge` do plugin (feature 007);
   - quem só lê não vê ações; quem envia em algum escopo vê o histórico de todos os documentos e as demais ações só nos que gerencia;
   - o menu do console passou a quebrar em linhas em tela estreita (valia para todas as telas: a página ganhava rolagem horizontal).
+- Decisões da revisão independente (2026-12-08; detalhes no Registro de `tasks.md`):
+  - falha ao gravar os trechos é passageira, como a dos embeddings: a versão volta para a fila e, na última tentativa, fica "Falhou" com o texto genérico (nunca presa em `processing`); a extração tira caracteres de controle, como o NUL que o PDF.js pode devolver;
+  - a varredura só reenfileira a sugestão de regras de versão indexada há mais de 15 minutos, e não reenfileira a ingestão de documento arquivado; o worker não assume versão de documento arquivado nem gera embeddings de versão que já nasceu superada (migração `0010_knowledge_sweep_grace`);
+  - a confirmação de arquivar é um `alertdialog`, quem só lê não vê a nota da atualização automática, e o aviso de envio restrito lista só os projetos ativos (em projeto arquivado não se envia documento novo; os documentos que já existem nele continuam geridos, como as regras).
 
 ## Perguntas em aberto
 

@@ -30,8 +30,18 @@ export class UnreadableFileError extends Error {
 /** Marca de ordem de bytes (BOM) que editores gravam no começo de arquivos UTF-8. */
 const BOM = String.fromCharCode(0xfeff);
 
+/**
+ * Caracteres de controle que o Postgres não grava em `text` (o NUL) ou que só sujam o trecho: o PDF.js devolve
+ * `U+0000` para glifos sem mapeamento em algumas fontes. Tabulação e quebra de linha ficam.
+ */
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARACTERS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
+
 const normalize = (text: string) =>
-  (text.startsWith(BOM) ? text.slice(1) : text).replace(/\r\n?/g, "\n").trim();
+  (text.startsWith(BOM) ? text.slice(1) : text)
+    .replace(/\r\n?/g, "\n")
+    .replace(CONTROL_CHARACTERS, "")
+    .trim();
 
 export async function extractText(
   bytes: Uint8Array,

@@ -260,15 +260,14 @@ describe("fila knowledge", () => {
     const mine = <T extends { tenantId: string }>(jobs: T[]) =>
       jobs.filter((job) => job.tenantId === t.tenantId);
 
-    // Agora: as versões na fila acabaram de ser enviadas (dentro do prazo) e não são reenfileiradas.
+    // Agora: as versões na fila acabaram de ser enviadas e a indexada acabou de passar pelo caminho normal
+    // (dentro dos prazos): nada é reenfileirado.
     const summary = await run(KNOWLEDGE_INGESTION_SWEEP_JOB);
     expect(summary).toMatchObject({ ingest: expect.any(Number), suggest: expect.any(Number) });
     expect(mine(ingests)).toEqual([]);
-    expect(mine(suggests)).toEqual([
-      { tenantId: t.tenantId, versionId: indexedEligible.versions[0]!.id },
-    ]);
+    expect(mine(suggests)).toEqual([]);
 
-    // Dez minutos depois: as duas versões paradas na fila entram; as indexadas, não.
+    // Dez minutos depois: as duas versões paradas na fila entram; a sugestão ainda não.
     ingests.length = 0;
     suggests.length = 0;
     await sweepKnowledgeIngestion(deps, new Date(Date.now() + 10 * 60_000));
@@ -281,6 +280,11 @@ describe("fila knowledge", () => {
       tenantId: t.tenantId,
       documentId: expect.any(String),
     });
+    expect(mine(suggests)).toEqual([]);
+
+    // Dezesseis minutos depois: a versão indexada de tipo elegível ainda sem sugestão entra; a outra, não.
+    suggests.length = 0;
+    await sweepKnowledgeIngestion(deps, new Date(Date.now() + 16 * 60_000));
     expect(mine(suggests)).toEqual([
       { tenantId: t.tenantId, versionId: indexedEligible.versions[0]!.id },
     ]);

@@ -356,7 +356,7 @@ export async function findVersion(
 /**
  * O worker assume a versão: `pending → processing`. Uma versão já em `processing` só é retomada se está
  * parada desde antes de `processingStaleBefore` (o worker caiu no meio). Devolve nulo se outra entrega do
- * job já a assumiu ou se ela já terminou.
+ * job já a assumiu, se ela já terminou ou se o documento foi arquivado (não vale gastar embeddings com ele).
  */
 export async function claimVersionForIngestion(
   tx: Tx,
@@ -376,6 +376,12 @@ export async function claimVersionForIngestion(
             lt(knowledgeDocumentVersions.updatedAt, processingStaleBefore),
           ),
         ),
+        sql`exists (
+          select 1 from ${knowledgeDocuments}
+          where ${knowledgeDocuments.tenantId} = ${knowledgeDocumentVersions.tenantId}
+            and ${knowledgeDocuments.id} = ${knowledgeDocumentVersions.documentId}
+            and ${knowledgeDocuments.archivedAt} is null
+        )`,
       ),
     )
     .returning({ id: knowledgeDocumentVersions.id });
