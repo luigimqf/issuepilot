@@ -64,6 +64,13 @@
       "when": 1796653778504,
       "tag": "0008_rule_consistency_failures",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796676649130,
+      "tag": "0009_knowledge",
+      "breakpoints": true
     }
   ]
 }

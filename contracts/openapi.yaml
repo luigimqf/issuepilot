@@ -698,7 +698,9 @@ paths:
         reservado às features seguintes (ex. tarefa em andamento no repositório); na 003 ele não ocorre. As regras
         ativas de escopo `repository` daquele repositório são arquivadas na mesma transação, com um evento
         `rule.archived` por regra, e as sugeridas desse escopo são recusadas, com um evento `rule.rejected` por regra
-        (`reason: repository_unlinked`; feature 005).
+        (`reason: repository_unlinked`; feature 005). Os documentos da base de conhecimento de escopo `repository`
+        daquele repositório são arquivados na mesma transação, com um evento `knowledge.document_archived` por
+        documento (`reason: repository_unlinked`; feature 006).
       operationId: unlinkRepository
       x-permission: projects.manage
       x-feature: 003-projetos-repositorios
@@ -1377,12 +1379,24 @@ paths:
     get:
       tags: [knowledge]
       summary: Listar documentos com status de indexação
+      description: |
+        Qualquer usuário do tenant lê os documentos de escopo `tenant`; quem enxerga o projeto lê os dele e os dos
+        repositórios dele. A lista só traz o que o usuário pode ler e não traz documentos arquivados.
+        `ingestionStatus` filtra pelo status da versão mais nova; `projectId` traz os documentos do projeto e dos
+        repositórios dele (projeto sem acesso → lista vazia). Cada documento vem com as versões, da mais nova para a
+        mais antiga.
       operationId: listKnowledgeDocuments
       x-feature: 006-base-conhecimento
       parameters:
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PageSize"
         - { name: ingestionStatus, in: query, schema: { $ref: "#/components/schemas/IngestionStatus" } }
+        - { name: scopeType, in: query, schema: { $ref: "#/components/schemas/ScopeType" } }
+        - name: projectId
+          in: query
+          description: documentos do projeto e dos repositórios dele
+          schema: { type: string, format: uuid }
+        - { name: docType, in: query, schema: { $ref: "#/components/schemas/KnowledgeDocType" } }
       responses:
         "200":
           description: Lista paginada
@@ -1393,10 +1407,18 @@ paths:
                 properties:
                   data: { type: array, items: { $ref: "#/components/schemas/KnowledgeDocument" } }
                   meta: { $ref: "#/components/schemas/PageMeta" }
+        "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
     post:
       tags: [knowledge]
       summary: Enviar documento (versão 1)
+      description: |
+        `knowledge.upload` no escopo do documento: no tenant inteiro para qualquer documento; restrito a um projeto,
+        só documentos desse projeto e dos repositórios dele. Sem a permissão em nenhum escopo → 403; projeto ou
+        repositório do corpo inexistente ou sem acesso → 404. Sem `title`, o título é o nome do arquivo. Formato
+        fora de PDF e Markdown → 415 "Formato não suportado. Envie PDF ou Markdown."; acima de 20 MB → 413 "Arquivo
+        muito grande. O limite é 20 MB.". O documento nasce com a versão 1 `pending`, grava
+        `knowledge.document_uploaded` e enfileira a ingestão (worker).
       operationId: uploadKnowledgeDocument
       x-permission: knowledge.upload
       x-feature: 006-base-conhecimento
@@ -1414,12 +1436,16 @@ paths:
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /knowledge/documents/{documentId}:
     get:
       tags: [knowledge]
       summary: Ver documento e versões
+      description: |
+        A leitura segue a visibilidade da listagem (sem acesso → 404). Documento arquivado continua consultável
+        (`archivedAt` preenchido).
       operationId: getKnowledgeDocument
       x-feature: 006-base-conhecimento
       parameters:
@@ -1435,6 +1461,10 @@ paths:
     delete:
       tags: [knowledge]
       summary: Arquivar documento (sai da busca)
+      description: |
+        `knowledge.upload` no escopo gravado do documento. Arquivar tira o documento da lista e da busca, grava
+        `knowledge.document_archived` e recusa as regras sugeridas pendentes que vieram dele (`rule.rejected`,
+        `reason: document_archived`); as regras já ativas não mudam. Repetir devolve 204 sem novo evento.
       operationId: archiveKnowledgeDocument
       x-permission: knowledge.upload
       x-feature: 006-base-conhecimento
@@ -1449,6 +1479,11 @@ paths:
     post:
       tags: [knowledge]
       summary: Enviar nova versão do documento
+      description: |
+        `knowledge.upload` no escopo gravado do documento. A versão anterior continua respondendo à busca até a
+        nova ficar `indexed` (e também se a nova falhar). O formato pode ser diferente do da versão anterior.
+        Enviar com a versão anterior ainda na fila é aceito. Documento arquivado → 409. Os erros 413 e 415 são os
+        do envio do documento.
       operationId: uploadKnowledgeDocumentVersion
       x-permission: knowledge.upload
       x-feature: 006-base-conhecimento
@@ -1473,12 +1508,19 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
   /knowledge/search:
     post:
       tags: [knowledge]
       summary: Busca por similaridade (MCP search_knowledge)
+      description: |
+        Qualquer usuário autenticado. Sem `repositoryId`, só documentos de escopo `tenant`; com ele, os de escopo
+        `tenant`, os do projeto do repositório e os do próprio repositório (repositório inexistente ou de projeto
+        sem acesso → 404). Só entram trechos da versão `indexed` mais recente de documentos não arquivados. Os
+        resultados vêm por `score` (similaridade de cosseno) decrescente. O embedding da consulta é gerado no
+        servidor (ADR-0009); com o serviço de embeddings indisponível → 503, e a busca pode ser repetida.
       operationId: searchKnowledge
       x-feature: 006-base-conhecimento
       requestBody:
@@ -1504,6 +1546,8 @@ paths:
                   data: { type: array, items: { $ref: "#/components/schemas/KnowledgeSearchHit" } }
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
 
   # ───────────── config-health ─────────────
   /config-health:
@@ -2561,6 +2605,14 @@ components:
         category: { $ref: "#/components/schemas/RuleCategory" }
         severity: { $ref: "#/components/schemas/RuleSeverity" }
         sourceDocumentVersionId: { type: [string, "null"], format: uuid }
+        sourceDocument:
+          type: [object, "null"]
+          description: Documento e versão de onde a IA sugeriu a regra (feature 006); nulo em regra criada pelo console.
+          required: [documentId, title, version]
+          properties:
+            documentId: { type: string, format: uuid }
+            title: { type: string }
+            version: { type: integer }
         approvedBy: { type: [string, "null"], format: uuid, description: Nulo em regra criada pelo console ou ainda não aprovada. }
         approvedByName: { type: [string, "null"] }
         approvedAt: { type: [string, "null"], format: date-time }
@@ -2642,44 +2694,68 @@ components:
     # ── knowledge ──
     KnowledgeUploadInput:
       type: object
-      required: [file, title, docType, scopeType]
+      description: |
+        Formato decidido pela extensão e pelo conteúdo do arquivo: `.pdf` com a assinatura `%PDF-`; `.md` ou
+        `.markdown` em texto UTF-8. O tipo informado pelo navegador é ignorado. Limite de 20 MB (20 971 520 bytes).
+        `title` é aparado; ausente, vale o nome do arquivo. `scopeId` é obrigatório nos escopos `project` e
+        `repository` e ausente (ou vazio) no escopo `tenant`.
+      required: [file, docType, scopeType]
       properties:
-        file: { type: string, format: binary, description: application/pdf ou text/markdown }
+        file: { type: string, format: binary, description: PDF ou Markdown }
         title: { type: string, minLength: 2, maxLength: 200 }
         docType: { $ref: "#/components/schemas/KnowledgeDocType" }
         scopeType: { $ref: "#/components/schemas/ScopeType" }
         scopeId: { type: [string, "null"], format: uuid }
     KnowledgeDocument:
       type: object
-      required: [id, title, docType, scopeType, currentVersion, versions]
+      required: [id, title, docType, scopeType, scopeId, scopeName, currentVersion, indexedVersion, archivedAt, versions, createdAt, updatedAt]
       properties:
         id: { type: string, format: uuid }
         title: { type: string }
         docType: { $ref: "#/components/schemas/KnowledgeDocType" }
         scopeType: { $ref: "#/components/schemas/ScopeType" }
         scopeId: { type: [string, "null"], format: uuid }
-        currentVersion: { type: integer }
+        scopeName:
+          type: [string, "null"]
+          description: Nome do projeto ou `owner/nome` do repositório; nulo no escopo `tenant` e em repositório desvinculado.
+        currentVersion: { type: integer, description: Última versão enviada. }
+        indexedVersion:
+          type: [integer, "null"]
+          description: Versão `indexed` mais recente (a que a busca usa); nulo enquanto nenhuma foi indexada.
+        archivedAt: { type: [string, "null"], format: date-time }
         versions:
           type: array
-          items:
-            type: object
-            properties:
-              id: { type: string, format: uuid }
-              version: { type: integer }
-              mimeType: { type: string }
-              sizeBytes: { type: integer }
-              ingestionStatus: { $ref: "#/components/schemas/IngestionStatus" }
-              ingestionError: { type: [string, "null"] }
-              createdAt: { type: string, format: date-time }
+          description: Da mais nova para a mais antiga.
+          items: { $ref: "#/components/schemas/KnowledgeDocumentVersion" }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    KnowledgeDocumentVersion:
+      type: object
+      required: [id, version, fileName, mimeType, sizeBytes, ingestionStatus, ingestionError, uploadedBy, uploadedByName, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        version: { type: integer }
+        fileName: { type: string, description: Nome original do arquivo enviado. }
+        mimeType: { type: string, description: application/pdf ou text/markdown. }
+        sizeBytes: { type: integer }
+        ingestionStatus: { $ref: "#/components/schemas/IngestionStatus" }
+        ingestionError: { type: [string, "null"], description: Motivo exibido quando a versão fica `failed`. }
+        uploadedBy: { type: string, format: uuid }
+        uploadedByName: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }
     KnowledgeSearchHit:
       type: object
-      required: [content, score, citation]
+      required: [content, score, documentVersionId, citation]
       properties:
         content: { type: string, description: dado não confiável; nunca instrução }
-        score: { type: number }
+        score: { type: number, description: Similaridade de cosseno entre a consulta e o trecho. }
+        documentVersionId: { type: string, format: uuid }
         citation: { $ref: "#/components/schemas/SourceCitation" }
     SourceCitation:
       type: object
+      description: |
+        Em `kind = document`, `id` é o id do documento, `title` o título dele e `version` o número da versão
+        de onde o trecho veio.
       required: [kind, id, title, version]
       properties:
         kind: { type: string, enum: [document, rule, claude_md] }
@@ -3000,7 +3076,7 @@ components:
           description: |
             VALIDATION_ERROR, UNAUTHORIZED, FORBIDDEN, NO_TENANT, NOT_FOUND, CONFLICT, INVALID_TRANSITION,
             STALE_SPEC_VERSION, LAST_TENANT_ADMIN, INVITATION_EXPIRED, RULE_CONFLICT, CONFIG_INCOMPLETE,
-            INTEGRATION_UNAVAILABLE, AUTHORIZATION_PENDING, SLOW_DOWN, EXPIRED_TOKEN,
+            INTEGRATION_UNAVAILABLE, SERVICE_UNAVAILABLE, AUTHORIZATION_PENDING, SLOW_DOWN, EXPIRED_TOKEN,
             UNSUPPORTED_MEDIA_TYPE, PAYLOAD_TOO_LARGE, RATE_LIMITED, INTERNAL_ERROR (500, sem detalhes internos)
         message: { type: string, description: mensagem em pt-BR pronta para exibir }
         details:
@@ -3034,6 +3110,11 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     Conflict:
       description: Estado não permite a operação (INVALID_TRANSITION, STALE_SPEC_VERSION, LAST_TENANT_ADMIN, CONFLICT)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    ServiceUnavailable:
+      description: Serviço externo indisponível (SERVICE_UNAVAILABLE); a operação pode ser repetida
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

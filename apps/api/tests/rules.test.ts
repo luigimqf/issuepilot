@@ -13,6 +13,7 @@ import {
   call,
   createTestApp,
   eventsOf,
+  seedDocumentVersion,
   seedTenant,
   type SeededTenant,
   type TestApp,
@@ -112,12 +113,13 @@ async function repository(
   return id;
 }
 
-/** Regra sugerida pela IA, como a 006 vai gravar. */
+/** Regra sugerida pela IA a partir de um documento, como o worker grava (feature 006). */
 async function suggested(
   tenant: SeededTenant,
   extra: { scopeType?: "tenant" | "project"; scopeId?: string | null; title?: string } = {},
 ) {
-  const sourceDocumentVersionId = uuidv7();
+  const source = await seedDocumentVersion(t.db, tenant);
+  const sourceDocumentVersionId = source.versionId;
   const row = await t.db.withTenant(tenant.id, (tx) =>
     rulesRepo.insertSuggestedRule(tx, {
       id: uuidv7(),
@@ -132,7 +134,7 @@ async function suggested(
       sourceDocumentVersionId,
     }),
   );
-  return { id: row.id, sourceDocumentVersionId };
+  return { id: row.id, sourceDocumentVersionId, documentId: source.documentId };
 }
 
 /** Achado de consistência aberto entre as versões atuais de duas regras (o que o worker grava). */
@@ -535,6 +537,8 @@ describe("POST /rules/{id}/decision", () => {
       approvedBy: tenant.users.lead!.id,
       approvedByName: "Lead",
       sourceDocumentVersionId: s.sourceDocumentVersionId,
+      // Feature 006: documento e versão de origem, resolvidos.
+      sourceDocument: { documentId: s.documentId, title: "politica-lgpd.pdf", version: 1 },
     });
     expect(Date.parse(approved.approvedAt!)).not.toBeNaN();
     const events = await eventsOf(t.db, tenant.id, "rule.approved");

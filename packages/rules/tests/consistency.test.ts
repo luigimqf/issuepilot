@@ -6,11 +6,13 @@ import {
   createDbClient,
   enterTenant,
   identityRepo,
+  knowledgeRepo,
   projectsRepo,
   repositoriesRepo,
   rulesRepo,
   type DbClient,
   type RuleView,
+  type Tx,
 } from "@issue-pilot/db";
 import { RULE_CONSISTENCY_MAX_FAILURES } from "@issue-pilot/domain";
 import { uuidv7 } from "uuidv7";
@@ -51,6 +53,27 @@ async function createTenant(): Promise<Tenant> {
     });
   });
   return { tenantId, userId };
+}
+
+/** Versão de documento para a regra sugerida apontar (FK da feature 006). */
+async function documentVersion(tx: Tx, t: Tenant): Promise<string> {
+  const doc = await knowledgeRepo.insertDocument(tx, {
+    id: uuidv7(),
+    versionId: uuidv7(),
+    tenantId: t.tenantId,
+    title: "politica-lgpd.pdf",
+    docType: "compliance",
+    scopeType: "tenant",
+    scopeId: null,
+    uploadedBy: t.userId,
+    file: {
+      fileName: "politica-lgpd.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: 1450,
+      sha256: "a".repeat(64),
+    },
+  });
+  return doc.versions[0]!.id;
 }
 
 async function project(t: Tenant, name: string): Promise<string> {
@@ -160,7 +183,7 @@ describe("checkRuleConsistency", () => {
         description: "Ainda não vale.",
         category: "compliance",
         severity: "info",
-        sourceDocumentVersionId: uuidv7(),
+        sourceDocumentVersionId: await documentVersion(tx, t),
       });
     });
     const judge = new FakeRuleConsistencyJudge();

@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
 import { defineBddConfig } from "playwright-bdd";
 import { apiUrl, appUrl, usingExternalServers } from "./tests/e2e/urls.js";
@@ -18,6 +19,14 @@ const testEnv = {
   INTEGRATIONS_PROVIDER: "fake",
   // IA do servidor com respostas fixas, sem rede (o worker confere a consistência regra × regra).
   AI_PROVIDER: "fake",
+  // Base de conhecimento sem rede: embeddings determinísticos e storage em arquivo. A API grava o arquivo e
+  // o worker o lê, então os dois processos usam a mesma pasta.
+  EMBEDDINGS_PROVIDER: "fake",
+  // A ingestão do fake espera 2 s: a tela chega a mostrar "Na fila"/"Indexando" antes de "Indexado" (sem o
+  // atraso, o worker termina antes de a lista ser recarregada e o cenário de upload fica instável).
+  EMBEDDINGS_FAKE_DELAY_MS: "2000",
+  STORAGE_PROVIDER: "fake",
+  STORAGE_FAKE_DIR: join(tmpdir(), "issue-pilot-e2e-storage"),
   // Filas com prefixo próprio: o Redis é o mesmo do docker compose, e o worker de lá (modo real) não pode
   // consumir os jobs do teste. A API e o worker do e2e usam o mesmo prefixo.
   QUEUE_PREFIX: "e2e",
@@ -36,6 +45,9 @@ const acceptanceDir = defineBddConfig({
 // NODE_ENV=test e IDENTITY_PROVIDER=fake:
 //   E2E_APP_URL=http://localhost:3000 E2E_API_URL=http://localhost:3000/api pnpm exec playwright test
 export default defineConfig({
+  // No fim, marca como já sugeridas as versões de documento dos tenants criados nesta execução (o worker
+  // do compose, em modo real, chamaria a Claude API para elas).
+  globalSetup: "./tests/support/retire-test-knowledge.ts",
   forbidOnly: ci,
   retries: ci ? 1 : 0,
   reporter: ci ? [["github"], ["html", { open: "never" }]] : "list",

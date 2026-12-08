@@ -4,6 +4,8 @@ export {
   type Database,
   type DbClient,
   type IntegrationRef,
+  type KnowledgeSweepEntry,
+  type KnowledgeSweepOptions,
   type LoginUserLookup,
   type TenantLookup,
   type Tx,
@@ -77,6 +79,7 @@ export type {
   RuleRow,
   RuleScopeTypeValue,
   RuleSeverityValue,
+  RuleSourceDocument,
   RuleStatusValue,
   RuleVersionRow,
   RuleVersionView,
@@ -90,3 +93,21 @@ export type {
 } from "./repositories/consistency-findings.js";
 export * as aiUsageRepo from "./repositories/ai-usage.js";
 export type { AiOperationValue, AiUsageRow } from "./repositories/ai-usage.js";
+export * as knowledgeRepo from "./repositories/knowledge.js";
+export type {
+  IngestionStatusValue,
+  KnowledgeChunkHit,
+  KnowledgeDocTypeValue,
+  KnowledgeDocumentRow,
+  KnowledgeDocumentScope,
+  KnowledgeDocumentVersionRow,
+  KnowledgeDocumentView,
+  KnowledgeScopeTypeValue,
+  KnowledgeSearchScope,
+  KnowledgeVersionView,
+  KnowledgeVersionWithDocument,
+  ListKnowledgeDocumentsOptions,
+  NewChunkValues,
+  NewKnowledgeFile,
+  SearchChunksOptions,
+} from "./repositories/knowledge.js";

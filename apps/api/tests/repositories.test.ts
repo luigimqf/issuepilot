@@ -20,6 +20,7 @@ import {
   createTestApp,
   eventsOf,
   oauthCallback,
+  seedDocumentVersion,
   seedTenant,
   startOAuth,
   type SeededTenant,
@@ -491,6 +492,7 @@ describe("DELETE /repositories/{id} arquiva as regras do repositório", () => {
     const tenant = await newTenant();
     await connectGithub(tenant);
     const web = await linkOk(tenant, "Pagamentos", "acme/web");
+    const source = await seedDocumentVersion(t.db, tenant);
     const suggestedOf = async (scope: {
       scopeType: "tenant" | "repository";
       scopeId: string | null;
@@ -505,7 +507,7 @@ describe("DELETE /repositories/{id} arquiva as regras do repositório", () => {
           description: "Sugerida a partir de um documento.",
           category: "code",
           severity: "warning",
-          sourceDocumentVersionId: uuidv7(),
+          sourceDocumentVersionId: source.versionId,
         }),
       );
     const ofWeb = await suggestedOf({ scopeType: "repository", scopeId: web.id });
@@ -554,6 +556,64 @@ describe("DELETE /repositories/{id} arquiva as regras do repositório", () => {
       body: rule({ scopeType: "repository", scopeId: web.id }),
     });
     expect(create).toMatchObject({ status: 404, body: { code: "NOT_FOUND" } });
+  });
+
+  it("documentos de escopo repository são arquivados, com um knowledge.document_archived por documento", async () => {
+    const tenant = await newTenant();
+    await connectGithub(tenant);
+    const web = await linkOk(tenant, "Pagamentos", "acme/web");
+    const payments = await linkOk(tenant, "Pagamentos", "acme/payments");
+    const ofWeb = await seedDocumentVersion(t.db, tenant, {
+      title: "guia-web.md",
+      scopeType: "repository",
+      scopeId: web.id,
+    });
+    const ofPayments = await seedDocumentVersion(t.db, tenant, {
+      scopeType: "repository",
+      scopeId: payments.id,
+    });
+    const ofProject = await seedDocumentVersion(t.db, tenant, {
+      scopeType: "project",
+      scopeId: tenant.projects.Pagamentos!,
+    });
+    const ofTenant = await seedDocumentVersion(t.db, tenant);
+
+    const res = await call(t.baseUrl, "DELETE", `/repositories/${web.id}`, {
+      token: tenant.users.leadPag!.token,
+    });
+    expect(res.status).toBe(204);
+
+    const document = async (id: string) =>
+      (
+        await call<{ archivedAt: string | null; scopeId: string | null; scopeName: string | null }>(
+          t.baseUrl,
+          "GET",
+          `/knowledge/documents/${id}`,
+          { token: tenant.users.admin!.token },
+        )
+      ).body;
+    const archived = await document(ofWeb.documentId);
+    expect(archived.archivedAt).not.toBeNull();
+    // O documento mantém o id do repositório apagado, sem nome para mostrar.
+    expect(archived).toMatchObject({ scopeId: web.id, scopeName: null });
+    for (const other of [ofPayments, ofProject, ofTenant]) {
+      expect((await document(other.documentId)).archivedAt).toBeNull();
+    }
+
+    const events = await eventsOf(t.db, tenant.id, "knowledge.document_archived");
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      actorType: "user",
+      actorId: tenant.users.leadPag!.id,
+      projectId: tenant.projects.Pagamentos,
+    });
+    expect(events[0]!.payload).toMatchObject({
+      documentId: ofWeb.documentId,
+      reason: "repository_unlinked",
+      repositoryId: web.id,
+      repositoryFullName: "acme/web",
+    });
+    expect(JSON.stringify(events[0]!.payload)).not.toContain("guia-web");
   });
 
   it("repositório sem regras desvincula como antes, sem rule.archived", async () => {

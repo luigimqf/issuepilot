@@ -1,7 +1,7 @@
 // RF-001 — Isolamento multi-tenant.
 import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
-import { aiUsageRepo, consistencyFindingsRepo, rulesRepo } from "@issue-pilot/db";
+import { aiUsageRepo, consistencyFindingsRepo, knowledgeRepo, rulesRepo } from "@issue-pilot/db";
 import { Given, Then, When, type World } from "./fixtures.js";
 
 Given(
@@ -17,6 +17,7 @@ Given(
         tenant.people.admin!.id!,
       );
       await seedRulesAndFindings(world, tenant.id, tenant.people.admin!.id!);
+      await seedKnowledge(world, tenant.id, tenant.people.admin!.id!);
     }
   },
 );
@@ -93,6 +94,44 @@ async function seedRulesAndFindings(world: World, tenantId: string, userId: stri
       inputTokens: 10,
       outputTokens: 5,
     });
+  });
+}
+
+/**
+ * Um documento com uma versão indexada e um trecho por tenant (feature 006): linhas em
+ * `knowledge_documents`, `knowledge_document_versions` e `knowledge_chunks`.
+ */
+async function seedKnowledge(world: World, tenantId: string, userId: string) {
+  await world.db.withTenant(tenantId, async (tx) => {
+    const document = await knowledgeRepo.insertDocument(tx, {
+      id: randomUUID(),
+      versionId: randomUUID(),
+      tenantId,
+      title: "politica-lgpd.pdf",
+      docType: "compliance",
+      scopeType: "tenant",
+      scopeId: null,
+      uploadedBy: userId,
+      file: {
+        fileName: "politica-lgpd.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 1450,
+        sha256: "a".repeat(64),
+      },
+    });
+    const versionId = document.versions[0]!.id;
+    await knowledgeRepo.claimVersionForIngestion(tx, versionId, new Date(0));
+    const embedding = new Array<number>(1024).fill(0);
+    embedding[0] = 1;
+    await knowledgeRepo.markVersionIndexed(tx, versionId, [
+      {
+        id: randomUUID(),
+        ordinal: 0,
+        heading: null,
+        content: "Nenhum sistema pode logar CPF.",
+        embedding,
+      },
+    ]);
   });
 }
 

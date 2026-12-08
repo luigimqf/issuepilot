@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  BookOpen,
   Building2,
   FileText,
   FolderGit2,
@@ -24,6 +25,7 @@ const ICONS = {
   building: Building2,
   file: FileText,
   scale: Scale,
+  book: BookOpen,
 } as const;
 
 export function NavLink({ item }: { item: MenuItem }) {

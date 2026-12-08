@@ -1,8 +1,8 @@
 # Feature 006 — Base de conhecimento (RAG básico)
 
 - **Requisitos do PRD:** RF-010
-- **Status:** pronta para aprovação (decisões fechadas em 2026-12-01)
-- **Aprovada por / em:** —
+- **Status:** implementada; falta o roteiro manual com Voyage, Claude API e MinIO reais (T46)
+- **Aprovada por / em:** Luigi, 2026-12-07
 
 ## Objetivo
 
@@ -29,7 +29,7 @@ Funcionalidade: Base de conhecimento
   Cenário: Upload e indexação de PDF
     Dado que sou PO
     Quando envio "politica-lgpd.pdf" (tipo "compliance", escopo "tenant")
-    Então vejo o documento com status "Indexando"
+    Então vejo o documento com status "Na fila" ou "Indexando"
     E, ao terminar, o status muda para "Indexado"
     E um evento "knowledge.document_indexed" é gravado
 
@@ -80,7 +80,7 @@ Funcionalidade: Base de conhecimento
 
 ## Interface
 
-- **Telas/mockups:** `design/telas/base-de-conhecimento.html` (a criar)
+- **Telas/mockups:** `design/telas/base-de-conhecimento.html` (aprovado por Luigi em 2026-12-07); a linha de origem da regra sugerida em `design/telas/regras.html`
 - **Endpoints (do contrato):** `GET|POST /knowledge/documents`, `GET|DELETE /knowledge/documents/{documentId}`, `POST /knowledge/documents/{documentId}/versions`, `POST /knowledge/search`
 - **Entidades afetadas:** `KnowledgeDocument`, `KnowledgeDocumentVersion`, `KnowledgeChunk`, `DomainEvent`
 
@@ -97,6 +97,42 @@ Funcionalidade: Base de conhecimento
 | Botão nova versão | Enviar nova versão |
 | Botão arquivar | Arquivar |
 
+Textos aprovados com o mockup (Luigi, 2026-12-07), fora da tabela original:
+
+| Onde | Texto |
+|---|---|
+| Subtítulo | Documentos da empresa que a IA usa como contexto, sempre citando o documento e a versão. |
+| Só leitura | Você pode consultar os documentos, mas só Admin, Tech Lead e PO podem enviar, versionar ou arquivar. |
+| Envio restrito a projetos | Você envia documentos do projeto {projeto} e dos repositórios dele. Os documentos da empresa aparecem só para leitura. |
+| Área de upload (apoio) | PDF ou Markdown (.md), até 20 MB por arquivo. |
+| Área de upload (arrastando) | Solte o arquivo para enviar. |
+| Filtros | Status · Tipo de documento · Escopo (Todos, Toda a empresa, Projeto {nome}) |
+| Atualização automática | A lista se atualiza sozinha enquanto houver documento na fila ou indexando. |
+| Tipos de documento | Compliance · Regras de negócio · Arquitetura · Guia de código · Glossário · ADR · Documentação de API |
+| Linha do documento | Enviado por {nome} em {data} · {tamanho} |
+| Versão anterior em uso | A versão {n} continua respondendo às buscas até a versão {m} ser indexada. / A versão {n} continua respondendo às buscas. |
+| Total | {n} documentos |
+| Sem documentos | Nenhum documento ainda. Envie políticas, guias e decisões da empresa. A IA passa a citá-los nas specs. |
+| Filtro sem resultado | Nenhum documento com esses filtros. (botão Limpar filtros) |
+| Diálogo de envio | Enviar documento; campos Título, Tipo de documento e Escopo (Toda a empresa, Projeto, Repositório); botões Cancelar e Enviar (Enviando…) |
+| Ajuda do título | É o nome que aparece nas citações. Por padrão, o nome do arquivo. |
+| Ajuda do tipo | De documentos de Compliance, Regras de negócio, Arquitetura e Guia de código a IA também sugere regras, que ficam para aprovação na tela Regras. |
+| Ajuda do escopo | A busca só usa o documento para os repositórios em que ele vale: todos, os do projeto ou só o repositório escolhido. |
+| Título curto | O título precisa ter ao menos 2 caracteres. |
+| Sem projeto | Escolha o projeto em que o documento vale. |
+| Sem repositório | Escolha o repositório em que o documento vale. |
+| Sem arquivo | Escolha um arquivo para enviar. |
+| Arquivo vazio | O arquivo está vazio. Envie um arquivo com texto. |
+| Arquivo ilegível | Não foi possível ler o arquivo. Confira se ele não está corrompido ou protegido por senha. |
+| Falha na indexação | Não foi possível indexar o documento. Envie o arquivo de novo. |
+| Histórico | Histórico de {título}; {arquivo} · {tamanho} · enviada por {nome} em {data}; selo "Em uso na busca" |
+| Nova versão | Enviar nova versão de {título}; campo Arquivo; "PDF ou Markdown, até 20 MB. O formato pode ser diferente do da versão anterior."; "A versão atual continua respondendo às buscas até a nova ser indexada. Título, tipo e escopo do documento não mudam." |
+| Documento arquivado | Este documento foi arquivado e não recebe novas versões. |
+| Confirmação de arquivar | Arquivar {título}? O documento sai desta lista e da busca. As regras sugeridas a partir dele que ainda não foram decididas são recusadas; as regras já aprovadas continuam valendo. Não é possível desfazer. |
+| Avisos de sucesso | Documento enviado. A indexação começa em instantes. · Nova versão enviada. · Documento arquivado. |
+| Busca indisponível (API, 503) | A busca está indisponível no momento. Tente de novo em instantes. |
+| Tela Regras, origem da sugerida | Sugerida a partir de {título} · versão {n}. |
+
 ## Decisões registradas
 
 - Q13: Voyage AI `voyage-3.5`, 1024 dimensões.
@@ -106,6 +142,28 @@ Funcionalidade: Base de conhecimento
 - Sem OCR no MVP.
 - Toda chamada à Voyage e à Claude API grava `ai_usage_records`.
 - Deixado pronto pela 005 (2026-12-06): `rulesRepo.insertSuggestedRule` grava a regra `suggested` com `source_document_version_id` (coluna ainda **sem FK**: a 006 cria a tabela de versões de documento e acrescenta a FK). A aba Sugeridas pela IA mostra "Sugerida a partir de um documento da Base de conhecimento."; o nome e a versão do documento entram em `Rule` e nessa linha com a 006. `packages/ai` já tem a fábrica (`createAiClients`, `AI_PROVIDER=fake` só em teste), `redactSecrets` e o registro de consumo (`aiUsageRepo`), e o worker já lê `ANTHROPIC_API_KEY` e `ANTHROPIC_MODEL`.
+- Respostas às perguntas da leitura para o plano (Luigi, 2026-12-07: recomendações aceitas):
+  - Q1, mockup: `design/telas/base-de-conhecimento.html` é criado e aprovado numa tarefa `[aprovação]` no início da fase de frontend, como nas features 004 e 005.
+  - Q2, busca síncrona: a API gera o embedding da consulta. O cliente da Voyage fica em `packages/ai` e a API o usa por `@issue-pilot/knowledge`; `VOYAGE_API_KEY` passa a existir também na API. A chave da Claude API continua só no worker. A regra de lint e a armadilha do `AGENTS.md` são ajustadas.
+  - Q3, quem lê: documento de escopo `tenant` é lido por qualquer usuário do tenant; de projeto ou repositório, por quem enxerga o projeto. Busca sem `repositoryId` devolve só documentos de escopo `tenant`; `repositoryId` de repositório que o usuário não enxerga dá 404. `knowledge.upload` restrito a um projeto só envia, versiona e arquiva documentos desse projeto e dos repositórios dele.
+  - Q4, escopos: a tela oferece os três escopos (empresa, projeto, repositório). Desvincular um repositório arquiva os documentos de escopo `repository` dele na mesma transação, com evento. Documento de projeto arquivado continua na busca, como as regras.
+  - Q5, versão × busca: a busca usa a versão `indexed` mais recente do documento; a versão anterior continua respondendo até a nova ficar `indexed`, e também se a nova falhar. Enviar nova versão com a anterior ainda na fila é aceito.
+  - Q6, regras sugeridas: (a) cada versão indexada gera sugestões, pulando títulos que já existem como regra vinda do mesmo documento, em qualquer status; (b) arquivar o documento recusa as sugeridas pendentes dele; (c) a sugerida herda o escopo do documento, categoria e severidade vêm da IA, com teto de 10 sugestões por versão; (d) falha na sugestão deixa o documento "Indexado" e só registra o consumo.
+  - Q7, status: logo após o envio o documento aparece "Na fila" ou "Indexando"; a tela se atualiza sozinha enquanto houver documento na fila ou indexando.
+  - Q8, título: nasce do nome do arquivo e pode ser editado no envio; a nova versão pode ter formato diferente da anterior.
+- Decisões da execução (2026-12-07; detalhes no Registro de `tasks.md`):
+  - embeddings na API pela exceção do ADR-0009 (`@issue-pilot/knowledge` → `@issue-pilot/ai/embeddings`); a Claude API continua só no worker;
+  - FK `rules.source_document_version_id` criada como `NOT VALID` (há sugeridas de teste anteriores sem documento);
+  - ao indexar uma versão, os trechos das versões anteriores são apagados; versão mais antiga que termina depois de uma mais nova fica "Indexado" sem trechos e não rebaixa `indexed_version`;
+  - chunking por caracteres (3.200 de alvo, 400 de sobreposição, 4.000 no máximo); Markdown dividido nos títulos, PDF por página e linha;
+  - extração de PDF com `unpdf` 1.9.1 (a 3.0.0 pede Node 24; o projeto roda em Node 22);
+  - `title` é opcional no envio (ausente, vale o nome do arquivo); a busca responde 503 `SERVICE_UNAVAILABLE` quando o serviço de embeddings falha;
+  - o conteúdo dos trechos passa pela varredura de segredos antes de ser gravado e enviado à Voyage; a consulta da busca também;
+  - sugestão de regras: versão que já não é a indexada do documento é pulada; falha sem resposta do modelo não encerra a versão (a varredura `knowledge.ingestion.sweep`, a cada 10 minutos, tenta de novo);
+  - o envio pelo console passa pelo Route Handler `/base-de-conhecimento/upload`, e o proxy do Next aceita corpo de até 22 MB (`proxyClientMaxBodySize`);
+  - a tela não tem campo de busca: a busca é a ferramenta `search_knowledge` do plugin (feature 007);
+  - quem só lê não vê ações; quem envia em algum escopo vê o histórico de todos os documentos e as demais ações só nos que gerencia;
+  - o menu do console passou a quebrar em linhas em tela estreita (valia para todas as telas: a página ganhava rolagem horizontal).
 
 ## Perguntas em aberto
 

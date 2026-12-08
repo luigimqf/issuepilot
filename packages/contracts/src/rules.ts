@@ -90,6 +90,11 @@ export const ruleSchema = z.object({
   category: ruleCategorySchema,
   severity: ruleSeveritySchema,
   sourceDocumentVersionId: z.uuid().nullable().optional(),
+  /** Documento e versão de onde a IA sugeriu a regra (feature 006). */
+  sourceDocument: z
+    .object({ documentId: z.uuid(), title: z.string(), version: z.int() })
+    .nullable()
+    .optional(),
   approvedBy: z.uuid().nullable().optional(),
   approvedByName: z.string().nullable().optional(),
   approvedAt: z.iso.datetime().nullable().optional(),

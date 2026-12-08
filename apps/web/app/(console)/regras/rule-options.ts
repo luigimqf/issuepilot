@@ -102,7 +102,11 @@ export const RULE_TEXTS = {
   readOnly: "Você pode ver as regras, mas só Tech Lead e Admin podem criar, editar ou aprovar.",
   suggestedHelp:
     "Regras propostas pela IA a partir dos documentos da Base de conhecimento. Só valem depois de aprovadas por Tech Lead ou Admin.",
-  suggestedSource: "Sugerida a partir de um documento da Base de conhecimento.",
+  /** Documento de origem (feature 006). Sem ele (dado antigo), o texto genérico. */
+  suggestedSource: (source: Rule["sourceDocument"]) =>
+    source
+      ? `Sugerida a partir de ${source.title} · versão ${source.version}.`
+      : "Sugerida a partir de um documento da Base de conhecimento.",
   unlinkedArchived: "Arquivada quando o repositório foi desvinculado do projeto.",
   descriptionHelp:
     "Diga o que é exigido ou proibido e em que situação. É este texto que a IA compara com a spec e com o feedback.",

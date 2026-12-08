@@ -2,9 +2,11 @@
 // fluxos reais — POST /platform/tenants → convite → primeiro login (sessão do adapter fake de identidade).
 // Só projetos (API na feature 003) são semeados no banco.
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { OAUTH_BINDING_COOKIE } from "@issue-pilot/contracts";
-import { projectsRepo, type DbClient } from "@issue-pilot/db";
+import { knowledgeRepo, projectsRepo, type DbClient } from "@issue-pilot/db";
 import type { RoleKey } from "@issue-pilot/domain";
 import { encodeFakeSessionToken, fakeOrganizationId } from "@issue-pilot/integrations";
 import type postgres from "postgres";
@@ -13,6 +15,32 @@ import { apiUrl, appUrl } from "../e2e/urls.js";
 export const PLATFORM_TOKEN = process.env.PLATFORM_ADMIN_TOKEN ?? "e2e-only-platform-token";
 /** Cookie que o console lê no modo IDENTITY_PROVIDER=fake (no lugar da sessão do AuthKit). */
 export const FAKE_SESSION_COOKIE = "ip_fake_session";
+
+/** Arquivo de exemplo da base de conhecimento (tests/fixtures/knowledge). */
+export const knowledgeFixturePath = (name: string) =>
+  resolve(import.meta.dirname, "../fixtures/knowledge", name);
+
+/** Documento da base de conhecimento como a API devolve (só o que os testes leem). */
+export interface DocumentBody {
+  id: string;
+  title: string;
+  currentVersion: number;
+  indexedVersion: number | null;
+  archivedAt: string | null;
+  versions: Array<{
+    id: string;
+    version: number;
+    ingestionStatus: string;
+    ingestionError: string | null;
+  }>;
+}
+
+export interface SearchHitBody {
+  content: string;
+  score: number;
+  documentVersionId: string;
+  citation: { kind: string; id: string; title: string; version: string };
+}
 
 export interface ApiResult<T = Record<string, unknown>> {
   status: number;
@@ -34,6 +62,36 @@ export interface TenantFixture {
   orgId: string;
   projects: Record<string, string>;
   people: Record<string, Person>;
+}
+
+/**
+ * Documento com a versão 1 na fila, gravado direto no banco (sem arquivo no storage): é para onde uma regra
+ * sugerida pela IA aponta (`source_document_version_id` tem FK desde a feature 006).
+ */
+export async function seedDocumentVersion(
+  db: DbClient,
+  tenant: TenantFixture,
+  title = "politica-lgpd.pdf",
+): Promise<{ documentId: string; versionId: string }> {
+  const doc = await db.withTenant(tenant.id, (tx) =>
+    knowledgeRepo.insertDocument(tx, {
+      id: randomUUID(),
+      versionId: randomUUID(),
+      tenantId: tenant.id,
+      title,
+      docType: "compliance",
+      scopeType: "tenant",
+      scopeId: null,
+      uploadedBy: tenant.people.admin!.id!,
+      file: {
+        fileName: title,
+        mimeType: "application/pdf",
+        sizeBytes: 1450,
+        sha256: "a".repeat(64),
+      },
+    }),
+  );
+  return { documentId: doc.id, versionId: doc.versions[0]!.id };
 }
 
 export class World {
@@ -188,6 +246,99 @@ export class World {
     const location = back.headers()["location"];
     const resultado = location ? new URL(location).searchParams.get("resultado") : null;
     return { resultado, params: url.searchParams };
+  }
+
+  /** Documento com a versão 1 na fila, para uma regra sugerida apontar (ver `seedDocumentVersion`). */
+  seedDocumentVersion(tenant: TenantFixture, title?: string) {
+    return seedDocumentVersion(this.db, tenant, title);
+  }
+
+  /**
+   * Envia um arquivo de exemplo à base de conhecimento pela API (multipart), como o console faz. Com
+   * `documentId`, envia uma nova versão do documento.
+   */
+  async uploadDocument(
+    token: string,
+    fixture: string,
+    options: { documentId?: string; fields?: Record<string, string>; fileName?: string } = {},
+  ): Promise<ApiResult<DocumentBody>> {
+    const path = options.documentId
+      ? `/knowledge/documents/${options.documentId}/versions`
+      : "/knowledge/documents";
+    const response = await this.request.fetch(`${apiUrl}${path}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      multipart: {
+        file: {
+          name: options.fileName ?? fixture,
+          mimeType: "application/octet-stream",
+          buffer: readFileSync(knowledgeFixturePath(fixture)),
+        },
+        ...(options.documentId ? {} : { docType: "compliance", scopeType: "tenant" }),
+        ...options.fields,
+      },
+      failOnStatusCode: false,
+    });
+    const text = await response.text();
+    const result = {
+      status: response.status(),
+      body: (text ? JSON.parse(text) : null) as DocumentBody,
+    };
+    this.last = result;
+    return result;
+  }
+
+  /** Espera o worker terminar a ingestão da versão mais nova do documento e devolve o documento. */
+  async waitForIngestion(
+    token: string,
+    documentId: string,
+    status: "indexed" | "failed" = "indexed",
+  ): Promise<DocumentBody> {
+    const deadline = Date.now() + 30_000;
+    for (;;) {
+      const res = await this.call<DocumentBody>("GET", `/knowledge/documents/${documentId}`, {
+        token,
+      });
+      const current = res.body?.versions?.[0]?.ingestionStatus;
+      if (res.status === 200 && current === status) return res.body;
+      if (res.status !== 200 || (current !== "pending" && current !== "processing")) {
+        throw new Error(
+          `Ingestão terminou em "${current}" (esperado "${status}"); HTTP ${res.status}.`,
+        );
+      }
+      if (Date.now() > deadline) {
+        throw new Error(
+          `A ingestão não terminou em 30 s (status "${current}"). O worker está no ar?`,
+        );
+      }
+      await new Promise((done) => setTimeout(done, 250));
+    }
+  }
+
+  /** Envia o arquivo de exemplo e espera a indexação. */
+  async indexDocument(
+    token: string,
+    fixture: string,
+    options: { documentId?: string; fields?: Record<string, string> } = {},
+  ): Promise<DocumentBody> {
+    const sent = await this.uploadDocument(token, fixture, options);
+    if (sent.status !== 202) {
+      throw new Error(`Envio de ${fixture} falhou: ${JSON.stringify(sent.body)}`);
+    }
+    return this.waitForIngestion(token, sent.body.id);
+  }
+
+  /** Busca na base de conhecimento (MCP `search_knowledge`). */
+  async searchKnowledge(
+    token: string,
+    body: { query: string; repositoryId?: string; limit?: number },
+  ): Promise<SearchHitBody[]> {
+    const res = await this.call<{ data: SearchHitBody[] }>("POST", "/knowledge/search", {
+      token,
+      body,
+    });
+    if (res.status !== 200) throw new Error(`Busca falhou: ${JSON.stringify(res.body)}`);
+    return res.body.data;
   }
 
   /** Abre o console com a sessão (fake) da pessoa. */

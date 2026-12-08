@@ -23,5 +23,13 @@
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1186.0",
+    "@issue-pilot/ai": "workspace:^",
+    "@issue-pilot/db": "workspace:^",
+    "@issue-pilot/domain": "workspace:^",
+    "unpdf": "^1.9.1",
+    "uuidv7": "^1.2.1"
   }
 }

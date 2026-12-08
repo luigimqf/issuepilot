@@ -20,7 +20,21 @@ const aiSdkOnlyInAi = {
 const aiOnlyInWorker = {
   group: ["@issue-pilot/ai", "@issue-pilot/rules"],
   message:
-    "A IA do servidor roda só no worker (ADR-0007): a API enfileira o job e o console chama a API; a chave da Claude API não sai do worker.",
+    "A IA do servidor roda só no worker (ADR-0007): a API enfileira o job e o console chama a API; a chave da Claude API não sai do worker. A busca da base de conhecimento usa @issue-pilot/knowledge (ADR-0009).",
+};
+
+// packages/knowledge é o caminho da API até os embeddings (ADR-0009): se importasse o pacote de IA inteiro
+// ou o motor de regras, a Claude API chegaria à API por ele.
+const aiEmbeddingsOnlyInKnowledge = {
+  regex: "^@issue-pilot/(ai|rules)$",
+  message:
+    "packages/knowledge só importa @issue-pilot/ai/embeddings (ADR-0009): a Claude API e o motor de regras ficam fora do caminho da API.",
+};
+
+const storageAndPdfOnlyInKnowledge = {
+  group: ["@aws-sdk/client-s3", "unpdf", "unpdf/*"],
+  message:
+    "O storage S3 e a extração de PDF ficam em @issue-pilot/knowledge; use as interfaces do pacote.",
 };
 
 const vendorsOutOfDomain = {
@@ -84,7 +98,10 @@ export default tseslint.config(
     files: ["apps/**", "packages/**"],
     ignores: ["packages/db/**", "packages/ai/**"],
     rules: {
-      "no-restricted-imports": ["error", { patterns: [ormOnlyInDb, aiSdkOnlyInAi] }],
+      "no-restricted-imports": [
+        "error",
+        { patterns: [ormOnlyInDb, aiSdkOnlyInAi, storageAndPdfOnlyInKnowledge] },
+      ],
     },
   },
   {
@@ -92,20 +109,32 @@ export default tseslint.config(
     rules: {
       "no-restricted-imports": [
         "error",
-        { patterns: [ormOnlyInDb, aiSdkOnlyInAi, aiOnlyInWorker] },
+        { patterns: [ormOnlyInDb, aiSdkOnlyInAi, aiOnlyInWorker, storageAndPdfOnlyInKnowledge] },
       ],
     },
   },
   {
     files: ["packages/ai/**"],
     rules: {
-      "no-restricted-imports": ["error", { patterns: [ormOnlyInDb] }],
+      "no-restricted-imports": ["error", { patterns: [ormOnlyInDb, storageAndPdfOnlyInKnowledge] }],
+    },
+  },
+  {
+    files: ["packages/knowledge/**"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        { patterns: [ormOnlyInDb, aiSdkOnlyInAi, aiEmbeddingsOnlyInKnowledge] },
+      ],
     },
   },
   {
     files: ["packages/db/**"],
     rules: {
-      "no-restricted-imports": ["error", { patterns: [aiSdkOnlyInAi] }],
+      "no-restricted-imports": [
+        "error",
+        { patterns: [aiSdkOnlyInAi, storageAndPdfOnlyInKnowledge] },
+      ],
     },
   },
   {

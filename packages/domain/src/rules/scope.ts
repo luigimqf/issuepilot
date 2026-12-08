@@ -5,14 +5,17 @@ import { projectsVisibleTo } from "../projects/access.js";
 import type { ScopeType } from "./rule.js";
 
 /**
- * Escopo de uma regra com o projeto já resolvido: nulo no escopo `tenant`; o próprio projeto no escopo
+ * Escopo de uma regra ou de um documento com o projeto já resolvido: nulo no escopo `tenant`; o próprio projeto no escopo
  * `project`; o projeto do repositório no escopo `repository` (nulo se o repositório foi desvinculado).
  */
-export interface RuleScope {
+export interface ResolvedScope {
   scopeType: ScopeType;
   scopeId: string | null;
   projectId: string | null;
 }
+
+/** O escopo resolvido nasceu com as regras (feature 005); os documentos da 006 usam o mesmo formato. */
+export type RuleScope = ResolvedScope;
 
 /** A regra vale para o repositório? Tenant, o projeto do repositório e o próprio repositório. */
 export function ruleAppliesToRepository(

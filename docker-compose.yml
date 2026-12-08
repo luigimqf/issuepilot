@@ -17,6 +17,12 @@ x-app: &app
     DATABASE_MIGRATOR_URL: postgresql://migrator:migrator@postgres:5432/issue_pilot
     REDIS_URL: redis://redis:6379
     S3_ENDPOINT: http://minio:9000
+    # Bucket e credenciais do MinIO local (os mesmos padrões do serviço minio), para a api e o worker
+    # subirem mesmo sem .env.
+    S3_REGION: ${S3_REGION:-us-east-1}
+    S3_BUCKET: ${S3_BUCKET:-issue-pilot-knowledge}
+    S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-minioadmin}
+    S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-minioadmin}
     MCP_API_URL: http://localhost:3000/api
 
 services:
@@ -80,7 +86,8 @@ services:
     environment:
       <<: *app-env
       API_PORT: "3001"
-      # A IA do servidor roda só no worker (ADR-0007): a chave do .env não chega à api.
+      # A Claude API roda só no worker (ADR-0007): a chave do .env não chega à api. A chave da Voyage chega,
+      # só para o embedding da consulta da busca (ADR-0009).
       ANTHROPIC_API_KEY: ""
     ports: ["3001:3001"]
     depends_on:

@@ -14,15 +14,23 @@ import {
   type IdentityProvider,
   type IntegrationProviders,
 } from "@issue-pilot/integrations";
+import { createKnowledgeServices, type KnowledgeServices } from "@issue-pilot/knowledge";
 import { Redis } from "ioredis";
 import { loadConfig, type AppConfig } from "../config.js";
-import { BullRuleConsistencyQueue, type RuleConsistencyQueue } from "./queues.js";
+import {
+  BullKnowledgeIngestionQueue,
+  BullRuleConsistencyQueue,
+  type KnowledgeIngestionQueue,
+  type RuleConsistencyQueue,
+} from "./queues.js";
 import {
   APP_CONFIG,
   CREDENTIAL_VAULT,
   DB_CLIENT,
   IDENTITY_PROVIDER,
   INTEGRATION_PROVIDERS,
+  KNOWLEDGE_INGESTION_QUEUE,
+  KNOWLEDGE_SERVICES,
   REDIS,
   RULE_CONSISTENCY_QUEUE,
 } from "./tokens.js";
@@ -34,6 +42,8 @@ export interface InfraOverrides {
   db?: DbClient;
   redis?: Redis;
   ruleConsistencyQueue?: RuleConsistencyQueue;
+  knowledge?: KnowledgeServices;
+  knowledgeIngestionQueue?: KnowledgeIngestionQueue;
 }
 
 class InfraLifecycle implements OnApplicationShutdown {
@@ -42,10 +52,13 @@ class InfraLifecycle implements OnApplicationShutdown {
     @Inject(REDIS) private readonly redis: Redis,
     private readonly owned: { db: boolean; redis: boolean },
     private readonly queue: RuleConsistencyQueue,
+    private readonly knowledgeQueue: KnowledgeIngestionQueue,
   ) {}
 
   async onApplicationShutdown(): Promise<void> {
     if (this.queue instanceof BullRuleConsistencyQueue) await this.queue.close();
+    if (this.knowledgeQueue instanceof BullKnowledgeIngestionQueue)
+      await this.knowledgeQueue.close();
     if (this.owned.db) await this.db.close();
     if (this.owned.redis) this.redis.disconnect();
   }
@@ -100,10 +113,35 @@ export class InfraModule {
             BullRuleConsistencyQueue.forRedis(redis, config.queuePrefix),
         },
         {
+          // Recusa STORAGE_PROVIDER=fake e EMBEDDINGS_PROVIDER=fake fora de NODE_ENV=test: a API não sobe.
+          provide: KNOWLEDGE_SERVICES,
+          useFactory: (): KnowledgeServices =>
+            overrides.knowledge ?? createKnowledgeServices(process.env),
+        },
+        {
+          // Como a fila das regras: com o Redis fora, o documento é salvo e a varredura do worker o encontra.
+          provide: KNOWLEDGE_INGESTION_QUEUE,
+          inject: [APP_CONFIG, REDIS],
+          useFactory: (config: AppConfig, redis: Redis): KnowledgeIngestionQueue =>
+            overrides.knowledgeIngestionQueue ??
+            BullKnowledgeIngestionQueue.forRedis(redis, config.queuePrefix),
+        },
+        {
           provide: InfraLifecycle,
-          inject: [DB_CLIENT, REDIS, RULE_CONSISTENCY_QUEUE],
-          useFactory: (db: DbClient, redis: Redis, queue: RuleConsistencyQueue) =>
-            new InfraLifecycle(db, redis, { db: !overrides.db, redis: !overrides.redis }, queue),
+          inject: [DB_CLIENT, REDIS, RULE_CONSISTENCY_QUEUE, KNOWLEDGE_INGESTION_QUEUE],
+          useFactory: (
+            db: DbClient,
+            redis: Redis,
+            queue: RuleConsistencyQueue,
+            knowledgeQueue: KnowledgeIngestionQueue,
+          ) =>
+            new InfraLifecycle(
+              db,
+              redis,
+              { db: !overrides.db, redis: !overrides.redis },
+              queue,
+              knowledgeQueue,
+            ),
         },
       ],
       exports: [
@@ -114,6 +152,8 @@ export class InfraModule {
         INTEGRATION_PROVIDERS,
         CREDENTIAL_VAULT,
         RULE_CONSISTENCY_QUEUE,
+        KNOWLEDGE_SERVICES,
+        KNOWLEDGE_INGESTION_QUEUE,
       ],
     };
   }

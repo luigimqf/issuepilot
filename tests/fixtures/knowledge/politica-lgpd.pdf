@@ -1,0 +1,54 @@
+%PDF-1.4
+%âãÏÓ
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>
+endobj
+4 0 obj
+<< /Length 871 >>
+stream
+BT
+/F1 11 Tf
+14 TL
+56 780 Td
+(Política de Proteção de Dados Pessoais \(LGPD\)) Tj T*
+() Tj T*
+(1. Objetivo) Tj T*
+(Esta política define como a Acme trata dados pessoais de clientes e colaboradores,) Tj T*
+(em conformidade com a Lei Geral de Proteção de Dados.) Tj T*
+() Tj T*
+(2. Dados pessoais em logs) Tj T*
+(É proibido registrar dados pessoais em logs de aplicação. Nenhum sistema pode logar CPF,) Tj T*
+(e-mail, telefone ou endereço de clientes. Quando for preciso identificar um cliente em um log,) Tj T*
+(use o identificador interno, nunca o CPF.) Tj T*
+() Tj T*
+(3. Retenção) Tj T*
+(Dados pessoais são mantidos apenas pelo tempo necessário à finalidade informada ao titular.) Tj T*
+(Pedidos de exclusão são atendidos em até 15 dias.) Tj T*
+() Tj T*
+(4. Acesso) Tj T*
+(O acesso a dados pessoais exige autenticação e fica registrado em trilha de auditoria.) Tj T*
+ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000121 00000 n 
+0000000247 00000 n 
+0000001169 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+1266
+%%EOF

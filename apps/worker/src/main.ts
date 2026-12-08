@@ -2,6 +2,13 @@ import { Queue, Worker } from "bullmq";
 import { createAiClients } from "@issue-pilot/ai";
 import { createDbClient } from "@issue-pilot/db";
 import {
+  KNOWLEDGE_INGEST_JOB,
+  KNOWLEDGE_INGEST_JOB_OPTIONS,
+  KNOWLEDGE_QUEUE,
+  KNOWLEDGE_RULES_SUGGEST_JOB,
+  KNOWLEDGE_RULES_SUGGEST_JOB_OPTIONS,
+  knowledgeIngestJobId,
+  knowledgeRulesSuggestJobId,
   RULE_CONSISTENCY_CHECK_JOB,
   RULE_CONSISTENCY_JOB_OPTIONS,
   ruleConsistencyJobId,
@@ -14,6 +21,7 @@ import {
   LazyMasterKeyProvider,
   masterKeyConfigFromEnv,
 } from "@issue-pilot/integrations";
+import { createKnowledgeServices } from "@issue-pilot/knowledge";
 import { Redis } from "ioredis";
 import { log } from "./logger.js";
 import { createQueues } from "./queues.js";
@@ -43,6 +51,15 @@ await connection.ping();
 // Fila `rules`: a varredura diária reenfileira as checagens de consistência que ficaram pendentes.
 const rulesQueue = new Queue<RuleConsistencyJobData>(RULES_QUEUE, { connection, prefix });
 
+// Fila `knowledge`: o worker enfileira a sugestão de regras depois de indexar, e a varredura reenfileira o
+// que ficou parado.
+const knowledgeQueue = new Queue(KNOWLEDGE_QUEUE, { connection, prefix });
+
+// Recusa AI_PROVIDER=fake fora de NODE_ENV=test. A chave da Claude API só é exigida no primeiro uso.
+const ai = createAiClients(process.env);
+// Recusa STORAGE_PROVIDER=fake e EMBEDDINGS_PROVIDER=fake fora de NODE_ENV=test, como a API.
+const knowledge = createKnowledgeServices(process.env);
+
 // Recusa KMS_PROVIDER desconhecido na subida, como a API.
 const masterKey = masterKeyConfigFromEnv(process.env);
 const db = createDbClient(databaseUrl);
@@ -53,12 +70,26 @@ const queues = createQueues({
   vault: new CredentialVault(new LazyMasterKeyProvider(masterKey)),
   redis: connection,
   webhookBaseUrl,
-  // Recusa AI_PROVIDER=fake fora de NODE_ENV=test. A chave da Claude API só é exigida no primeiro uso.
-  ruleConsistency: createAiClients(process.env).ruleConsistency,
+  ruleConsistency: ai.ruleConsistency,
   enqueueRuleConsistency: async (job) => {
     await rulesQueue.add(RULE_CONSISTENCY_CHECK_JOB, job, {
       ...RULE_CONSISTENCY_JOB_OPTIONS,
       jobId: ruleConsistencyJobId(job),
+    });
+  },
+  storage: knowledge.storage,
+  embedder: knowledge.embedder,
+  ruleSuggester: ai.ruleSuggester,
+  enqueueKnowledgeIngest: async (job) => {
+    await knowledgeQueue.add(KNOWLEDGE_INGEST_JOB, job, {
+      ...KNOWLEDGE_INGEST_JOB_OPTIONS,
+      jobId: knowledgeIngestJobId(job),
+    });
+  },
+  enqueueKnowledgeRulesSuggest: async (job) => {
+    await knowledgeQueue.add(KNOWLEDGE_RULES_SUGGEST_JOB, job, {
+      ...KNOWLEDGE_RULES_SUGGEST_JOB_OPTIONS,
+      jobId: knowledgeRulesSuggestJobId(job),
     });
   },
 });
@@ -86,6 +117,7 @@ async function shutdown(signal: string): Promise<void> {
   log("info", "encerrando worker", { signal });
   await Promise.all(workers.map((worker) => worker.close()));
   await rulesQueue.close();
+  await knowledgeQueue.close();
   await connection.quit();
   await db.close();
   process.exit(0);

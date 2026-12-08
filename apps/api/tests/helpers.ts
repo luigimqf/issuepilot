@@ -7,6 +7,7 @@ import {
   enterTenant,
   eventsRepo,
   identityRepo,
+  knowledgeRepo,
   projectsRepo,
   statusMappingsRepo,
   type DbClient,
@@ -14,6 +15,7 @@ import {
 import {
   BASE_ROLES,
   ROLE_KEYS,
+  type KnowledgeIngestJobData,
   type RoleKey,
   type RuleConsistencyJobData,
 } from "@issue-pilot/domain";
@@ -25,11 +27,15 @@ import {
   type FakeIntegrations,
   type IntegrationProviders,
 } from "@issue-pilot/integrations";
+import { FakeEmbedder, FileSystemDocumentStorage } from "@issue-pilot/knowledge";
 import { OAUTH_BINDING_COOKIE } from "@issue-pilot/contracts";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { uuidv7 } from "uuidv7";
 import { AppModule } from "../src/app.module.js";
 import { configureApp } from "../src/app.js";
-import type { RuleConsistencyQueue } from "../src/infra/queues.js";
+import type { KnowledgeIngestionQueue, RuleConsistencyQueue } from "../src/infra/queues.js";
 
 /** Fila fake: guarda os jobs que a API enfileiraria para o worker (nenhum teste da API usa o BullMQ). */
 export class FakeRuleConsistencyQueue implements RuleConsistencyQueue {
@@ -45,6 +51,20 @@ export class FakeRuleConsistencyQueue implements RuleConsistencyQueue {
   }
 }
 
+/** Fila fake da ingestão: guarda os jobs que a API enfileiraria para o worker. */
+export class FakeKnowledgeIngestionQueue implements KnowledgeIngestionQueue {
+  readonly jobs: KnowledgeIngestJobData[] = [];
+
+  async enqueue(job: KnowledgeIngestJobData): Promise<void> {
+    this.jobs.push(job);
+  }
+
+  /** Jobs de um documento, na ordem em que entraram. */
+  forDocument(documentId: string): KnowledgeIngestJobData[] {
+    return this.jobs.filter((job) => job.documentId === documentId);
+  }
+}
+
 export const PLATFORM_TOKEN = process.env.PLATFORM_ADMIN_TOKEN!;
 
 export interface TestApp {
@@ -55,6 +75,10 @@ export interface TestApp {
   integrations: FakeIntegrations;
   /** Jobs de consistência que a API enfileirou. */
   ruleQueue: FakeRuleConsistencyQueue;
+  /** Jobs de ingestão que a API enfileirou. */
+  knowledgeQueue: FakeKnowledgeIngestionQueue;
+  /** Storage em arquivo (pasta temporária) e embedder fake da base de conhecimento. */
+  knowledge: { storage: FileSystemDocumentStorage; embedder: FakeEmbedder };
   db: DbClient;
   close(): Promise<void>;
 }
@@ -70,6 +94,11 @@ export async function createTestApp(
   });
   const db = createDbClient(process.env.DATABASE_URL!, { max: 4 });
   const ruleQueue = new FakeRuleConsistencyQueue();
+  const knowledgeQueue = new FakeKnowledgeIngestionQueue();
+  const knowledge = {
+    storage: new FileSystemDocumentStorage(mkdtempSync(join(tmpdir(), "ip-api-storage-"))),
+    embedder: new FakeEmbedder(),
+  };
   const moduleRef = await Test.createTestingModule({
     imports: [
       AppModule.register({
@@ -77,6 +106,8 @@ export async function createTestApp(
         integrations,
         db,
         ruleConsistencyQueue: ruleQueue,
+        knowledge,
+        knowledgeIngestionQueue: knowledgeQueue,
       }),
     ],
     controllers: options.controllers ?? [],
@@ -90,6 +121,8 @@ export async function createTestApp(
     fake,
     integrations: integrations.fake!,
     ruleQueue,
+    knowledgeQueue,
+    knowledge,
     db,
     close: async () => {
       await app.close();
@@ -281,6 +314,43 @@ export function oauthCallback(
       headers: cookie ? { cookie } : {},
     },
   );
+}
+
+/**
+ * Documento com a versão 1 na fila, gravado direto no banco (sem arquivo no storage): é para onde uma regra
+ * sugerida pela IA aponta (`source_document_version_id` tem FK desde a feature 006).
+ */
+export async function seedDocumentVersion(
+  db: DbClient,
+  tenant: SeededTenant,
+  options: {
+    uploadedBy?: string;
+    title?: string;
+    scopeType?: "tenant" | "project" | "repository";
+    scopeId?: string | null;
+  } = {},
+): Promise<{ documentId: string; versionId: string }> {
+  const title = options.title ?? "politica-lgpd.pdf";
+  const uploadedBy = options.uploadedBy ?? Object.values(tenant.users)[0]!.id;
+  const doc = await db.withTenant(tenant.id, (tx) =>
+    knowledgeRepo.insertDocument(tx, {
+      id: uuidv7(),
+      versionId: uuidv7(),
+      tenantId: tenant.id,
+      title,
+      docType: "compliance",
+      scopeType: options.scopeType ?? "tenant",
+      scopeId: options.scopeId ?? null,
+      uploadedBy,
+      file: {
+        fileName: title,
+        mimeType: "application/pdf",
+        sizeBytes: 1450,
+        sha256: "a".repeat(64),
+      },
+    }),
+  );
+  return { documentId: doc.id, versionId: doc.versions[0]!.id };
 }
 
 /** Eventos de domínio do tenant (para conferir auditoria nos testes). */

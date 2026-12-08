@@ -7,3 +7,9 @@ export {
 } from "./consistency.js";
 export { EXAMPLE_RULES, type ExampleRule } from "./examples.js";
 export { seedExampleRules, type SeedExampleRulesResult } from "./seed.js";
+export {
+  suggestRulesFromDocument,
+  type RuleSuggestionDeps,
+  type RuleSuggestionOutcome,
+  type RuleSuggestionSkipReason,
+} from "./suggestion.js";

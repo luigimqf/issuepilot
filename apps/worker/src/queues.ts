@@ -1,10 +1,16 @@
 import type { Processor } from "bullmq";
-import type { RuleConsistencyJudge } from "@issue-pilot/ai";
+import type { RuleConsistencyJudge, RuleSuggester } from "@issue-pilot/ai";
 import type { DbClient } from "@issue-pilot/db";
 import {
+  KNOWLEDGE_INGEST_JOB,
+  KNOWLEDGE_INGESTION_SWEEP_JOB,
+  KNOWLEDGE_QUEUE,
+  KNOWLEDGE_RULES_SUGGEST_JOB,
   RULE_CONSISTENCY_CHECK_JOB,
   RULE_CONSISTENCY_SWEEP_JOB,
   RULES_QUEUE,
+  type KnowledgeIngestJobData,
+  type KnowledgeRulesSuggestJobData,
   type RuleConsistencyJobData,
 } from "@issue-pilot/domain";
 import type {
@@ -12,8 +18,14 @@ import type {
   IntegrationProviders,
   RedisLockClient,
 } from "@issue-pilot/integrations";
+import type { DocumentStorage, Embedder } from "@issue-pilot/knowledge";
 import { reconcileJiraWebhooks } from "./integrations/jira-webhooks-reconcile.js";
 import { refreshDueJiraWebhooks } from "./integrations/jira-webhooks-refresh.js";
+import {
+  processKnowledgeIngest,
+  processKnowledgeRulesSuggest,
+  sweepKnowledgeIngestion,
+} from "./knowledge/ingestion.js";
 import { log } from "./logger.js";
 import { processRuleConsistencyCheck, sweepPendingRuleConsistency } from "./rules/consistency.js";
 
@@ -37,6 +49,16 @@ export interface WorkerDeps {
   ruleConsistency: RuleConsistencyJudge;
   /** Enfileira `rules.consistency.check` na fila `rules` (usado pela varredura diária). */
   enqueueRuleConsistency: (job: RuleConsistencyJobData) => Promise<void>;
+  /** Storage dos documentos da base de conhecimento (S3; arquivo nos testes). */
+  storage: DocumentStorage;
+  /** Embeddings dos trechos (`@issue-pilot/knowledge`: Voyage ou fake). */
+  embedder: Embedder;
+  /** Sugestão de regras a partir de documento indexado (`@issue-pilot/ai`: Claude API ou fake). */
+  ruleSuggester: RuleSuggester;
+  /** Enfileira `knowledge.ingest` na fila `knowledge` (usado pela varredura). */
+  enqueueKnowledgeIngest: (job: KnowledgeIngestJobData) => Promise<void>;
+  /** Enfileira `knowledge.rules.suggest` na fila `knowledge`. */
+  enqueueKnowledgeRulesSuggest: (job: KnowledgeRulesSuggestJobData) => Promise<void>;
 }
 
 export const INTEGRATIONS_QUEUE = "integrations";
@@ -47,8 +69,9 @@ export const JIRA_WEBHOOKS_RECONCILE_JOB = "jira.webhooks.reconcile";
 const errorName = (error: unknown) => (error instanceof Error ? error.name : "erro");
 
 /**
- * Filas atendidas por este worker. Ingestão RAG, sincronização com o issue tracker e webhooks chegam com
- * as features 006, 009 e 014. A fila `rules` (feature 005) confere a consistência regra × regra.
+ * Filas atendidas por este worker. Sincronização com o issue tracker e webhooks chegam com as features 009
+ * e 014. A fila `rules` (feature 005) confere a consistência regra × regra; a fila `knowledge` (feature 006)
+ * indexa os documentos da base de conhecimento e pede as regras sugeridas.
  */
 export function createQueues(deps: WorkerDeps): QueueDefinition[] {
   return [
@@ -126,6 +149,35 @@ export function createQueues(deps: WorkerDeps): QueueDefinition[] {
           return summary;
         }
         log("warn", "job desconhecido na fila", { queue: RULES_QUEUE, job: job.name });
+      },
+    },
+    {
+      name: KNOWLEDGE_QUEUE,
+      // Duas ingestões por vez: cada uma segura o arquivo (até 20 MB) e os vetores em memória.
+      concurrency: 2,
+      schedulers: [
+        // A cada 10 minutos: ingestões paradas e sugestões de regras que ficaram sem rodar.
+        {
+          id: KNOWLEDGE_INGESTION_SWEEP_JOB,
+          pattern: "*/10 * * * *",
+          jobName: KNOWLEDGE_INGESTION_SWEEP_JOB,
+        },
+      ],
+      processor: async (job) => {
+        if (job.name === KNOWLEDGE_INGEST_JOB) {
+          // `attemptsMade` conta as tentativas anteriores: na última, a falha passageira vira "Falhou".
+          const lastAttempt = job.attemptsMade + 1 >= (job.opts?.attempts ?? 1);
+          return processKnowledgeIngest(deps, job.data, { lastAttempt });
+        }
+        if (job.name === KNOWLEDGE_RULES_SUGGEST_JOB) {
+          return processKnowledgeRulesSuggest(deps, job.data);
+        }
+        if (job.name === KNOWLEDGE_INGESTION_SWEEP_JOB) {
+          const summary = await sweepKnowledgeIngestion(deps);
+          log("info", "varredura da base de conhecimento", { ...summary });
+          return summary;
+        }
+        log("warn", "job desconhecido na fila", { queue: KNOWLEDGE_QUEUE, job: job.name });
       },
     },
   ];

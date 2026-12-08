@@ -16,6 +16,7 @@ export function toRule(row: RuleView, findings: readonly OpenRuleFinding[] = [])
     category: row.category,
     severity: row.severity,
     sourceDocumentVersionId: row.sourceDocumentVersionId,
+    sourceDocument: row.sourceDocument,
     approvedBy: row.approvedBy,
     approvedByName: row.approvedByName,
     approvedAt: row.approvedAt?.toISOString() ?? null,

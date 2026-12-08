@@ -25,7 +25,11 @@ export function AppShell({ me, children }: { me: Me; children: ReactNode }) {
           <div className="font-semibold">issue-pilot</div>
           <div className="text-xs text-muted-foreground">{me.tenant.name}</div>
         </div>
-        <nav aria-label="Menu principal" className="flex gap-0.5 md:flex-col">
+        {/* Em tela estreita os itens quebram em linhas: sem isso a página ganha rolagem horizontal. */}
+        <nav
+          aria-label="Menu principal"
+          className="flex min-w-0 flex-wrap gap-0.5 md:flex-col md:flex-nowrap"
+        >
           {items.map((item) => (
             <NavLink key={item.href} item={item} />
           ))}

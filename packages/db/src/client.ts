@@ -23,6 +23,22 @@ export interface IntegrationRef {
   integrationId: string;
 }
 
+export interface KnowledgeSweepOptions {
+  /** Versões `pending` paradas desde antes deste instante. */
+  pendingBefore: Date;
+  /** Versões `processing` paradas desde antes deste instante. */
+  processingBefore: Date;
+  /** Tipos de documento de que a IA sugere regras. */
+  suggestionDocTypes: readonly string[];
+}
+
+export interface KnowledgeSweepEntry {
+  tenantId: string;
+  documentId: string;
+  versionId: string;
+  kind: "ingest" | "suggest";
+}
+
 export interface DbClient {
   /**
    * Conexão crua, sem tenant: o RLS não devolve nenhuma linha de negócio por ela.
@@ -48,6 +64,11 @@ export interface DbClient {
    * teto de respostas inutilizáveis do modelo (função SECURITY DEFINER).
    */
   listTenantsWithPendingRuleConsistency(maxFailures: number): Promise<string[]>;
+  /**
+   * Worker: versões de documento com a ingestão parada (`pending` ou `processing` além do prazo) e versões
+   * indexadas que ainda não passaram pela sugestão de regras (função SECURITY DEFINER, devolve só os ids).
+   */
+  listKnowledgeVersionsToSweep(options: KnowledgeSweepOptions): Promise<KnowledgeSweepEntry[]>;
   close(): Promise<void>;
 }
 
@@ -123,6 +144,23 @@ export function createDbClient(url: string, options: { max?: number } = {}): DbC
       const rows = await client<{ tenant_id: string }[]>`
         select tenant_id::text from tenants_with_pending_rule_consistency(${maxFailures}::int)`;
       return rows.map((r) => r.tenant_id);
+    },
+    listKnowledgeVersionsToSweep: async (options) => {
+      const rows = await client<
+        { tenant_id: string; document_id: string; version_id: string; kind: "ingest" | "suggest" }[]
+      >`
+        select tenant_id::text, document_id::text, version_id::text, kind
+        from knowledge_versions_to_sweep(
+          ${options.pendingBefore.toISOString()}::timestamptz,
+          ${options.processingBefore.toISOString()}::timestamptz,
+          ${[...options.suggestionDocTypes]}::text[]
+        )`;
+      return rows.map((r) => ({
+        tenantId: r.tenant_id,
+        documentId: r.document_id,
+        versionId: r.version_id,
+        kind: r.kind,
+      }));
     },
     close: () => client.end(),
   };
