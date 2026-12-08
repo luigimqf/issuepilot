@@ -31,4 +31,4 @@ Funcionalidade: Gestão de tenants pelo Platform Admin
     Dado o tenant "Acme" com um usuário Tenant Admin
     E que o Platform Admin suspendeu o tenant "Acme"
     Quando um usuário de "Acme" chama qualquer rota, inclusive GET /me
-    Então recebe 403 com code "FORBIDDEN"
+    Então recebe 403 com code "TENANT_SUSPENDED"

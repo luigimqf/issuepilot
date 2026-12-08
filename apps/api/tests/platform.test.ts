@@ -198,7 +198,10 @@ describe("Tenant suspenso", () => {
     for (const path of ["/me", "/tenant", "/roles", "/users"]) {
       const blocked = await call(t.baseUrl, "GET", path, { token });
       expect(blocked.status).toBe(403);
-      expect(blocked.body).toMatchObject({ code: "FORBIDDEN" });
+      expect(blocked.body).toEqual({
+        code: "TENANT_SUSPENDED",
+        message: "O acesso desta empresa está suspenso. Fale com o suporte do issue-pilot.",
+      });
     }
 
     await asPlatform("PATCH", `/platform/tenants/${globex.id}`, { status: "active" });

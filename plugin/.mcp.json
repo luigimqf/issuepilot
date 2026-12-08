@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "issue-pilot": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/server/main.js"],
+      "env": {
+        "MCP_API_URL": "${MCP_API_URL:-http://localhost:3000/api}"
+      }
+    }
+  }
+}

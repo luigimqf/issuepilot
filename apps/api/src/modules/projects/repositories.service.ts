@@ -2,6 +2,7 @@
 // checagem do CLAUDE.md no commit atual do branch padrão), desvincular e revalidar sob demanda.
 import { Inject, Injectable } from "@nestjs/common";
 import {
+  CLI_MESSAGES,
   PROJECT_MESSAGES,
   type AvailableGitRepository,
   type ClaudeMdCheck,
@@ -22,6 +23,7 @@ import {
   can,
   hasAccessToProject,
   knowledgeEventPayload,
+  parseRemoteUrl,
   ruleEventPayload,
   type Permission,
 } from "@issue-pilot/domain";
@@ -195,6 +197,25 @@ export class RepositoriesService {
     return toClaudeMdCheck(saved);
   }
 
+  /**
+   * GET /repositories/resolve: repositório vinculado ao remote do Git do dev. Não vinculado, de outro host ou
+   * de projeto que o usuário não enxerga → 404 (a mesma resposta: não revela o que existe no tenant).
+   */
+  async resolve(auth: UserAuth, remoteUrl: string): Promise<Repository> {
+    const remote = parseRemoteUrl(remoteUrl);
+    if (!remote) throw ApiError.validation(CLI_MESSAGES.invalidRemoteUrl);
+    const provider = PROVIDER_BY_HOST.get(remote.host);
+    const repo = provider
+      ? await this.db.withTenant(auth.tenantId, (tx) =>
+          repositoriesRepo.findLinkedByFullName(tx, provider, remote.fullName),
+        )
+      : null;
+    if (!repo || !hasAccessToProject(auth.permissions, repo.projectId)) {
+      throw ApiError.notFound(CLI_MESSAGES.repositoryNotLinked);
+    }
+    return toRepository(repo);
+  }
+
   /** Repositório de um projeto que o usuário enxerga; senão 404. */
   private async findAccessible(auth: UserAuth, repositoryId: string): Promise<RepositoryRow> {
     const repo = await this.db.withTenant(auth.tenantId, (tx) =>
@@ -214,6 +235,9 @@ export class RepositoriesService {
     if (existing) throw ApiError.conflict(PROJECT_MESSAGES.alreadyLinked(existing.projectName));
   }
 }
+
+/** Host do remote do Git → provedor dos repositórios vinculados (só GitHub no MVP). */
+const PROVIDER_BY_HOST = new Map<string, RepositoryRow["provider"]>([["github.com", "github"]]);
 
 /** Mesma regra do PermissionGuard, para rotas cujo projeto vem do recurso: sem acesso → 404; sem permissão → 403. */
 function assertProjectPermission(auth: UserAuth, projectId: string, permission: Permission) {

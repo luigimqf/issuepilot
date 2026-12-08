@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mockup · Ativar CLI — issue-pilot</title>
+    <!--
+      Mockup da feature 007 (RF-011): tela de ativação do CLI (/cli/ativar), aberta pelo endereço que o
+      /issue-pilot:login mostra no terminal. Fica dentro do console (exige login).
+      Textos da tabela "Textos da interface" de specs/features/007-login-cli-mcp/spec.md.
+      Textos marcados com o selo "proposto" NÃO estão na spec e precisam de aprovação.
+      Cores, fontes e raios de design/tokens.json (claro e escuro).
+      Use os botões do topo para alternar o estado mostrado e o tema.
+    -->
+    <style>
+      :root {
+        --primary: #2563eb;
+        --primary-foreground: #ffffff;
+        --background: #ffffff;
+        --foreground: #0f172a;
+        --muted: #f1f5f9;
+        --muted-foreground: #64748b;
+        --border: #e2e8f0;
+        --success: #16a34a;
+        --warning: #d97706;
+        --danger: #dc2626;
+        --radius-sm: 0.25rem;
+        --radius-md: 0.5rem;
+        --radius-lg: 0.75rem;
+        --font-sans: Inter, system-ui, sans-serif;
+        --font-mono: "JetBrains Mono", ui-monospace, monospace;
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        --primary: #60a5fa;
+        --primary-foreground: #0b1120;
+        --background: #0b1120;
+        --foreground: #e2e8f0;
+        --muted: #1e293b;
+        --muted-foreground: #94a3b8;
+        --border: #334155;
+        --success: #22c55e;
+        --warning: #f59e0b;
+        --danger: #f87171;
+        color-scheme: dark;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: var(--font-sans);
+        font-size: 14px;
+        line-height: 1.5;
+        color: var(--foreground);
+        background: var(--background);
+      }
+      button, input, select { font: inherit; color: inherit; }
+
+      /* Barra do mockup (não faz parte da tela) */
+      .mock-bar {
+        position: sticky; top: 0; z-index: 50;
+        display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;
+        padding: 0.5rem 1rem; border-bottom: 1px dashed var(--border);
+        background: var(--muted); font-size: 12px;
+      }
+      .mock-bar strong { margin-right: 0.5rem; }
+      .mock-bar button {
+        border: 1px solid var(--border); background: var(--background);
+        border-radius: var(--radius-sm); padding: 0.125rem 0.5rem; cursor: pointer;
+      }
+      .mock-bar button[aria-pressed="true"] { border-color: var(--primary); color: var(--primary); }
+      .proposed {
+        display: inline-block; margin-left: 0.25rem; padding: 0 0.25rem;
+        border: 1px dashed var(--warning); border-radius: var(--radius-sm);
+        font-size: 10px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase;
+        color: var(--muted-foreground); vertical-align: middle;
+      }
+      body.hide-proposed .proposed { display: none; }
+
+      /* Shell */
+      .shell { display: grid; grid-template-columns: 232px 1fr; min-height: calc(100vh - 41px); }
+      .sidebar {
+        border-right: 1px solid var(--border); padding: 1rem 0.75rem;
+        display: flex; flex-direction: column; gap: 1rem;
+      }
+      .brand { font-weight: 600; padding: 0 0.5rem; }
+      .tenant { font-size: 12px; color: var(--muted-foreground); padding: 0 0.5rem; }
+      .nav { display: flex; flex-direction: column; gap: 2px; }
+      .nav a {
+        display: flex; align-items: center; gap: 0.5rem; padding: 0.375rem 0.5rem;
+        border-radius: var(--radius-md); color: var(--muted-foreground); text-decoration: none;
+      }
+      .nav a[aria-current="page"] { background: var(--muted); color: var(--foreground); font-weight: 500; }
+      .nav svg, .icon { width: 16px; height: 16px; flex: none; }
+      .user-menu {
+        margin-top: auto; display: flex; gap: 0.5rem; align-items: center;
+        padding: 0.5rem; border-top: 1px solid var(--border); font-size: 12px;
+      }
+      .avatar {
+        width: 28px; height: 28px; border-radius: 999px; background: var(--muted);
+        display: grid; place-items: center; font-weight: 600; font-size: 11px;
+      }
+      main { padding: 1.5rem 2rem 3rem; max-width: 1120px; width: 100%; min-width: 0; }
+
+      /* Cabeçalho */
+      .page-header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1.25rem; }
+      h1 { font-size: 20px; font-weight: 600; margin: 0; }
+      h2 { font-size: 15px; font-weight: 600; margin: 0; }
+      .subtle { color: var(--muted-foreground); }
+
+      /* Botões */
+      .btn {
+        display: inline-flex; align-items: center; gap: 0.375rem; justify-content: center;
+        height: 34px; padding: 0 0.875rem; border-radius: var(--radius-md);
+        border: 1px solid var(--border); background: var(--background); cursor: pointer; font-weight: 500;
+      }
+      .btn-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
+      .btn-ghost { border-color: transparent; background: transparent; }
+      .btn-sm { height: 28px; padding: 0 0.5rem; font-size: 13px; }
+      .btn:focus-visible, input:focus-visible, select:focus-visible, .nav a:focus-visible {
+        outline: 2px solid var(--primary); outline-offset: 2px;
+      }
+
+      /* Cartões e tabelas */
+      .card { border: 1px solid var(--border); border-radius: var(--radius-lg); margin-bottom: 1.5rem; }
+      .card-header { display: flex; justify-content: space-between; align-items: center; padding: 0.875rem 1rem; border-bottom: 1px solid var(--border); }
+      .card-body { padding: 1rem; }
+      .table-wrap { overflow-x: auto; }
+      table { width: 100%; border-collapse: collapse; }
+      th, td { text-align: left; padding: 0.625rem 1rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
+      th { font-size: 12px; font-weight: 500; color: var(--muted-foreground); white-space: nowrap; }
+      tr:last-child td { border-bottom: 0; }
+      .person { display: flex; flex-direction: column; }
+      .person small { color: var(--muted-foreground); }
+      .badges { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+      .badge {
+        display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.0625rem 0.5rem;
+        border-radius: 999px; border: 1px solid var(--border); font-size: 12px; white-space: nowrap;
+      }
+      .badge .scope { color: var(--muted-foreground); }
+      .badge button { border: 0; background: none; padding: 0; cursor: pointer; color: var(--muted-foreground); line-height: 1; }
+      .status { display: inline-flex; align-items: center; gap: 0.375rem; font-size: 13px; }
+      .dot { width: 8px; height: 8px; border-radius: 999px; background: var(--success); }
+      .dot.off { background: var(--muted-foreground); }
+      .dot.warn { background: var(--warning); }
+      .mono { font-family: var(--font-mono); font-size: 12px; }
+      .actions { display: flex; gap: 0.25rem; justify-content: flex-end; }
+
+      /* Formulários */
+      .field { display: flex; flex-direction: column; gap: 0.375rem; margin-bottom: 1rem; }
+      label, .label { font-weight: 500; }
+      .help { font-size: 12px; color: var(--muted-foreground); }
+      input[type="email"], input[type="text"], input[type="number"], select {
+        height: 36px; padding: 0 0.625rem; border: 1px solid var(--border);
+        border-radius: var(--radius-md); background: var(--background); width: 100%;
+      }
+      input[type="number"] { width: 96px; }
+      .invalid { border-color: var(--danger) !important; }
+      .error-text { font-size: 12px; color: var(--danger); display: flex; gap: 0.25rem; align-items: center; }
+      .radios { display: flex; gap: 1rem; flex-wrap: wrap; }
+      .radios label { font-weight: 400; display: flex; gap: 0.375rem; align-items: center; }
+      .row { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+
+      /* Alertas e toasts */
+      .alert {
+        display: flex; gap: 0.5rem; align-items: flex-start; padding: 0.75rem 1rem;
+        border: 1px solid var(--border); border-left: 4px solid var(--danger);
+        border-radius: var(--radius-md); margin-bottom: 1rem;
+      }
+      .toast {
+        position: fixed; right: 1.5rem; bottom: 1.5rem; z-index: 40;
+        display: flex; gap: 0.5rem; align-items: center; padding: 0.75rem 1rem;
+        border: 1px solid var(--border); border-left: 4px solid var(--success);
+        border-radius: var(--radius-md); background: var(--background); box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+      }
+
+      /* Diálogo */
+      .overlay { position: fixed; inset: 0; z-index: 45; background: rgb(15 23 42 / 0.45); display: grid; place-items: center; padding: 1rem; }
+      .dialog {
+        width: min(480px, 100%); background: var(--background); border: 1px solid var(--border);
+        border-radius: var(--radius-lg); box-shadow: 0 16px 48px rgb(0 0 0 / 0.2);
+      }
+      .dialog header { padding: 1rem 1.25rem 0; }
+      .dialog .body { padding: 1rem 1.25rem; }
+      .dialog footer { display: flex; justify-content: flex-end; gap: 0.5rem; padding: 0 1.25rem 1.25rem; }
+
+      /* Estado vazio e página sem tenant */
+      .empty { text-align: center; padding: 2rem 1rem; color: var(--muted-foreground); }
+      .empty svg { width: 28px; height: 28px; margin-bottom: 0.5rem; }
+      .no-tenant { min-height: calc(100vh - 41px); display: grid; place-items: center; padding: 2rem; text-align: center; }
+      .no-tenant .box { max-width: 420px; }
+
+      [hidden] { display: none !important; }
+
+      @media (max-width: 760px) {
+        .shell { grid-template-columns: 1fr; }
+        .sidebar { flex-direction: row; flex-wrap: wrap; align-items: center; border-right: 0; border-bottom: 1px solid var(--border); }
+        .nav { flex-direction: row; }
+        .user-menu { margin-top: 0; border-top: 0; margin-left: auto; }
+        main { padding: 1rem; }
+        .page-header { flex-direction: column; align-items: stretch; }
+        .row { grid-template-columns: 1fr; }
+        .hide-sm { display: none; }
+      }
+
+      /* Ativar o terminal */
+      .activate { max-width: 480px; }
+      .activate .card-body > p { margin: 0 0 1rem; }
+      .code-input { font-family: var(--font-mono); font-size: 18px; letter-spacing: 0.12em; text-transform: uppercase; height: 44px !important; }
+      .summary { display: grid; grid-template-columns: max-content 1fr; gap: 0.375rem 1rem; margin: 0 0 1rem; }
+      .summary dt { color: var(--muted-foreground); }
+      .summary dd { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
+      fieldset { border: 0; padding: 0; margin: 0 0 1rem; }
+      legend { font-weight: 500; padding: 0; margin-bottom: 0.5rem; }
+      .choices { display: flex; flex-direction: column; gap: 0.5rem; }
+      .choice { display: flex; gap: 0.5rem; align-items: center; padding: 0.625rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius-md); font-weight: 400; cursor: pointer; }
+      .choice:has(input:checked) { border-color: var(--primary); }
+      .form-actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
+      .done { display: flex; gap: 0.75rem; align-items: flex-start; }
+      .done svg { width: 22px; height: 22px; flex: none; color: var(--success); margin-top: 2px; }
+      .done h2 { margin-bottom: 0.25rem; }
+    </style>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <!-- Ícones Lucide (home, users, laptop, terminal, x, check, alert-circle) -->
+      <symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10a2 2 0 0 1 .7-1.5l7-6a2 2 0 0 1 2.6 0l7 6a2 2 0 0 1 .7 1.5v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-8h6v8"/></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+      <symbol id="i-laptop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></symbol>
+      <symbol id="i-terminal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></symbol>
+    </svg>
+
+    <div class="mock-bar" role="toolbar" aria-label="Controles do mockup (não fazem parte da tela)">
+      <strong>Mockup</strong>
+      <span>Estado:</span>
+      <button data-state="codigo" aria-pressed="true">Informar o código</button>
+      <button data-state="codigo-invalido">Código inválido</button>
+      <button data-state="confirmar">Confirmar (uma empresa)</button>
+      <button data-state="empresas">Confirmar (mais de uma empresa)</button>
+      <button data-state="confirmado">Confirmado</button>
+      <button data-state="ja-confirmado">Código já confirmado</button>
+      <button data-state="limite">Muitas tentativas</button>
+      <span style="margin-left: 1rem">Tema:</span>
+      <button data-theme-choice="light" aria-pressed="true">Claro</button>
+      <button data-theme-choice="dark">Escuro</button>
+      <span style="margin-left: 1rem"></span>
+      <button id="toggle-proposed" aria-pressed="true">Mostrar selos "proposto"</button>
+    </div>
+
+    <div class="shell">
+      <aside class="sidebar">
+        <div>
+          <div class="brand">issue-pilot</div>
+          <div class="tenant">Acme</div>
+        </div>
+        <nav class="nav" aria-label="Menu principal">
+          <a href="#"><svg><use href="#i-home" /></svg>Início</a>
+          <a href="#"><svg><use href="#i-users" /></svg>Projetos</a>
+          <a href="#"><svg><use href="#i-laptop" /></svg>Meus dispositivos<span class="proposed">proposto</span></a>
+        </nav>
+        <div class="user-menu">
+          <div class="avatar" aria-hidden="true">AR</div>
+          <div class="hide-sm">
+            <div>Ana Ribeiro</div>
+            <div class="subtle">Developer</div>
+          </div>
+        </div>
+      </aside>
+
+      <main>
+        <div class="page-header">
+          <h1>Ativar o terminal<span class="proposed">proposto</span></h1>
+        </div>
+
+        <div class="alert" role="alert" data-show="limite">
+          <svg class="icon" style="color: var(--danger)"><use href="#i-alert" /></svg>
+          <span>Muitas requisições. Tente de novo em instantes.</span>
+        </div>
+
+        <!-- 1. Informar o código (quando o endereço não trouxe o código, ou ele era inválido) -->
+        <section class="card activate" data-show="codigo codigo-invalido limite" aria-labelledby="codigo-titulo">
+          <div class="card-body">
+            <h2 id="codigo-titulo" hidden>Código</h2>
+            <p>Confirme o código exibido no seu terminal.</p>
+            <form onsubmit="return false">
+              <div class="field">
+                <label for="codigo">Código<span class="proposed">proposto</span></label>
+                <input id="codigo" type="text" class="code-input" inputmode="text" autocomplete="off" spellcheck="false" maxlength="9" placeholder="ABCD-1234" aria-describedby="codigo-ajuda codigo-erro" />
+                <span class="help" id="codigo-ajuda">São 8 letras e números, no formato ABCD-1234.<span class="proposed">proposto</span></span>
+                <span class="error-text" id="codigo-erro" role="alert" data-show="codigo-invalido">
+                  <svg class="icon"><use href="#i-alert" /></svg>Código inválido ou expirado.
+                </span>
+              </div>
+              <div class="form-actions">
+                <button class="btn btn-primary" type="submit" data-go="confirmar">Continuar<span class="proposed">proposto</span></button>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <!-- 2a. Confirmar: a pessoa está em uma empresa só -->
+        <section class="card activate" data-show="confirmar" aria-label="Confirmar o terminal">
+          <div class="card-body">
+            <p>Confirme o código exibido no seu terminal.</p>
+              <dl class="summary">
+                <dt>Código<span class="proposed">proposto</span></dt><dd class="mono">ABCD-2345</dd>
+                <dt>Computador<span class="proposed">proposto</span></dt><dd>notebook-ana</dd>
+                <dt>Versão do plugin<span class="proposed">proposto</span></dt><dd>0.1.0</dd>
+                <dt>Empresa<span class="proposed">proposto</span></dt><dd>Acme</dd>
+              </dl>
+              <p class="help">Só confirme se foi você quem rodou /issue-pilot:login neste computador. Quem confirma dá ao terminal o mesmo acesso que você tem no Issue-Pilot.<span class="proposed">proposto</span></p>
+              <div class="form-actions">
+                <button class="btn" data-go="codigo">Cancelar<span class="proposed">proposto</span></button>
+                <button class="btn btn-primary" data-go="confirmado">Confirmar<span class="proposed">proposto</span></button>
+              </div>
+          </div>
+        </section>
+
+        <!-- 2b. Confirmar: a pessoa está em mais de uma empresa -->
+        <section class="card activate" data-show="empresas" aria-label="Confirmar o terminal">
+          <div class="card-body">
+            <p>Confirme o código exibido no seu terminal.</p>
+              <dl class="summary">
+                <dt>Código<span class="proposed">proposto</span></dt><dd class="mono">ABCD-2345</dd>
+                <dt>Computador<span class="proposed">proposto</span></dt><dd>notebook-ana</dd>
+                <dt>Versão do plugin<span class="proposed">proposto</span></dt><dd>0.1.0</dd>
+              </dl>
+            <fieldset>
+              <legend>Para qual empresa você quer conectar este terminal?</legend>
+              <div class="choices">
+                <label class="choice"><input type="radio" name="empresa" checked />Acme <span class="subtle">· empresa em que você está agora<span class="proposed">proposto</span></span></label>
+                <label class="choice"><input type="radio" name="empresa" />Globex</label>
+              </div>
+            </fieldset>
+              <p class="help">Só confirme se foi você quem rodou /issue-pilot:login neste computador. Quem confirma dá ao terminal o mesmo acesso que você tem no Issue-Pilot.<span class="proposed">proposto</span></p>
+              <div class="form-actions">
+                <button class="btn" data-go="codigo">Cancelar<span class="proposed">proposto</span></button>
+                <button class="btn btn-primary" data-go="confirmado">Confirmar<span class="proposed">proposto</span></button>
+              </div>
+          </div>
+        </section>
+
+        <!-- 3. Confirmado -->
+        <section class="card activate" data-show="confirmado" aria-labelledby="pronto-titulo">
+          <div class="card-body done" role="status">
+            <svg><use href="#i-check" /></svg>
+            <div>
+              <h2 id="pronto-titulo">Pronto! Volte ao terminal.</h2>
+              <p class="subtle" style="margin: 0">Você pode fechar esta aba. Para desconectar este computador depois, abra <a href="#">Meus dispositivos</a>.<span class="proposed">proposto</span></p>
+            </div>
+          </div>
+        </section>
+
+        <!-- Código que outra pessoa (ou outra aba) já confirmou -->
+        <section class="card activate" data-show="ja-confirmado" aria-label="Código já confirmado">
+          <div class="card-body">
+            <div class="alert" role="alert" style="margin-bottom: 1rem">
+              <svg class="icon" style="color: var(--danger)"><use href="#i-alert" /></svg>
+              <span>Este código já foi confirmado.<span class="proposed">proposto</span></span>
+            </div>
+            <p class="subtle" style="margin: 0 0 1rem">Se não foi você, rode /issue-pilot:login de novo no terminal para gerar outro código.<span class="proposed">proposto</span></p>
+            <div class="form-actions">
+              <button class="btn" data-go="codigo">Informar outro código<span class="proposed">proposto</span></button>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script>
+      // Só controla o mockup: estado mostrado e tema.
+      const root = document.documentElement;
+
+      function setState(state) {
+        document.querySelectorAll("[data-state]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.state === state)));
+        document.querySelectorAll("[data-show]").forEach((el) => (el.hidden = !el.dataset.show.split(" ").includes(state)));
+        const input = document.getElementById("codigo");
+        input.value = state === "codigo-invalido" ? "ZZZZ-0000" : "";
+        input.classList.toggle("invalid", state === "codigo-invalido");
+        input.setAttribute("aria-invalid", String(state === "codigo-invalido"));
+      }
+
+      function setTheme(theme) {
+        root.dataset.theme = theme;
+        document.querySelectorAll("[data-theme-choice]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.themeChoice === theme)));
+      }
+
+      document.querySelectorAll("[data-state]").forEach((b) => b.addEventListener("click", () => setState(b.dataset.state)));
+      document.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => setState(b.dataset.go)));
+      document.querySelectorAll("[data-theme-choice]").forEach((b) => b.addEventListener("click", () => setTheme(b.dataset.themeChoice)));
+      document.getElementById("toggle-proposed").addEventListener("click", (e) => {
+        const show = document.body.classList.toggle("hide-proposed") === false;
+        e.currentTarget.setAttribute("aria-pressed", String(show));
+      });
+
+      setTheme(matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      setState("codigo");
+    </script>
+  </body>
+</html>

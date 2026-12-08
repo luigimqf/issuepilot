@@ -134,3 +134,29 @@ describe("storage e extração de PDF só em packages/knowledge", () => {
     ).toEqual([]);
   });
 });
+
+describe("apps/mcp-server só fala com a API (feature 007)", () => {
+  it.each([
+    'import { createDbClient } from "@issue-pilot/db";',
+    'import { can } from "@issue-pilot/domain";',
+    'import { createIntegrationProviders } from "@issue-pilot/integrations";',
+    'import { createAiClients } from "@issue-pilot/ai";',
+    'import { createEmbedder } from "@issue-pilot/ai/embeddings";',
+    'import { searchKnowledge } from "@issue-pilot/knowledge";',
+    'import { checkRuleConsistency } from "@issue-pilot/rules";',
+  ])("%s é proibido", async (code) => {
+    expect(
+      await restrictedImports(`${code}\nexport {};\n`, "apps/mcp-server/src/exemplo.ts"),
+    ).toEqual([expect.stringContaining("@issue-pilot/contracts")]);
+  });
+
+  it("pode importar os contratos e o SDK de MCP", async () => {
+    const code = [
+      'import { meSchema } from "@issue-pilot/contracts";',
+      'import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";',
+      "export { meSchema, McpServer };",
+      "",
+    ].join("\n");
+    expect(await restrictedImports(code, "apps/mcp-server/src/exemplo.ts")).toEqual([]);
+  });
+});

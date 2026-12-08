@@ -34,6 +34,13 @@ const testEnv = {
   // fornecedores fake (gravaria regras sugeridas fake e marcaria "Falhou" versões de tenants reais).
   WORKER_SCHEDULERS: "off",
   PLATFORM_ADMIN_TOKEN: process.env.PLATFORM_ADMIN_TOKEN,
+  // CLI (feature 007): todos os cenários saem do mesmo IP e do mesmo punhado de usuários, então os limites
+  // por minuto ficam altos (os limites reais são cobertos nos testes da API), e o device flow consulta a
+  // cada 1 s para os cenários de login não esperarem 5 s por consulta.
+  RATE_LIMIT_DEVICE_FLOW_PER_IP_PER_MINUTE: "100000",
+  RATE_LIMIT_DEVICE_APPROVAL_PER_USER_PER_MINUTE: "100000",
+  RATE_LIMIT_KEY_PREFIX: "e2e:",
+  CLI_DEVICE_POLL_INTERVAL_SECONDS: "1",
 };
 
 // Testes de aceite: os .feature de tests/acceptance viram testes do Playwright (playwright-bdd).

@@ -14,6 +14,34 @@ export interface AppConfig {
   masterKey: MasterKeyConfig;
   /** Prefixo das filas do BullMQ; o worker que consome usa o mesmo (`QUEUE_PREFIX`). */
   queuePrefix: string;
+  cli: {
+    /** Vida dos códigos do device flow no Redis (`CLI_DEVICE_CODE_TTL_SECONDS`). */
+    deviceCodeTtlSeconds: number;
+    /** Intervalo mínimo entre consultas do mesmo `deviceCode` (`interval` do RFC 8628). */
+    pollIntervalSeconds: number;
+    /** Validade do token de CLI, renovada no uso (`CLI_TOKEN_TTL_DAYS`). */
+    tokenTtlDays: number;
+  };
+  rateLimits: {
+    perTokenPerMinute: number;
+    deviceFlowPerIpPerMinute: number;
+    deviceApprovalPerUserPerMinute: number;
+    knowledgeSearchPerUserPerMinute: number;
+    /** Prefixo das chaves do limitador no Redis (os testes usam um por execução). */
+    keyPrefix: string;
+  };
+  /** Proxies confiáveis à frente da API (ALB; Caddy no compose): de onde vem o IP do cliente. */
+  trustProxyHops: number;
+}
+
+function intEnv(env: NodeJS.ProcessEnv, name: string, fallback: number, min = 1): number {
+  const raw = env[name];
+  if (raw === undefined || raw === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min) {
+    throw new Error(`Variável ${name} inválida: esperado um inteiro a partir de ${min}.`);
+  }
+  return value;
 }
 
 const trimSlash = (url: string) => url.replace(/\/+$/, "");
@@ -32,5 +60,26 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     // A chave em si só é validada no primeiro uso: a API sobe sem ela e só a criptografia falha.
     masterKey: masterKeyConfigFromEnv(env),
     queuePrefix: env.QUEUE_PREFIX || "bull",
+    cli: {
+      deviceCodeTtlSeconds: intEnv(env, "CLI_DEVICE_CODE_TTL_SECONDS", 600),
+      pollIntervalSeconds: intEnv(env, "CLI_DEVICE_POLL_INTERVAL_SECONDS", 5, 0),
+      tokenTtlDays: intEnv(env, "CLI_TOKEN_TTL_DAYS", 90),
+    },
+    rateLimits: {
+      perTokenPerMinute: intEnv(env, "RATE_LIMIT_PER_TOKEN_PER_MINUTE", 600),
+      deviceFlowPerIpPerMinute: intEnv(env, "RATE_LIMIT_DEVICE_FLOW_PER_IP_PER_MINUTE", 10),
+      deviceApprovalPerUserPerMinute: intEnv(
+        env,
+        "RATE_LIMIT_DEVICE_APPROVAL_PER_USER_PER_MINUTE",
+        10,
+      ),
+      knowledgeSearchPerUserPerMinute: intEnv(
+        env,
+        "KNOWLEDGE_SEARCH_RATE_LIMIT_PER_USER_PER_MINUTE",
+        30,
+      ),
+      keyPrefix: env.RATE_LIMIT_KEY_PREFIX || "",
+    },
+    trustProxyHops: intEnv(env, "TRUST_PROXY_HOPS", 0, 0),
   };
 }

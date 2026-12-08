@@ -16,6 +16,7 @@ import {
 } from "@issue-pilot/integrations";
 import { createKnowledgeServices, type KnowledgeServices } from "@issue-pilot/knowledge";
 import { Redis } from "ioredis";
+import { RateLimiter } from "../common/rate-limit/rate-limiter.js";
 import { loadConfig, type AppConfig } from "../config.js";
 import {
   BullKnowledgeIngestionQueue,
@@ -37,6 +38,8 @@ import {
 
 /** Dependências substituíveis (testes injetam os fakes, o próprio DbClient e o Redis). */
 export interface InfraOverrides {
+  /** Ajustes sobre a configuração do ambiente (testes: limites, intervalo do device flow). */
+  config?: (config: AppConfig) => AppConfig;
   identityProvider?: IdentityProvider;
   integrations?: IntegrationProviders;
   db?: DbClient;
@@ -71,7 +74,19 @@ export class InfraModule {
     return {
       module: InfraModule,
       providers: [
-        { provide: APP_CONFIG, useFactory: (): AppConfig => loadConfig() },
+        {
+          provide: APP_CONFIG,
+          useFactory: (): AppConfig => {
+            const config = loadConfig();
+            return overrides.config ? overrides.config(config) : config;
+          },
+        },
+        {
+          provide: RateLimiter,
+          inject: [REDIS, APP_CONFIG],
+          useFactory: (redis: Redis, config: AppConfig) =>
+            new RateLimiter(redis, config.rateLimits.keyPrefix),
+        },
         {
           provide: DB_CLIENT,
           inject: [APP_CONFIG],
@@ -145,6 +160,7 @@ export class InfraModule {
         },
       ],
       exports: [
+        RateLimiter,
         APP_CONFIG,
         DB_CLIENT,
         REDIS,

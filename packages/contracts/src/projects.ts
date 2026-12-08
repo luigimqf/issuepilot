@@ -49,6 +49,12 @@ export type Repository = z.infer<typeof repositorySchema>;
 
 export const repositoryListSchema = z.object({ data: z.array(repositorySchema).optional() });
 
+/** Query de GET /repositories/resolve (feature 007): o remote `origin` do repositório local. */
+export const resolveRepositoryQuerySchema = z.object({
+  remoteUrl: z.string().trim().min(1).max(500),
+});
+export type ResolveRepositoryQuery = z.infer<typeof resolveRepositoryQuerySchema>;
+
 export const projectSchema = z.object({
   id: z.uuid(),
   name: z.string(),

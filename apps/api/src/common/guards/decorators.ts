@@ -5,12 +5,25 @@ import type { AuthenticatedRequest, UserAuth } from "./auth.types.js";
 export const PUBLIC_KEY = "auth:public";
 export const PLATFORM_KEY = "auth:platform";
 export const PERMISSION_KEY = "auth:permission";
+export const CONSOLE_ONLY_KEY = "auth:console-only";
 
 /** Rota sem autenticação (só o health check). */
 export const Public = () => SetMetadata(PUBLIC_KEY, true);
 
 /** Rota /platform/*: aceita só o PLATFORM_ADMIN_TOKEN. */
 export const PlatformOnly = () => SetMetadata(PLATFORM_KEY, true);
+
+/**
+ * Rota que só a sessão do console pode chamar (ex. confirmar o código do device flow): com token de CLI,
+ * 403. Um token de CLI não pode emitir outros tokens.
+ */
+export const ConsoleSessionOnly = () => SetMetadata(CONSOLE_ONLY_KEY, true);
+
+/** IP do cliente da requisição (limite por IP). */
+export const ClientIp = createParamDecorator((_data: unknown, ctx: ExecutionContext): string => {
+  const request = ctx.switchToHttp().getRequest<AuthenticatedRequest>();
+  return request.ip ?? request.socket?.remoteAddress ?? "desconhecido";
+});
 
 export interface PermissionRequirement {
   permission: Permission;

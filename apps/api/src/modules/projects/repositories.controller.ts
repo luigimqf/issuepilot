@@ -3,6 +3,8 @@ import {
   availableGitRepositoriesQuerySchema,
   claudeMdCheckInputSchema,
   linkRepositoryInputSchema,
+  resolveRepositoryQuerySchema,
+  type ResolveRepositoryQuery,
   PROJECT_MESSAGES,
   type AvailableGitRepository,
   type ClaudeMdCheck,
@@ -50,6 +52,18 @@ export class RepositoriesController {
     @Body(new ZodPipe(linkRepositoryInputSchema)) input: LinkRepositoryInput,
   ): Promise<Repository> {
     return this.repositories.link(auth, projectId, input.externalId);
+  }
+
+  /**
+   * GET /repositories/resolve (resolveRepository): o remote `origin` do repositório local → repositório
+   * vinculado. Declarada antes das rotas com `:repositoryId`.
+   */
+  @Get("repositories/resolve")
+  resolve(
+    @CurrentAuth() auth: UserAuth,
+    @Query(new ZodPipe(resolveRepositoryQuerySchema)) query: ResolveRepositoryQuery,
+  ): Promise<Repository> {
+    return this.repositories.resolve(auth, query.remoteUrl);
   }
 
   /** DELETE /repositories/{repositoryId} (unlinkRepository): permissão no projeto do repositório. */

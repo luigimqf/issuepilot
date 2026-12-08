@@ -5,7 +5,12 @@ import { menuFor, primaryRoleLabel } from "../lib/menu";
 describe("menu por permissão", () => {
   it("Tenant Admin vê Usuários e papéis", () => {
     const items = menuFor([{ permission: "users.manage", projectId: null }]);
-    expect(items.map((i) => i.label)).toEqual(["Início", "Usuários e papéis", "Projetos"]);
+    expect(items.map((i) => i.label)).toEqual([
+      "Início",
+      "Usuários e papéis",
+      "Projetos",
+      "Meus dispositivos",
+    ]);
   });
 
   it("Tech Lead não vê Usuários e papéis", () => {
@@ -13,7 +18,12 @@ describe("menu por permissão", () => {
       { permission: "rules.manage", projectId: null },
       { permission: "pipeline.execute", projectId: null },
     ]);
-    expect(items.map((i) => i.label)).toEqual(["Início", "Projetos", "Regras"]);
+    expect(items.map((i) => i.label)).toEqual([
+      "Início",
+      "Projetos",
+      "Regras",
+      "Meus dispositivos",
+    ]);
   });
 
   it("Tenant Admin vê Integrações e Mapeamento de status; PO só o Mapeamento", () => {
@@ -31,6 +41,7 @@ describe("menu por permissão", () => {
       "Templates de tarefa",
       "Regras",
       "Base de conhecimento",
+      "Meus dispositivos",
     ]);
     expect(labelsFor("po")).toEqual([
       "Início",
@@ -39,6 +50,7 @@ describe("menu por permissão", () => {
       "Perfil da empresa",
       "Templates de tarefa",
       "Base de conhecimento",
+      "Meus dispositivos",
     ]);
     expect(labelsFor("tech_lead")).toEqual([
       "Início",
@@ -46,6 +58,7 @@ describe("menu por permissão", () => {
       "Templates de tarefa",
       "Regras",
       "Base de conhecimento",
+      "Meus dispositivos",
     ]);
   });
 
@@ -53,7 +66,7 @@ describe("menu por permissão", () => {
     const items = menuFor([
       { permission: "users.manage", projectId: "0190a000-0000-7000-8000-000000000001" },
     ]);
-    expect(items.map((i) => i.label)).toEqual(["Início", "Projetos"]);
+    expect(items.map((i) => i.label)).toEqual(["Início", "Projetos", "Meus dispositivos"]);
   });
 
   it("Projetos para todos os papéis (/projetos), inclusive Developer, PO e Auditor", () => {
@@ -63,7 +76,7 @@ describe("menu por permissão", () => {
       );
       expect(items.find((i) => i.label === "Projetos")?.href).toBe("/projetos");
     }
-    expect(menuFor([]).map((i) => i.label)).toEqual(["Início", "Projetos"]);
+    expect(menuFor([]).map((i) => i.label)).toEqual(["Início", "Projetos", "Meus dispositivos"]);
   });
 
   // Feature 004.
@@ -79,7 +92,7 @@ describe("menu por permissão", () => {
     expect(labelsFor("tech_lead")).not.toContain("Perfil da empresa");
     expect(labelsFor("tech_lead")).toContain("Templates de tarefa");
     for (const role of ["developer", "auditor"] as const) {
-      expect(labelsFor(role)).toEqual(["Início", "Projetos"]);
+      expect(labelsFor(role)).toEqual(["Início", "Projetos", "Meus dispositivos"]);
     }
   });
 
@@ -89,7 +102,12 @@ describe("menu por permissão", () => {
       { permission: "issue_templates.manage", projectId },
       { permission: "company_profile.manage", projectId },
     ]);
-    expect(restricted.map((i) => i.label)).toEqual(["Início", "Projetos", "Templates de tarefa"]);
+    expect(restricted.map((i) => i.label)).toEqual([
+      "Início",
+      "Projetos",
+      "Templates de tarefa",
+      "Meus dispositivos",
+    ]);
     expect(restricted.find((i) => i.label === "Templates de tarefa")?.href).toBe(
       "/templates-de-tarefa",
     );
@@ -113,7 +131,12 @@ describe("menu por permissão", () => {
     const restricted = menuFor([
       { permission: "rules.manage", projectId: "0190a000-0000-7000-8000-000000000001" },
     ]);
-    expect(restricted.map((i) => i.label)).toEqual(["Início", "Projetos", "Regras"]);
+    expect(restricted.map((i) => i.label)).toEqual([
+      "Início",
+      "Projetos",
+      "Regras",
+      "Meus dispositivos",
+    ]);
     expect(restricted.find((i) => i.label === "Regras")?.href).toBe("/regras");
   });
 
@@ -142,5 +165,20 @@ describe("menu por permissão", () => {
       (i) => i.label === "Base de conhecimento",
     );
     expect(item).toMatchObject({ href: "/base-de-conhecimento", icon: "book" });
+  });
+
+  // Feature 007.
+  it("Meus dispositivos para todos os papéis, no fim do menu", () => {
+    for (const role of Object.keys(BASE_ROLES) as RoleKey[]) {
+      const items = menuFor(
+        BASE_ROLES[role].permissions.map((permission) => ({ permission, projectId: null })),
+      );
+      expect(items.at(-1)).toMatchObject({
+        href: "/meus-dispositivos",
+        label: "Meus dispositivos",
+        icon: "laptop",
+      });
+    }
+    expect(menuFor([]).at(-1)?.label).toBe("Meus dispositivos");
   });
 });

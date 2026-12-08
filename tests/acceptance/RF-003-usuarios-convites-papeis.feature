@@ -1,7 +1,6 @@
 # language: pt
 # Fonte: specs/product.md (RF-003) e specs/features/001-tenancy-rbac/spec.md.
-# "Desativar usuário revoga tokens de CLI" depende dos tokens de CLI (feature 007) e a parte do
-# /issue-pilot:list de "Admin informa a conta do Jira" depende da feature 010: ficam pendentes até lá.
+# A parte do /issue-pilot:list de "Admin informa a conta do Jira" depende da feature 010: fica pendente até lá.
 
 Funcionalidade: Usuários, convites e papéis
   Como Tenant Admin
@@ -45,7 +44,6 @@ Funcionalidade: Usuários, convites e papéis
     Quando a pessoa tenta aceitá-lo
     Então vê "Este convite expirou. Peça um novo ao administrador."
 
-  @depende-007 @fixme
   Cenário: Desativar usuário revoga tokens de CLI
     Dado Ana com dois tokens de CLI ativos
     Quando o Tenant Admin desativa Ana

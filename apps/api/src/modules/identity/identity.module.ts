@@ -2,6 +2,10 @@ import { Module } from "@nestjs/common";
 import { APP_GUARD } from "@nestjs/core";
 import { AuthGuard } from "../../common/guards/auth.guard.js";
 import { PermissionGuard } from "../../common/guards/permission.guard.js";
+import { CliAuthController } from "./cli-auth.controller.js";
+import { CliTokenAuthenticator } from "./cli-token-authenticator.service.js";
+import { CliTokenService } from "./cli-token.service.js";
+import { DeviceFlowService } from "./device-flow.service.js";
 import { IdentityResolver } from "./identity-resolver.service.js";
 import { InvitationAcceptance } from "./invitation-acceptance.service.js";
 import { InvitationsController } from "./invitations.controller.js";
@@ -21,6 +25,7 @@ import { UserService } from "./users.service.js";
     UsersController,
     InvitationsController,
     PlatformTenantsController,
+    CliAuthController,
   ],
   providers: [
     IdentityResolver,
@@ -30,6 +35,9 @@ import { UserService } from "./users.service.js";
     TenantProvisioningService,
     UserService,
     UserLifecycleHooks,
+    CliTokenService,
+    CliTokenAuthenticator,
+    DeviceFlowService,
     // Guards globais, nesta ordem: autenticação → permissão.
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: PermissionGuard },

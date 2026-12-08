@@ -1,5 +1,5 @@
 // Repositórios vinculados a projetos (feature 003). Toda função recebe a transação de `withTenant`.
-import { eq, and } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
 import type { Tx } from "../client.js";
 import { projects } from "../schema/identity.js";
 import { repositories } from "../schema/projects.js";
@@ -77,6 +77,33 @@ export async function findByFullName(
       and(eq(projects.tenantId, repositories.tenantId), eq(projects.id, repositories.projectId)),
     )
     .where(eq(repositories.fullName, fullName));
+  return row ? { ...row.repository, projectName: row.projectName } : null;
+}
+
+/**
+ * Repositório vinculado pelo provedor e por `dono/nome`, sem diferenciar maiúsculas (o remote do Git do dev
+ * pode ter outra grafia), com o nome do projeto. Feature 007, `GET /repositories/resolve`.
+ */
+export async function findLinkedByFullName(
+  tx: Tx,
+  provider: RepositoryProvider,
+  fullName: string,
+): Promise<(RepositoryRow & { projectName: string }) | null> {
+  const [row] = await tx
+    .select({ repository: repositories, projectName: projects.name })
+    .from(repositories)
+    .innerJoin(
+      projects,
+      and(eq(projects.tenantId, repositories.tenantId), eq(projects.id, repositories.projectId)),
+    )
+    .where(
+      and(
+        eq(repositories.provider, provider),
+        sql`lower(${repositories.fullName}) = lower(${fullName})`,
+      ),
+    )
+    .orderBy(repositories.id)
+    .limit(1);
   return row ? { ...row.repository, projectName: row.projectName } : null;
 }
 

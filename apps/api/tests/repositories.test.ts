@@ -627,3 +627,109 @@ describe("DELETE /repositories/{id} arquiva as regras do repositório", () => {
     expect(await eventsOf(t.db, tenant.id, "rule.archived")).toEqual([]);
   });
 });
+
+describe("GET /repositories/resolve (feature 007)", () => {
+  let tenant: SeededTenant;
+  let repositoryId: string;
+
+  const resolve = (token: string, remoteUrl?: string) =>
+    call(
+      t.baseUrl,
+      "GET",
+      `/repositories/resolve${remoteUrl === undefined ? "" : `?remoteUrl=${encodeURIComponent(remoteUrl)}`}`,
+      { token },
+    );
+
+  beforeAll(async () => {
+    tenant = await newTenant();
+    await connectGithub(tenant);
+    const linked = await link(tenant, "Pagamentos", "acme/payments");
+    expect(linked.status).toBe(201);
+    repositoryId = (linked.body as { id: string }).id;
+  });
+
+  it.each([
+    "git@github.com:acme/payments.git",
+    "https://github.com/acme/payments",
+    "https://github.com/acme/payments.git/",
+    "ssh://git@github.com/acme/payments.git",
+    "git@GitHub.com:Acme/Payments.git",
+  ])("resolve %s para o repositório vinculado", async (remote) => {
+    const res = await resolve(tenant.users.dev!.token, remote);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(repositorySchema.safeParse(res.body).success).toBe(true);
+    expect(res.body).toMatchObject({
+      id: repositoryId,
+      projectId: tenant.projects.Pagamentos,
+      fullName: "acme/payments",
+      provider: "github",
+    });
+  });
+
+  it("credencial embutida no remote não aparece na resposta", async () => {
+    const res = await resolve(
+      tenant.users.dev!.token,
+      "https://ana:ghp_segredo@github.com/acme/payments.git",
+    );
+    expect(res.status).toBe(200);
+    expect(JSON.stringify(res.body)).not.toContain("ghp_segredo");
+  });
+
+  it("repositório não vinculado, ou de outro host: 404", async () => {
+    for (const remote of [
+      "git@github.com:acme/checkout.git",
+      "git@gitlab.com:acme/payments.git",
+      "https://github.com/outra/payments",
+      // Host com nome de propriedade de objeto: não pode cair no protótipo do mapa de provedores.
+      "git@constructor:acme/payments.git",
+      "git@__proto__:acme/payments.git",
+      "ssh://git@constructor/acme/payments",
+    ]) {
+      const res = await resolve(tenant.users.dev!.token, remote);
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({
+        code: "NOT_FOUND",
+        message: "Este repositório não está vinculado a nenhum projeto.",
+      });
+    }
+  });
+
+  it("projeto que o usuário não enxerga: 404, como não vinculado", async () => {
+    const other = await seedTenant(t.db, {
+      name: "Acme",
+      projects: ["Pagamentos", "CRM"],
+      users: {
+        admin: { roles: [{ roleKey: "tenant_admin" }] },
+        devCrm: { roles: [{ roleKey: "developer", project: "CRM" }] },
+        devPag: { roles: [{ roleKey: "developer", project: "Pagamentos" }] },
+      },
+    });
+    await connectGithub(other);
+    expect((await link(other, "Pagamentos", "acme/payments")).status).toBe(201);
+    const remote = "git@github.com:acme/payments.git";
+    expect((await resolve(other.users.devCrm!.token, remote)).status).toBe(404);
+    expect((await resolve(other.users.devPag!.token, remote)).status).toBe(200);
+  });
+
+  it("repositório de outro tenant não é resolvido", async () => {
+    const globex = await seedTenant(t.db, {
+      name: "Globex",
+      users: { admin: { roles: [{ roleKey: "tenant_admin" }] } },
+    });
+    const res = await resolve(globex.users.admin!.token, "git@github.com:acme/payments.git");
+    expect(res.status).toBe(404);
+  });
+
+  it("texto que não é remote de repositório, ou sem remoteUrl: 400", async () => {
+    for (const remote of ["acme/payments", "/home/ana/repos/payments", "https://github.com/acme"]) {
+      const res = await resolve(tenant.users.dev!.token, remote);
+      expect(res.status).toBe(400);
+      expect(res.body).toMatchObject({
+        code: "VALIDATION_ERROR",
+        message: "Informe o endereço de um repositório Git.",
+      });
+    }
+    expect((await resolve(tenant.users.dev!.token)).status).toBe(400);
+    expect((await resolve("", "git@github.com:acme/payments.git")).status).toBe(401);
+  });
+});

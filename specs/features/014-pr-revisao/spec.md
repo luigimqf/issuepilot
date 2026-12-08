@@ -116,6 +116,7 @@ Funcionalidade: PR e revisão
 - PR fechado sem merge: `in_code_review → escalated` com o motivo.
 - O revisor terceiro não precisa ser usuário do Issue-Pilot.
 - Depois de mudanças pedidas, o fluxo passa de novo por gates, CP2 e CP3; o `approve` do CP2 reaproveita o PR existente (push na mesma branch, PR volta a draft).
+- Deixado pronto pela 007 (2026-12-08): `open_pull_request` está registrada no MCP server como ferramenta de pipeline e responde "ainda não está disponível"; a implementação entra aqui. O repositório local já é resolvido para o repositório vinculado (`RepositoryLink` em `apps/mcp-server/src/session.ts`).
 
 ## Perguntas em aberto
 

@@ -28,13 +28,14 @@ import {
   type IntegrationProviders,
 } from "@issue-pilot/integrations";
 import { FakeEmbedder, FileSystemDocumentStorage } from "@issue-pilot/knowledge";
-import { OAUTH_BINDING_COOKIE } from "@issue-pilot/contracts";
+import { OAUTH_BINDING_COOKIE, type CliTokenIssued } from "@issue-pilot/contracts";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { uuidv7 } from "uuidv7";
 import { AppModule } from "../src/app.module.js";
 import { configureApp } from "../src/app.js";
+import type { AppConfig } from "../src/config.js";
 import type { KnowledgeIngestionQueue, RuleConsistencyQueue } from "../src/infra/queues.js";
 
 /** Fila fake: guarda os jobs que a API enfileiraria para o worker (nenhum teste da API usa o BullMQ). */
@@ -84,7 +85,12 @@ export interface TestApp {
 }
 
 export async function createTestApp(
-  options: { controllers?: Type[]; fake?: FakeIdentityProvider } = {},
+  options: {
+    controllers?: Type[];
+    fake?: FakeIdentityProvider;
+    /** Ajustes na configuração (ex. limites baixos para testar o 429). */
+    config?: (config: AppConfig) => AppConfig;
+  } = {},
 ): Promise<TestApp> {
   const fake = options.fake ?? new FakeIdentityProvider();
   const integrations: IntegrationProviders = createIntegrationProviders({
@@ -103,6 +109,22 @@ export async function createTestApp(
     imports: [
       AppModule.register({
         identityProvider: fake,
+        // Contadores do limitador separados por app de teste (o Redis é o do ambiente local), limites
+        // altos e device flow sem intervalo: cada teste que exercita um limite o define.
+        config: (base) => {
+          const config: AppConfig = {
+            ...base,
+            cli: { ...base.cli, pollIntervalSeconds: 0 },
+            rateLimits: {
+              perTokenPerMinute: 100_000,
+              deviceFlowPerIpPerMinute: 100_000,
+              deviceApprovalPerUserPerMinute: 100_000,
+              knowledgeSearchPerUserPerMinute: 100_000,
+              keyPrefix: `test-${uuidv7()}:`,
+            },
+          };
+          return options.config ? options.config(config) : config;
+        },
         integrations,
         db,
         ruleConsistencyQueue: ruleQueue,
@@ -155,7 +177,12 @@ export interface SeedSpec {
   projects?: string[];
   users?: Record<
     string,
-    { roles: Array<{ roleKey: RoleKey; project?: string }>; status?: "active" | "deactivated" }
+    {
+      roles: Array<{ roleKey: RoleKey; project?: string }>;
+      status?: "active" | "deactivated";
+      /** Id no provedor de identidade; repita-o em outro tenant para a mesma pessoa em duas empresas. */
+      workosUserId?: string;
+    }
   >;
 }
 
@@ -190,7 +217,7 @@ export async function seedTenant(db: DbClient, spec: SeedSpec): Promise<SeededTe
     }
     for (const [label, userSpec] of Object.entries(spec.users ?? {})) {
       const userId = uuidv7();
-      const workosUserId = `user_${label}_${suffix()}`;
+      const workosUserId = userSpec.workosUserId ?? `user_${label}_${suffix()}`;
       const email = `${label}@${slug}.test`;
       const name = label.charAt(0).toUpperCase() + label.slice(1);
       await identityRepo.insertUser(tx, { id: userId, tenantId: id, workosUserId, email, name });
@@ -256,11 +283,12 @@ export async function call<T = Record<string, unknown>>(
   baseUrl: string,
   method: string,
   path: string,
-  options: { token?: string; body?: unknown } = {},
+  options: { token?: string; body?: unknown; headers?: Record<string, string> } = {},
 ): Promise<ApiResponse<T>> {
   const response = await fetch(`${baseUrl}${path}`, {
     method,
     headers: {
+      ...options.headers,
       ...(options.token ? { authorization: `Bearer ${options.token}` } : {}),
       ...(options.body !== undefined ? { "content-type": "application/json" } : {}),
     },
@@ -268,6 +296,35 @@ export async function call<T = Record<string, unknown>>(
   });
   const text = await response.text();
   return { status: response.status, body: (text ? JSON.parse(text) : null) as T };
+}
+
+/** Emite um token de CLI pelo device flow (iniciar, confirmar com a sessão do console, trocar). */
+export async function issueCliToken(
+  baseUrl: string,
+  sessionToken: string,
+  options: { clientLabel?: string; tenantId?: string } = {},
+): Promise<CliTokenIssued> {
+  const started = await call<{ deviceCode: string; userCode: string }>(
+    baseUrl,
+    "POST",
+    "/cli/device-authorizations",
+    { body: { clientLabel: options.clientLabel ?? "notebook-de-teste", pluginVersion: "0.1.0" } },
+  );
+  if (started.status !== 201) throw new Error(`início falhou: ${JSON.stringify(started.body)}`);
+  const approved = await call(
+    baseUrl,
+    "POST",
+    `/cli/device-authorizations/${started.body.userCode}/approve`,
+    { token: sessionToken, body: options.tenantId ? { tenantId: options.tenantId } : {} },
+  );
+  if (approved.status !== 204) {
+    throw new Error(`confirmação falhou: ${JSON.stringify(approved.body)}`);
+  }
+  const issued = await call<CliTokenIssued>(baseUrl, "POST", "/cli/tokens", {
+    body: { deviceCode: started.body.deviceCode },
+  });
+  if (issued.status !== 201) throw new Error(`troca falhou: ${JSON.stringify(issued.body)}`);
+  return issued.body;
 }
 
 /** Início do fluxo OAuth/instalação como o console faz (T37): a URL do fornecedor e o cookie do state. */

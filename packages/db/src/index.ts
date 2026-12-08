@@ -1,6 +1,7 @@
 export {
   createDbClient,
   enterTenant,
+  type CliTokenLookup,
   type Database,
   type DbClient,
   type IntegrationRef,
@@ -9,6 +10,7 @@ export {
   type LoginUserLookup,
   type TenantLookup,
   type Tx,
+  type UserTenantLookup,
 } from "./client.js";
 export { appendEvent, type AppendEventInput } from "./events.js";
 export { isForeignKeyViolation, isUniqueViolation } from "./errors.js";
@@ -22,6 +24,8 @@ export type {
   TenantRow,
   UserRow,
 } from "./repositories/identity.js";
+export * as cliTokensRepo from "./repositories/cli-tokens.js";
+export type { CliTokenRow } from "./repositories/cli-tokens.js";
 export * as eventsRepo from "./repositories/events.js";
 export type { DomainEventRow } from "./repositories/events.js";
 export * as projectsRepo from "./repositories/projects.js";

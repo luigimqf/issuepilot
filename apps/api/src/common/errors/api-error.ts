@@ -7,6 +7,8 @@ export class ApiError extends Error {
     readonly code: ErrorCode,
     message: string,
     readonly details?: ApiErrorBody["details"],
+    /** Headers da resposta (ex. `Retry-After` no 429). */
+    readonly headers?: Record<string, string>,
   ) {
     super(message);
     this.name = "ApiError";
@@ -20,8 +22,13 @@ export class ApiError extends Error {
     };
   }
 
-  static validation(message: string, details?: ApiErrorBody["details"]) {
-    return new ApiError(400, "VALIDATION_ERROR", message, details);
+  /** 400; `code` muda nas respostas do device flow (AUTHORIZATION_PENDING, SLOW_DOWN, EXPIRED_TOKEN). */
+  static validation(
+    message: string,
+    details?: ApiErrorBody["details"],
+    code: ErrorCode = "VALIDATION_ERROR",
+  ) {
+    return new ApiError(400, code, message, details);
   }
 
   static unauthorized(message = "Faça login para continuar.") {
@@ -34,6 +41,34 @@ export class ApiError extends Error {
 
   static noTenant() {
     return new ApiError(403, "NO_TENANT", "Você ainda não foi convidado para nenhuma empresa.");
+  }
+
+  /** 401 com token de CLI revogado ou vencido (o MCP server escolhe o texto pelo código). */
+  static cliToken(code: "TOKEN_REVOKED" | "TOKEN_EXPIRED", message: string) {
+    return new ApiError(401, code, message);
+  }
+
+  static tenantSuspended() {
+    return new ApiError(
+      403,
+      "TENANT_SUSPENDED",
+      "O acesso desta empresa está suspenso. Fale com o suporte do issue-pilot.",
+    );
+  }
+
+  static tooManyRequests(
+    retryAfterSeconds: number,
+    message = "Muitas requisições. Tente de novo em instantes.",
+  ) {
+    return new ApiError(429, "RATE_LIMITED", message, undefined, {
+      "Retry-After": String(retryAfterSeconds),
+    });
+  }
+
+  static serviceUnavailable(
+    message = "Serviço indisponível no momento. Tente de novo em instantes.",
+  ) {
+    return new ApiError(503, "SERVICE_UNAVAILABLE", message);
   }
 
   static notFound(message = "Não encontrado.") {

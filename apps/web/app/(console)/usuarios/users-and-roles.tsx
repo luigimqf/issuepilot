@@ -30,6 +30,7 @@ import {
   setUserStatusAction,
   type ActionResult,
 } from "./actions";
+import { UserDevicesDialog } from "./user-devices-dialog";
 
 // Textos da spec (specs/features/001-tenancy-rbac/spec.md › Textos da interface) e do mockup aprovado.
 const ROLE_HELP =
@@ -183,6 +184,7 @@ function People({
   const [pending, startTransition] = useTransition();
   const [assignFor, setAssignFor] = useState<User | null>(null);
   const [jiraFor, setJiraFor] = useState<User | null>(null);
+  const [devicesFor, setDevicesFor] = useState<User | null>(null);
   const run = (action: () => Promise<ActionResult>) =>
     startTransition(async () => report(await action()));
 
@@ -299,6 +301,9 @@ function People({
                           <DropdownMenuItem onSelect={() => setJiraFor(user)}>
                             Informar conta do Jira
                           </DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => setDevicesFor(user)}>
+                            Dispositivos
+                          </DropdownMenuItem>
                           <DropdownMenuItem
                             onSelect={() => run(() => setUserStatusAction(user.id, "deactivated"))}
                           >
@@ -322,6 +327,7 @@ function People({
         report={report}
       />
       <JiraDialog user={jiraFor} onClose={() => setJiraFor(null)} report={report} />
+      <UserDevicesDialog user={devicesFor} onClose={() => setDevicesFor(null)} />
     </Card>
   );
 }

@@ -9,7 +9,9 @@ import { NestFactory } from "@nestjs/core";
 import { z } from "zod";
 import { AppModule } from "./app.module.js";
 import { ErrorFilter } from "./common/errors/error.filter.js";
+import type { AppConfig } from "./config.js";
 import type { InfraOverrides } from "./infra/infra.module.js";
+import { APP_CONFIG } from "./infra/tokens.js";
 
 /** Prefixo de todas as rotas: o ALB manda `/api/*` para a API (ADR-0006). */
 export const API_PREFIX = "api";
@@ -22,6 +24,10 @@ export function configureApp<T extends INestApplication>(app: T): T {
   app.setGlobalPrefix(API_PREFIX);
   app.useGlobalFilters(new ErrorFilter());
   app.enableShutdownHooks();
+  // IP do cliente (limite por IP do device flow): só vale o X-Forwarded-For posto pelos proxies confiáveis.
+  const { trustProxyHops } = app.get<AppConfig>(APP_CONFIG);
+  const http = app.getHttpAdapter().getInstance() as { set?(name: string, value: unknown): void };
+  http.set?.("trust proxy", trustProxyHops);
   return app;
 }
 

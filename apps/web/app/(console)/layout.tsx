@@ -1,7 +1,9 @@
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/app-shell/app-shell";
 import { BlockedPage } from "@/components/blocked-page";
+import { activationCodeFromUrl } from "@/lib/activation-return";
 import { loadMe } from "@/lib/me";
 
 // Depende da sessão de cada requisição: nunca pré-renderizar.
@@ -11,8 +13,12 @@ export const dynamic = "force-dynamic";
 export default async function ConsoleLayout({ children }: { children: ReactNode }) {
   const result = await loadMe();
   switch (result.kind) {
-    case "anonymous":
-      return redirect("/login");
+    case "anonymous": {
+      // Quem veio do /issue-pilot:login volta à tela de ativação, com o código, depois do login. O endereço
+      // pedido chega no header `x-url`, posto pelo proxy do AuthKit.
+      const code = activationCodeFromUrl((await headers()).get("x-url"));
+      return redirect(code ? `/login?codigo=${code}` : "/login");
+    }
     case "no-tenant":
       return (
         <BlockedPage title={result.message}>
