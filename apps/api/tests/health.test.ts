@@ -15,7 +15,7 @@ describe("GET /api/health", () => {
   });
 
   afterAll(async () => {
-    await app.close();
+    await app?.close();
   });
 
   it("responde 200 com o corpo do contrato, sem autenticação", async () => {

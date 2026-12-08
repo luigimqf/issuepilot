@@ -22,6 +22,8 @@ export default defineConfig({
       LOCAL_MASTER_KEY:
         process.env.LOCAL_MASTER_KEY ||
         Buffer.from("test-only-master-key-0123456789a").toString("base64"),
+      // A API não sobe sem o bucket (feature 006); o health.test usa o createApp real. Nenhum teste fala com o S3.
+      S3_BUCKET: process.env.S3_BUCKET || "test-only-bucket",
     },
   },
 });
