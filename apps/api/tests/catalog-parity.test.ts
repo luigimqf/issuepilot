@@ -13,6 +13,17 @@ describe("catálogo de identidade: domínio = contrato", () => {
   });
 });
 
+describe("catálogo do CLI: domínio = contrato (feature 007)", () => {
+  it("agentes do plugin, motivos de revogação e alfabeto do código", () => {
+    expect([...domain.AGENT_NAMES]).toEqual([...contracts.AGENT_NAMES]);
+    const reasons: domain.CliTokenRevokeReason[] = [...contracts.CLI_TOKEN_REVOKE_REASONS];
+    expect(reasons).toEqual(["self", "admin", "user_deactivated"]);
+    expect(domain.formatUserCode(new Uint8Array(8))).toMatch(
+      new RegExp(contracts.USER_CODE_PATTERN),
+    );
+  });
+});
+
 describe("catálogo de templates de tarefa: domínio = contrato (feature 004)", () => {
   it("tipos de tarefa e nomes de exibição", () => {
     expect([...domain.ISSUE_TYPES]).toEqual([...contracts.ISSUE_TYPES]);

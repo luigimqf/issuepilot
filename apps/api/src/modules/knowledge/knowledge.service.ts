@@ -46,8 +46,15 @@ import {
 import { uuidv7 } from "uuidv7";
 import { ApiError } from "../../common/errors/api-error.js";
 import type { UserAuth } from "../../common/guards/auth.types.js";
+import { RateLimiter } from "../../common/rate-limit/rate-limiter.js";
+import type { AppConfig } from "../../config.js";
 import type { KnowledgeIngestionQueue } from "../../infra/queues.js";
-import { DB_CLIENT, KNOWLEDGE_INGESTION_QUEUE, KNOWLEDGE_SERVICES } from "../../infra/tokens.js";
+import {
+  APP_CONFIG,
+  DB_CLIENT,
+  KNOWLEDGE_INGESTION_QUEUE,
+  KNOWLEDGE_SERVICES,
+} from "../../infra/tokens.js";
 import { toKnowledgeDocument, toSearchHit } from "./mappers.js";
 import { originalFileName, type UploadedKnowledgeFile } from "./upload.interceptor.js";
 
@@ -63,6 +70,8 @@ export class KnowledgeService {
     @Inject(DB_CLIENT) private readonly db: DbClient,
     @Inject(KNOWLEDGE_SERVICES) private readonly knowledge: KnowledgeServices,
     @Inject(KNOWLEDGE_INGESTION_QUEUE) private readonly queue: KnowledgeIngestionQueue,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+    private readonly limiter: RateLimiter,
   ) {}
 
   /** Documentos não arquivados que o usuário pode ler: os de tenant e os dos projetos que ele enxerga. */
@@ -177,6 +186,13 @@ export class KnowledgeService {
    * tenant, os do projeto do repositório e os do próprio repositório.
    */
   async search(auth: UserAuth, input: KnowledgeSearchInput): Promise<KnowledgeSearchHit[]> {
+    // Cada busca gera um embedding pago (ADR-0009): limite por usuário, depois da validação da entrada.
+    await this.limiter.hit(
+      "knowledge-search",
+      auth.userId,
+      this.config.rateLimits.knowledgeSearchPerUserPerMinute,
+      KNOWLEDGE_MESSAGES.searchRateLimited,
+    );
     const repository = input.repositoryId
       ? await this.db.withTenant(auth.tenantId, async (tx) => {
           const row = await repositoriesRepo.findRepository(tx, input.repositoryId!);

@@ -1,6 +1,20 @@
 // Linhas do banco → DTOs do contrato (packages/contracts). Datas em ISO 8601 UTC.
-import type { Invitation, Role, RoleAssignment, Tenant, User } from "@issue-pilot/contracts";
-import type { AssignmentRow, InvitationRow, RoleRow, TenantRow, UserRow } from "@issue-pilot/db";
+import type {
+  CliToken,
+  Invitation,
+  Role,
+  RoleAssignment,
+  Tenant,
+  User,
+} from "@issue-pilot/contracts";
+import type {
+  AssignmentRow,
+  CliTokenRow,
+  InvitationRow,
+  RoleRow,
+  TenantRow,
+  UserRow,
+} from "@issue-pilot/db";
 import type { Permission } from "@issue-pilot/domain";
 
 export function toTenant(row: TenantRow): Tenant {
@@ -43,5 +57,18 @@ export function toInvitation(row: InvitationRow): Invitation {
     roles: row.roles.map((r) => ({ roleKey: r.roleKey, projectId: r.projectId ?? null })),
     status: row.status,
     expiresAt: row.expiresAt.toISOString(),
+  };
+}
+
+/** Token de CLI sem o valor nem o hash. */
+export function toCliToken(row: CliTokenRow): CliToken {
+  return {
+    id: row.id,
+    label: row.label,
+    pluginVersion: row.pluginVersion ?? null,
+    lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
+    createdAt: row.createdAt.toISOString(),
+    expiresAt: row.expiresAt.toISOString(),
+    revokedAt: row.revokedAt?.toISOString() ?? null,
   };
 }

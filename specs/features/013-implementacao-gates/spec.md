@@ -124,6 +124,7 @@ Funcionalidade: Implementação e quality gates
 - `security-auditor`: gitleaks (segredos) + osv-scanner (dependências) + revisão SAST pelo agente; Semgrep se estiver instalado. Ferramenta ausente → gate `error` com instrução de instalação.
 - O backend confia nos resultados de gate (ADR-0002), mas grava o commit avaliado e só abre o PR se o head da branch for esse commit.
 - Push da branch só na abertura do PR (feature 014).
+- Deixado pronto pela 007 (2026-12-08): `record_gate_result` está registrada no MCP server como ferramenta de pipeline (exige `pipeline.execute` no projeto do repositório local) e responde "ainda não está disponível"; a implementação entra aqui. A pasta `plugin/hooks/` existe e está vazia. O limite de 600 requisições por minuto por token de CLI vale para as chamadas dos agentes.
 
 ## Perguntas em aberto
 

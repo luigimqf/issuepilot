@@ -7,6 +7,7 @@ import {
   FolderGit2,
   GitCompareArrows,
   Home,
+  Laptop,
   Plug,
   Scale,
   Users,
@@ -26,6 +27,7 @@ const ICONS = {
   file: FileText,
   scale: Scale,
   book: BookOpen,
+  laptop: Laptop,
 } as const;
 
 export function NavLink({ item }: { item: MenuItem }) {

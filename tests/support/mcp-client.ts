@@ -1,0 +1,109 @@
+// Sessão de CLI dos testes: inicia o MCP server compilado (apps/mcp-server/dist/main.js) por stdio, como o
+// plugin faz, apontando para a API do e2e. O cofre do token é um arquivo numa pasta temporária, e o
+// "repositório local" é um repositório Git temporário com o remote `origin` pedido.
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { apiUrl } from "../e2e/urls.js";
+
+const SERVER_ENTRY = resolve(import.meta.dirname, "../../apps/mcp-server/dist/main.js");
+
+export interface CliSessionOptions {
+  /** Remote `origin` do repositório local; sem ele, a pasta não é um repositório Git. */
+  remote?: string;
+  /** Token de CLI já guardado no cofre (dev que já fez login). */
+  token?: string;
+}
+
+export interface ToolResult {
+  text: string;
+  isError: boolean;
+}
+
+export class CliSession {
+  private constructor(
+    private readonly client: Client,
+    private readonly root: string,
+    readonly projectDir: string,
+  ) {}
+
+  static async start(options: CliSessionOptions = {}): Promise<CliSession> {
+    const root = mkdtempSync(join(tmpdir(), "issue-pilot-cli-"));
+    const configDir = join(root, "config");
+    const projectDir = join(root, "repo");
+    mkdirSync(configDir);
+    mkdirSync(projectDir);
+    if (options.remote) {
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd: projectDir, stdio: "ignore" });
+      git("init", "--quiet");
+      git("remote", "add", "origin", options.remote);
+    }
+    if (options.token) {
+      // Formato do cofre em arquivo do MCP server (apps/mcp-server/src/token-store/file.ts).
+      writeFileSync(
+        join(configDir, "credentials.json"),
+        JSON.stringify({ apiUrl, token: options.token }),
+        { mode: 0o600 },
+      );
+    }
+
+    const env: Record<string, string> = {};
+    for (const [key, value] of Object.entries(process.env)) {
+      if (value !== undefined) env[key] = value;
+    }
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [SERVER_ENTRY],
+      cwd: projectDir,
+      env: {
+        ...env,
+        MCP_API_URL: apiUrl,
+        ISSUE_PILOT_TOKEN_STORE: "file",
+        ISSUE_PILOT_CONFIG_DIR: configDir,
+        CLAUDE_PROJECT_DIR: projectDir,
+      },
+      stderr: "pipe",
+    });
+    const client = new Client({ name: "issue-pilot-tests", version: "0.0.0" });
+    await client.connect(transport);
+    return new CliSession(client, root, projectDir);
+  }
+
+  /** Token que o MCP server guardou no cofre em arquivo (depois do login). */
+  storedToken(): string | null {
+    const file = join(this.root, "config", "credentials.json");
+    if (!existsSync(file)) return null;
+    return (JSON.parse(readFileSync(file, "utf8")) as { token?: string }).token ?? null;
+  }
+
+  serverInfo(): { name: string; version: string } | undefined {
+    return this.client.getServerVersion();
+  }
+
+  async toolNames(): Promise<string[]> {
+    const { tools } = await this.client.listTools();
+    return tools.map((tool) => tool.name).sort();
+  }
+
+  /** Chama a ferramenta e devolve o texto que o dev veria. */
+  async call(name: string, args: Record<string, unknown> = {}): Promise<ToolResult> {
+    const result = await this.client.callTool({ name, arguments: args });
+    const content = (result.content ?? []) as Array<{ type: string; text?: string }>;
+    return {
+      text: content
+        .filter((part) => part.type === "text")
+        .map((part) => part.text ?? "")
+        .join("\n"),
+      isError: result.isError === true,
+    };
+  }
+
+  async close(): Promise<void> {
+    await this.client.close().catch(() => undefined);
+    rmSync(this.root, { recursive: true, force: true });
+  }
+}

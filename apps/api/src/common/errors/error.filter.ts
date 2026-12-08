@@ -32,10 +32,16 @@ export class ErrorFilter implements ExceptionFilter {
   private readonly logger = new Logger("ErrorFilter");
 
   catch(exception: unknown, host: ArgumentsHost): void {
-    const response = host
-      .switchToHttp()
-      .getResponse<{ status(code: number): { json(body: unknown): void } }>();
+    const response = host.switchToHttp().getResponse<{
+      status(code: number): { json(body: unknown): void };
+      setHeader?(name: string, value: string): void;
+    }>();
     const [status, body] = this.toError(exception);
+    if (exception instanceof ApiError && exception.headers) {
+      for (const [name, value] of Object.entries(exception.headers)) {
+        response.setHeader?.(name, value);
+      }
+    }
     response.status(status).json(body);
   }
 

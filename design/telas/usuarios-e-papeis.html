@@ -6,6 +6,7 @@
     <title>Mockup · Usuários e papéis — issue-pilot</title>
     <!--
       Mockup da feature 001 (RF-003): tela Usuários e papéis + seção Configurações da pipeline.
+      Feature 007 (RF-011): ação "Dispositivos" no menu "Mais ações" de cada usuário (estados "Dispositivos").
       Textos da tabela "Textos da interface" de specs/features/001-tenancy-rbac/spec.md.
       Textos marcados com o selo "proposto" NÃO estão na spec e precisam de aprovação.
       Cores, fontes e raios de design/tokens.json (claro e escuro).
@@ -223,6 +224,8 @@
       <button data-state="convite">Diálogo de convite</button>
       <button data-state="convite-erro">Convite com erro</button>
       <button data-state="conta-jira">Conta do Jira</button>
+      <button data-state="dispositivos">Dispositivos (feature 007)</button>
+      <button data-state="dispositivos-vazio">Dispositivos: nenhum</button>
       <button data-state="erros">Erros e sucesso</button>
       <button data-state="vazio">Estados vazios</button>
       <button data-state="sem-tenant">Sem tenant</button>
@@ -465,6 +468,56 @@
       </div>
     </div>
 
+    <!-- ───────────── Diálogo: dispositivos de um usuário (feature 007) ─────────────
+         Aberto por "Mais ações" → "Dispositivos" na linha do usuário (item novo do menu, proposto).
+         Só quem tem users.manage vê a ação. Revogar pede confirmação no próprio diálogo. -->
+    <div class="overlay" id="devices-dialog" hidden>
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="devices-title" style="width: min(760px, 100%)">
+        <header>
+          <h2 id="devices-title">Dispositivos de Ana Ribeiro<span class="proposed">proposto</span></h2>
+          <p class="subtle" style="margin: 0.25rem 0 0">Computadores que Ana conectou pelo /issue-pilot:login.<span class="proposed">proposto</span></p>
+        </header>
+        <div class="body">
+          <div class="table-wrap" data-show="dispositivos">
+            <table>
+              <thead>
+                <tr>
+                  <th>Dispositivo<span class="proposed">proposto</span></th>
+                  <th>Conectado em<span class="proposed">proposto</span></th>
+                  <th>Último uso<span class="proposed">proposto</span></th>
+                  <th><span style="position: absolute; left: -9999px">Ações</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><div class="person"><span>notebook-ana</span><small>Plugin 0.1.0</small></div></td>
+                  <td>08/12/2026 14:32</td>
+                  <td>08/12/2026 16:05</td>
+                  <td><div class="actions"><button class="btn btn-sm" aria-label="Revogar notebook-ana">Revogar<span class="proposed">proposto</span></button></div></td>
+                </tr>
+                <tr>
+                  <td><div class="person"><span>desktop-ana</span><small>Plugin 0.1.0</small></div></td>
+                  <td>02/12/2026 09:10</td>
+                  <td class="subtle">Nunca usado<span class="proposed">proposto</span></td>
+                  <td><div class="actions"><button class="btn btn-sm" aria-label="Revogar desktop-ana">Revogar<span class="proposed">proposto</span></button></div></td>
+                </tr>
+              </tbody>
+            </table>
+            <!-- Confirmação, mostrada depois de clicar em "Revogar" numa linha -->
+            <div class="alert" role="alertdialog" aria-label="Confirmar revogação" style="margin: 1rem 0 0; border-left-color: var(--warning); align-items: center; flex-wrap: wrap">
+              <span style="flex: 1; min-width: 220px">Revogar <strong>desktop-ana</strong>? Ana vai precisar rodar /issue-pilot:login de novo neste computador.<span class="proposed">proposto</span></span>
+              <button class="btn btn-sm">Cancelar<span class="proposed">proposto</span></button>
+              <button class="btn btn-sm" style="border-color: var(--danger); color: var(--danger)">Revogar<span class="proposed">proposto</span></button>
+            </div>
+          </div>
+          <div class="empty" data-show="dispositivos-vazio">Nenhum dispositivo conectado.<span class="proposed">proposto</span></div>
+        </div>
+        <footer>
+          <button class="btn">Fechar<span class="proposed">proposto</span></button>
+        </footer>
+      </div>
+    </div>
+
     <!-- Toasts (estado "Erros e sucesso") -->
     <div data-show="erros" style="position: fixed; right: 1.5rem; bottom: 1.5rem; display: flex; flex-direction: column; gap: 0.5rem; z-index: 40">
       <div class="toast" role="status" style="position: static">
@@ -482,6 +535,7 @@
       const noTenant = document.getElementById("no-tenant");
       const invite = document.getElementById("invite-dialog");
       const jira = document.getElementById("jira-dialog");
+      const devices = document.getElementById("devices-dialog");
 
       function setState(state) {
         document.querySelectorAll("[data-state]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.state === state)));
@@ -489,6 +543,7 @@
         noTenant.hidden = state !== "sem-tenant";
         invite.hidden = !(state === "convite" || state === "convite-erro");
         jira.hidden = state !== "conta-jira";
+        devices.hidden = !(state === "dispositivos" || state === "dispositivos-vazio");
         document.querySelectorAll("[data-show]").forEach((el) => (el.hidden = el.dataset.show !== state));
         document.querySelectorAll("[data-hide]").forEach((el) => (el.hidden = el.dataset.hide === state));
         document.getElementById("email").value = state === "convite-erro" ? "ana@" : "";

@@ -1,6 +1,7 @@
 // Eventos de domínio (contracts/modelo-de-dados.md › DomainEvent). Gravados append-only, na mesma
 // transação da mudança que descrevem. O payload nunca leva dados sensíveis (tokens, segredos).
 
+import type { CliTokenEventType } from "../identity/cli-tokens.js";
 import type { IssueTemplateEventType } from "../issue-templates/template.js";
 import type { KnowledgeEventType } from "../knowledge/events.js";
 import type { ProfileEventType, RepositoryProfileEventType } from "../profiles/profile.js";
@@ -41,6 +42,7 @@ export interface NewDomainEvent {
     | IssueTemplateEventType
     | RuleEventType
     | KnowledgeEventType
+    | CliTokenEventType
     | (string & {});
   actorType: ActorType;
   /** `users.id`, nome do agente ou do provedor; nulo para o Platform Admin/sistema. */

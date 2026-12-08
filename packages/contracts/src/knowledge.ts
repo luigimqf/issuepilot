@@ -69,6 +69,7 @@ export const KNOWLEDGE_MESSAGES = {
   archived: "Este documento foi arquivado e não recebe novas versões.",
   /** 503 da busca. */
   searchUnavailable: "A busca está indisponível no momento. Tente de novo em instantes.",
+  searchRateLimited: "Muitas buscas em pouco tempo. Tente de novo em instantes.",
 } as const;
 
 export const knowledgeDocumentVersionSchema = z.object({

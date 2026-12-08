@@ -38,3 +38,6 @@ docs/roadmap.md
 
 # Testes gerados pelo playwright-bdd (bddgen)
 .features-gen/
+
+# MCP server empacotado dentro do plugin (pnpm --filter @issue-pilot/mcp-server bundle)
+plugin/server/

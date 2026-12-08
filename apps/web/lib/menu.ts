@@ -9,7 +9,17 @@ import {
 export interface MenuItem {
   href: string;
   label: string;
-  icon: "home" | "users" | "plug" | "folder" | "map" | "building" | "file" | "scale" | "book";
+  icon:
+    | "home"
+    | "users"
+    | "plug"
+    | "folder"
+    | "map"
+    | "building"
+    | "file"
+    | "scale"
+    | "book"
+    | "laptop";
   /** Permissão no tenant inteiro exigida para ver o item; nulo = todos. */
   permission: Permission | null;
   /** Basta ter a permissão em algum projeto (a tela mostra só o que o escopo do usuário alcança). */
@@ -53,6 +63,8 @@ export const MENU: readonly MenuItem[] = [
     permission: "knowledge.upload",
     anyScope: true,
   },
+  // Todos os papéis: cada pessoa vê e revoga os próprios tokens de CLI (feature 007).
+  { href: "/meus-dispositivos", label: "Meus dispositivos", icon: "laptop", permission: null },
 ];
 
 export function menuFor(permissions: readonly EffectivePermission[]): MenuItem[] {

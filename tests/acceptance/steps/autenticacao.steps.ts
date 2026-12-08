@@ -1,5 +1,6 @@
 // RF-002 — Autenticação no console. "vejo {string}" é usado também pelos cenários de RF-003.
 import { expect } from "@playwright/test";
+import { expectCliOutput } from "./cli.steps.js";
 import { Given, Then, When } from "./fixtures.js";
 
 Given("o tenant {string} com um usuário Tenant Admin", async ({ world }, name: string) => {
@@ -36,7 +37,9 @@ When("acesso o console", async ({ world, page }) => {
   await page.goto("/");
 });
 
-Then("vejo {string}", async ({ page }, text: string) => {
+Then("vejo {string}", async ({ world, page }, text: string) => {
+  // Cenários de CLI (feature 007): o texto é o que o MCP server devolveu, não o da tela.
+  if (typeof world.data.cliOutput === "string") return expectCliOutput(world, text);
   // O mesmo texto pode aparecer no alerta do topo e junto do campo (ex. mapeamento inválido).
   await expect(page.getByText(text, { exact: true }).first()).toBeVisible();
 });

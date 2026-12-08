@@ -175,7 +175,7 @@ paths:
               schema: { $ref: "#/components/schemas/Me" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403":
-          description: Autenticado no WorkOS sem tenant (NO_TENANT) ou tenant suspenso (FORBIDDEN)
+          description: Autenticado no WorkOS sem tenant (NO_TENANT) ou tenant suspenso (TENANT_SUSPENDED)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -256,7 +256,9 @@ paths:
     patch:
       tags: [identity]
       summary: Desativar/reativar usuário ou informar a conta do Jira
-      description: Desativar revoga todos os tokens de CLI do usuário.
+      description: |
+        Desativar revoga todos os tokens de CLI do usuário na mesma transação, com um evento `cli_token.revoked`
+        por token (`reason: user_deactivated`).
       operationId: updateUser
       x-permission: users.manage
       x-feature: 001-tenancy-rbac
@@ -384,6 +386,10 @@ paths:
     post:
       tags: [cli-auth]
       summary: Iniciar device flow (RFC 8628)
+      description: |
+        Os códigos ficam no Redis por 10 minutos (`expiresIn`); com o Redis fora, as rotas do device flow
+        respondem 503 e o login pode ser repetido. `verificationUri` é a tela de ativação do console
+        (`APP_URL/cli/ativar`). Limite: 10 aberturas por minuto por IP (429 com `Retry-After`).
       operationId: startDeviceAuthorization
       security: []
       x-feature: 007-login-cli-mcp
@@ -395,8 +401,8 @@ paths:
               type: object
               required: [clientLabel, pluginVersion]
               properties:
-                clientLabel: { type: string, maxLength: 120, description: ex. hostname }
-                pluginVersion: { type: string }
+                clientLabel: { type: string, minLength: 1, maxLength: 120, description: ex. hostname }
+                pluginVersion: { type: string, minLength: 1, maxLength: 32 }
       responses:
         "201":
           description: Códigos emitidos
@@ -405,26 +411,73 @@ paths:
               schema: { $ref: "#/components/schemas/DeviceAuthorization" }
         "400": { $ref: "#/components/responses/ValidationError" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /cli/device-authorizations/{userCode}:
+    get:
+      tags: [cli-auth]
+      summary: Dados do código para a tela de ativação (usuário logado no console)
+      description: |
+        Devolve a máquina que pediu o código e as empresas para as quais o usuário pode conectá-la: tenants
+        ativos em que o mesmo usuário do provedor de identidade tem `User` ativo. Empresa em que a pessoa foi
+        convidada e nunca entrou não aparece. Só a sessão do console (token de CLI → 403). Código desconhecido
+        ou vencido → 404; código já confirmado → 410. Limite: 10 consultas ou confirmações por minuto por
+        usuário (429).
+      operationId: getDeviceAuthorization
+      x-feature: 007-login-cli-mcp
+      parameters:
+        - $ref: "#/components/parameters/UserCode"
+      responses:
+        "200":
+          description: Código pendente
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceAuthorizationPreview" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "410": { $ref: "#/components/responses/Gone" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /cli/device-authorizations/{userCode}/approve:
     post:
       tags: [cli-auth]
       summary: Confirmar o código no console (usuário logado via WorkOS)
+      description: |
+        `tenantId` escolhe a empresa a que o token ficará ligado (padrão: o tenant da sessão). Só é aceito um
+        dos tenants devolvidos por `GET /cli/device-authorizations/{userCode}`; outro → 403. Só a sessão do
+        console confirma: chamada feita com token de CLI → 403. Código desconhecido ou vencido → 404; código
+        já confirmado → 410. Limite: 10 consultas ou confirmações por minuto por usuário (429).
       operationId: approveDeviceAuthorization
       x-feature: 007-login-cli-mcp
       parameters:
-        - { name: userCode, in: path, required: true, schema: { type: string, pattern: "^[A-Z0-9]{4}-[A-Z0-9]{4}$" } }
+        - $ref: "#/components/parameters/UserCode"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tenantId: { type: string, format: uuid }
       responses:
         "204": { description: Aprovado }
+        "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "410": { $ref: "#/components/responses/Gone" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /cli/tokens:
     post:
       tags: [cli-auth]
       summary: Trocar device_code por token de CLI (polling)
       description: |
-        Enquanto o usuário não confirmar, responde 400 com code AUTHORIZATION_PENDING (ou SLOW_DOWN).
-        Código expirado: 400 EXPIRED_TOKEN.
+        Enquanto o usuário não confirmar, responde 400 com code AUTHORIZATION_PENDING; consulta feita antes
+        do intervalo (`interval`, 5 s) desde a anterior → 400 SLOW_DOWN. Código expirado, desconhecido ou já
+        trocado: 400 EXPIRED_TOKEN (o código é consumido na troca). A troca grava o token (só o hash) e o
+        evento `cli_token.issued` na mesma transação. Consultas com `deviceCode` desconhecido contam no limite
+        de 10 por minuto por IP (429).
       operationId: exchangeDeviceCode
       security: []
       x-feature: 007-login-cli-mcp
@@ -445,11 +498,18 @@ paths:
               schema: { $ref: "#/components/schemas/CliTokenIssued" }
         "400": { $ref: "#/components/responses/ValidationError" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
     get:
       tags: [cli-auth]
-      summary: Listar meus tokens de CLI
+      summary: Listar meus tokens de CLI (ou os de outro usuário, com users.manage)
+      description: |
+        Só tokens não revogados e não vencidos, do mais recente para o mais antigo. Sem `userId`, os do próprio
+        usuário. Com `userId` de outra pessoa, exige `users.manage` no tenant inteiro (senão 403); usuário de
+        outro tenant ou inexistente → 404.
       operationId: listMyCliTokens
       x-feature: 007-login-cli-mcp
+      parameters:
+        - { name: userId, in: query, schema: { type: string, format: uuid } }
       responses:
         "200":
           description: Tokens (sem o valor)
@@ -459,11 +519,17 @@ paths:
                 type: object
                 properties:
                   data: { type: array, items: { $ref: "#/components/schemas/CliToken" } }
+        "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /cli/tokens/{tokenId}:
     delete:
       tags: [cli-auth]
       summary: Revogar token de CLI (o próprio, ou qualquer um com users.manage)
+      description: |
+        Grava `cli_token.revoked` (`reason`: `self` ou `admin`). Token já revogado → 204, sem evento novo.
+        Token de outro usuário sem `users.manage` → 403; token de outro tenant ou inexistente → 404.
       operationId: revokeCliToken
       x-feature: 007-login-cli-mcp
       parameters:
@@ -677,16 +743,23 @@ paths:
     get:
       tags: [projects]
       summary: Resolver o repositório local (remote do Git) para repositório/projeto
+      description: |
+        Aceita as formas de remote do Git: `https://host/dono/repo`, `ssh://git@host/dono/repo` e
+        `git@host:dono/repo`, com ou sem `.git` e barra final, sem diferenciar maiúsculas de minúsculas. Só
+        `github.com` corresponde a repositórios vinculados no MVP. Texto que não é remote de repositório → 400.
+        Repositório não vinculado, ou vinculado a um projeto que o usuário não enxerga → 404. O nome do projeto
+        vem de `GET /projects/{projectId}`.
       operationId: resolveRepository
       x-feature: 007-login-cli-mcp
       parameters:
-        - { name: remoteUrl, in: query, required: true, schema: { type: string } }
+        - { name: remoteUrl, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 500 } }
       responses:
         "200":
           description: Repositório vinculado
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Repository" }
+        "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
   /repositories/{repositoryId}:
@@ -1521,6 +1594,8 @@ paths:
         sem acesso → 404). Só entram trechos da versão `indexed` mais recente de documentos não arquivados. Os
         resultados vêm por `score` (similaridade de cosseno) decrescente. O embedding da consulta é gerado no
         servidor (ADR-0009); com o serviço de embeddings indisponível → 503, e a busca pode ser repetida.
+        Limite: 30 buscas por minuto por usuário (feature 007); acima disso → 429 RATE_LIMITED com "Muitas buscas em
+        pouco tempo. Tente de novo em instantes.".
       operationId: searchKnowledge
       x-feature: 006-base-conhecimento
       requestBody:
@@ -1547,6 +1622,7 @@ paths:
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
 
   # ───────────── config-health ─────────────
@@ -2216,7 +2292,12 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
-      description: Sessão do console (WorkOS) ou token de CLI (MCP server). O tenant vem da credencial, nunca do cliente.
+      description: |
+        Sessão do console (WorkOS) ou token de CLI (MCP server). O tenant vem da credencial, nunca do cliente.
+        O token de CLI é opaco, começa com `ipcli_`, vale 90 dias e é renovado no uso (a renovação é gravada no
+        máximo uma vez por hora). Token desconhecido → 401 UNAUTHORIZED; revogado → 401 TOKEN_REVOKED; vencido →
+        401 TOKEN_EXPIRED; tenant suspenso → 403 TENANT_SUSPENDED (também para a sessão do console). Limite de
+        600 requisições por minuto por token de CLI (429 RATE_LIMITED com `Retry-After`).
     platformToken:
       type: http
       scheme: bearer
@@ -2224,9 +2305,33 @@ components:
         PLATFORM_ADMIN_TOKEN (segredo estático, rotacionável no Secrets Manager). Aceito só nas rotas /platform/*;
         em qualquer outra rota a API responde 403 FORBIDDEN. Token ausente ou inválido em /platform/* → 401 UNAUTHORIZED
         com a mensagem "Token de plataforma inválido.".
-  # Header opcional em chamadas do MCP server: X-Issue-Pilot-Agent (nome do agente do plugin).
-
   parameters:
+    AgentHeader:
+      name: X-Issue-Pilot-Agent
+      in: header
+      required: false
+      description: |
+        Header opcional, aceito em qualquer rota autenticada: nome do agente do plugin que fez a chamada pelo
+        MCP server. O evento de auditoria grava actor_type=agent e on_behalf_of_user_id = dono do token. Valor
+        fora da lista → 400.
+      schema:
+        type: string
+        enum:
+          [
+            spec-writer,
+            rule-guardian,
+            implementer,
+            test-runner,
+            code-reviewer,
+            security-auditor,
+            acceptance-verifier,
+            pr-writer,
+          ]
+    UserCode:
+      name: userCode
+      in: path
+      required: true
+      schema: { type: string, pattern: "^[A-Z0-9]{4}-[A-Z0-9]{4}$" }
     Page:
       name: page
       in: query
@@ -2406,6 +2511,24 @@ components:
         verificationUriComplete: { type: string, format: uri }
         expiresIn: { type: integer, example: 600 }
         interval: { type: integer, example: 5 }
+    DeviceAuthorizationPreview:
+      type: object
+      required: [userCode, clientLabel, pluginVersion, expiresAt, tenants]
+      properties:
+        userCode: { type: string, example: ABCD-1234 }
+        clientLabel: { type: string, description: máquina que pediu o código (ex. hostname) }
+        pluginVersion: { type: string }
+        expiresAt: { type: string, format: date-time }
+        tenants:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [id, name, current]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              current: { type: boolean, description: tenant da sessão do console }
     CliToken:
       type: object
       required: [id, label, createdAt, expiresAt]
@@ -2418,14 +2541,20 @@ components:
         expiresAt: { type: string, format: date-time }
         revokedAt: { type: [string, "null"], format: date-time }
     CliTokenIssued:
-      allOf:
-        - $ref: "#/components/schemas/CliToken"
-        - type: object
-          required: [token, tenant, user]
-          properties:
-            token: { type: string, description: exibido uma única vez }
-            tenant: { $ref: "#/components/schemas/Tenant" }
-            user: { $ref: "#/components/schemas/User" }
+      # Propriedades de CliToken repetidas (sem allOf: o teste de paridade com o Zod não o lê).
+      type: object
+      required: [id, label, createdAt, expiresAt, token, tenant, user]
+      properties:
+        id: { type: string, format: uuid }
+        label: { type: string }
+        pluginVersion: { type: [string, "null"] }
+        lastUsedAt: { type: [string, "null"], format: date-time }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        revokedAt: { type: [string, "null"], format: date-time }
+        token: { type: string, description: exibido uma única vez }
+        tenant: { $ref: "#/components/schemas/Tenant" }
+        user: { $ref: "#/components/schemas/User" }
 
     # ── projects ──
     Project:
@@ -3077,7 +3206,8 @@ components:
             VALIDATION_ERROR, UNAUTHORIZED, FORBIDDEN, NO_TENANT, NOT_FOUND, CONFLICT, INVALID_TRANSITION,
             STALE_SPEC_VERSION, LAST_TENANT_ADMIN, INVITATION_EXPIRED, RULE_CONFLICT, CONFIG_INCOMPLETE,
             INTEGRATION_UNAVAILABLE, SERVICE_UNAVAILABLE, AUTHORIZATION_PENDING, SLOW_DOWN, EXPIRED_TOKEN,
-            UNSUPPORTED_MEDIA_TYPE, PAYLOAD_TOO_LARGE, RATE_LIMITED, INTERNAL_ERROR (500, sem detalhes internos)
+            UNSUPPORTED_MEDIA_TYPE, PAYLOAD_TOO_LARGE, RATE_LIMITED, TOKEN_REVOKED, TOKEN_EXPIRED,
+            TENANT_SUSPENDED, INTERNAL_ERROR (500, sem detalhes internos)
         message: { type: string, description: mensagem em pt-BR pronta para exibir }
         details:
           type: array
@@ -3094,12 +3224,14 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     Unauthorized:
-      description: Não autenticado
+      description: |
+        Não autenticado (UNAUTHORIZED). Com token de CLI: TOKEN_REVOKED (revogado no console ou pela desativação
+        do usuário) ou TOKEN_EXPIRED (90 dias sem uso).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     Forbidden:
-      description: Sem permissão
+      description: Sem permissão (FORBIDDEN) ou tenant suspenso (TENANT_SUSPENDED)
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -3131,7 +3263,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     Gone:
-      description: Código expirado
+      description: Código do device flow já confirmado
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -3171,7 +3303,11 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     TooManyRequests:
-      description: Limite de requisições
+      description: Limite de requisições (RATE_LIMITED)
+      headers:
+        Retry-After:
+          description: Segundos até a próxima tentativa
+          schema: { type: integer, minimum: 1 }
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

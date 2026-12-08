@@ -86,6 +86,8 @@ services:
     environment:
       <<: *app-env
       API_PORT: "3001"
+      # O proxy (Caddy) fica à frente da API, como o ALB: o IP do cliente vem do X-Forwarded-For dele.
+      TRUST_PROXY_HOPS: "1"
       # A Claude API roda só no worker (ADR-0007): a chave do .env não chega à api. A chave da Voyage chega,
       # só para o embedding da consulta da busca (ADR-0009).
       ANTHROPIC_API_KEY: ""

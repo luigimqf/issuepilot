@@ -121,6 +121,7 @@ Funcionalidade: Entrada na pipeline e consulta de tarefas
 - A DoR só checa a presença e o preenchimento das seções obrigatórias (sem IA).
 - Tarefa editada no Jira em `needs_info`/`ready` é revalidada; depois disso o estado não muda, `externallyUpdatedSinceSpec` fica verdadeiro e o `/issue-pilot:status` avisa.
 - Remover a label `issue-pilot` de uma tarefa em andamento não a tira da pipeline (registra evento).
+- Deixado pronto pela 007 (2026-12-08): `list_issues` e `get_issue_context` estão registradas no MCP server (`apps/mcp-server/src/tools/pending.ts`) e respondem "Esta ferramenta ainda não está disponível nesta versão do plugin." depois da verificação comum; a implementação entra aqui, tirando-as de `pending.ts`. O cenário "MCP server aplica o tenant do token" de `RF-011-login-cli.feature` (com `list_issues`) está com `@depende-010 @fixme` e os steps como pendentes em `steps/cli.steps.ts`: passa a valer nesta feature. A API aceita o token de CLI em qualquer rota (mesmo `UserAuth` do console, com `auth.via`, `auth.cliTokenId` e `auth.agent`); para o ator do evento, `actorOf(auth)` em `apps/api/src/common/guards/actor.ts`.
 
 ## Perguntas em aberto
 

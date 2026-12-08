@@ -39,6 +39,7 @@ type Fixture = {
   documentId: string;
   documentVersionId: string;
   chunkId: string;
+  cliTokenId: string;
   eventId: string;
 };
 
@@ -77,6 +78,7 @@ async function seedTenant(label: string): Promise<Fixture> {
     documentId: randomUUID(),
     documentVersionId: randomUUID(),
     chunkId: randomUUID(),
+    cliTokenId: randomUUID(),
     eventId: "",
   };
   await app.begin(async (tx) => {
@@ -142,6 +144,10 @@ async function seedTenant(label: string): Promise<Fixture> {
         (id, tenant_id, document_version_id, ordinal, content, embedding, scope_type, doc_type)
       values (${f.chunkId}, ${f.tenantId}, ${f.documentVersionId}, 0, 'Nenhum sistema pode logar CPF.',
               ${`[${Array.from({ length: 1024 }, () => "0.03").join(",")}]`}::vector, 'tenant', 'compliance')`;
+    await tx`
+      insert into cli_tokens (id, tenant_id, user_id, token_hash, label, expires_at)
+      values (${f.cliTokenId}, ${f.tenantId}, ${f.userId}, sha256(${f.cliTokenId}::text::bytea), 'notebook',
+              now() + interval '90 days')`;
     const [event] = await tx`
       insert into domain_events (tenant_id, actor_type, actor_id, event_type, payload)
       values (${f.tenantId}, 'user', ${f.userId}, 'role.assigned', ${tx.json({ roleKey: "tenant_admin" })})
@@ -176,6 +182,7 @@ const BUSINESS_TABLES = [
   ["knowledge_document_versions", "documentVersionId"],
   ["knowledge_chunks", "chunkId"],
   ["ai_usage_records", "aiUsageId"],
+  ["cli_tokens", "cliTokenId"],
   ["domain_events", "eventId"],
 ] as const;
 
@@ -185,6 +192,9 @@ const APPEND_ONLY_TABLES: readonly string[] = [
   "rule_versions",
   "ai_usage_records",
 ];
+
+/** Sem DELETE para o app_user (revogar é UPDATE): só o UPDATE entra no teste genérico. */
+const NO_DELETE_TABLES: readonly string[] = ["cli_tokens"];
 
 describe("RLS em todas as tabelas de negócio", () => {
   it.each(BUSINESS_TABLES)("%s: com o tenant de Acme, só linhas de Acme", async (table, idKey) => {
@@ -210,6 +220,7 @@ describe("RLS em todas as tabelas de negócio", () => {
       const result = await asTenant(app, acme.tenantId, async (tx) => {
         const updated =
           await tx`update ${tx(table)} set tenant_id = tenant_id where id = ${globex[idKey]}`;
+        if (NO_DELETE_TABLES.includes(table)) return [updated.count, 0];
         const deleted = await tx`delete from ${tx(table)} where id = ${globex[idKey]}`;
         return [updated.count, deleted.count];
       });

@@ -18,9 +18,20 @@ Given(
       );
       await seedRulesAndFindings(world, tenant.id, tenant.people.admin!.id!);
       await seedKnowledge(world, tenant.id, tenant.people.admin!.id!);
+      await seedCliToken(world, tenant.id, tenant.people.admin!.id!);
     }
   },
 );
+
+/** Uma linha em `cli_tokens` por tenant (feature 007). */
+async function seedCliToken(world: World, tenantId: string, userId: string) {
+  await world.sql.begin(async (tx) => {
+    await tx`select set_config('app.tenant_id', ${tenantId}, true)`;
+    await tx`insert into cli_tokens (id, tenant_id, user_id, token_hash, label, expires_at)
+      values (${randomUUID()}, ${tenantId}, ${userId}, sha256(${randomUUID()}::bytea), 'notebook',
+        now() + interval '90 days')`;
+  });
+}
 
 /** Uma linha em `repositories`, `repository_profiles` e `webhook_deliveries` por tenant, para o esquema de RLS. */
 async function seedRepositoryAndDelivery(world: World, tenantId: string, projectId: string) {

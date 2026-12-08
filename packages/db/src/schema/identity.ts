@@ -225,3 +225,37 @@ export const invitations = pgTable(
     ),
   ],
 );
+
+/** bytea (hash SHA-256 do token de CLI). */
+const bytea = customType<{ data: Buffer }>({ dataType: () => "bytea" });
+
+/**
+ * Token de CLI (feature 007, ADR-0005): só o hash do token. Nunca é apagado; revogar é `revoked_at`.
+ * RLS, grants e as funções SECURITY DEFINER ficam na parte manual de migrations/0012_cli_tokens.sql.
+ */
+export const cliTokens = pgTable(
+  "cli_tokens",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    userId: uuid("user_id").notNull(),
+    tokenHash: bytea("token_hash").notNull(),
+    label: text("label").notNull(),
+    pluginVersion: text("plugin_version"),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique("cli_tokens_token_hash_key").on(t.tokenHash),
+    index("cli_tokens_tenant_id_user_id_idx").on(t.tenantId, t.userId),
+    foreignKey({
+      name: "cli_tokens_user_fk",
+      columns: [t.tenantId, t.userId],
+      foreignColumns: [users.tenantId, users.id],
+    }),
+  ],
+);

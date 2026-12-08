@@ -56,11 +56,7 @@ export class IdentityResolver {
     if (!session.organizationId) throw ApiError.noTenant();
     const tenantLookup = await this.db.resolveTenantByWorkosOrg(session.organizationId);
     if (!tenantLookup) throw ApiError.noTenant();
-    if (tenantLookup.status === "suspended") {
-      throw ApiError.forbidden(
-        "O acesso desta empresa está suspenso. Fale com o suporte do issue-pilot.",
-      );
-    }
+    if (tenantLookup.status === "suspended") throw ApiError.tenantSuspended();
 
     const { tenantId } = tenantLookup;
     const login = await this.db.findUserForLogin(tenantId, session.userId);
@@ -73,7 +69,7 @@ export class IdentityResolver {
       const user = await identityRepo.findUserById(tx, userId);
       if (!tenant || !user) throw ApiError.noTenant();
       const permissions = await effectivePermissionsOf(tx, tenant, userId);
-      return { kind: "user", tenantId, userId, tenant, user, permissions };
+      return { kind: "user", via: "session", tenantId, userId, tenant, user, permissions };
     });
   }
 }

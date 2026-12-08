@@ -18,6 +18,22 @@ export interface LoginUserLookup {
   status: "active" | "deactivated";
 }
 
+/** Token de CLI achado pelo hash: o mínimo para autenticar (o resto é lido com o tenant definido). */
+export interface CliTokenLookup {
+  id: string;
+  tenantId: string;
+  userId: string;
+  expiresAt: Date;
+  revokedAt: Date | null;
+}
+
+/** Empresa ativa em que a pessoa (id do provedor de identidade) tem usuário ativo. */
+export interface UserTenantLookup {
+  tenantId: string;
+  name: string;
+  userId: string;
+}
+
 export interface IntegrationRef {
   tenantId: string;
   integrationId: string;
@@ -55,6 +71,10 @@ export interface DbClient {
   resolveTenantByWorkosOrg(workosOrganizationId: string): Promise<TenantLookup | null>;
   /** Login: usuário do tenant pelo id do WorkOS (função SECURITY DEFINER, devolve o mínimo). */
   findUserForLogin(tenantId: string, workosUserId: string): Promise<LoginUserLookup | null>;
+  /** Autenticação do CLI: token pelo hash SHA-256 (função SECURITY DEFINER, devolve o mínimo). */
+  findCliTokenByHash(tokenHash: Buffer): Promise<CliTokenLookup | null>;
+  /** Ativação do CLI: empresas ativas da pessoa, por nome (função SECURITY DEFINER). */
+  listTenantsForWorkosUser(workosUserId: string): Promise<UserTenantLookup[]>;
   /** Worker: integrações do Jira cujo webhook vence até `before` (função SECURITY DEFINER, devolve o mínimo). */
   listJiraWebhooksDueForRefresh(before: Date): Promise<IntegrationRef[]>;
   /** Webhook do GitHub: tenant e integração não desconectada da instalação (função SECURITY DEFINER). */
@@ -127,6 +147,34 @@ export function createDbClient(url: string, options: { max?: number } = {}): DbC
       const [row] = await client<{ user_id: string; status: LoginUserLookup["status"] }[]>`
         select user_id::text, status from find_user_for_login(${tenantId}, ${workosUserId})`;
       return row ? { userId: row.user_id, status: row.status } : null;
+    },
+    findCliTokenByHash: async (tokenHash) => {
+      const [row] = await client<
+        {
+          id: string;
+          tenant_id: string;
+          user_id: string;
+          expires_at: string;
+          revoked_at: string | null;
+        }[]
+      >`
+        select id::text, tenant_id::text, user_id::text, expires_at, revoked_at
+        from find_cli_token_by_hash(${tokenHash})`;
+      return row
+        ? {
+            id: row.id,
+            tenantId: row.tenant_id,
+            userId: row.user_id,
+            // O Drizzle desliga a conversão de datas do driver: a conexão crua devolve texto.
+            expiresAt: new Date(row.expires_at),
+            revokedAt: row.revoked_at ? new Date(row.revoked_at) : null,
+          }
+        : null;
+    },
+    listTenantsForWorkosUser: async (workosUserId) => {
+      const rows = await client<{ tenant_id: string; name: string; user_id: string }[]>`
+        select tenant_id::text, name, user_id::text from list_tenants_for_workos_user(${workosUserId})`;
+      return rows.map((r) => ({ tenantId: r.tenant_id, name: r.name, userId: r.user_id }));
     },
     listJiraWebhooksDueForRefresh: async (before) => {
       const rows = await client<{ tenant_id: string; integration_id: string }[]>`

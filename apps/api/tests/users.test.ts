@@ -8,6 +8,7 @@ import {
   call,
   createTestApp,
   eventsOf,
+  issueCliToken,
   seedTenant,
   type SeededTenant,
   type TestApp,
@@ -236,5 +237,60 @@ describe("DELETE /role-assignments/{id}", () => {
       },
     );
     expect(res.status).toBe(404);
+  });
+});
+
+describe("desativar usuário revoga os tokens de CLI (feature 007)", () => {
+  it("todos os tokens da pessoa, na mesma transação, com um evento por token; os dos outros ficam", async () => {
+    const tenant = await seedTenant(t.db, {
+      name: "Initech",
+      users: {
+        admin: { roles: [{ roleKey: "tenant_admin" }] },
+        ana: { roles: [{ roleKey: "developer" }] },
+        bia: { roles: [{ roleKey: "developer" }] },
+      },
+    });
+    const anaTokens = [
+      await issueCliToken(t.baseUrl, tenant.users.ana!.token, { clientLabel: "notebook-ana" }),
+      await issueCliToken(t.baseUrl, tenant.users.ana!.token, { clientLabel: "desktop-ana" }),
+    ];
+    const biaToken = await issueCliToken(t.baseUrl, tenant.users.bia!.token);
+
+    const res = await call(t.baseUrl, "PATCH", `/users/${tenant.users.ana!.id}`, {
+      token: tenant.users.admin!.token,
+      body: { status: "deactivated" },
+    });
+    expect(res.status).toBe(200);
+
+    for (const issued of anaTokens) {
+      const blocked = await call(t.baseUrl, "GET", "/me", { token: issued.token });
+      expect(blocked.status).toBe(401);
+      expect(blocked.body).toEqual({
+        code: "TOKEN_REVOKED",
+        message: "Sua sessão foi encerrada. Rode /issue-pilot:login.",
+      });
+    }
+    expect((await call(t.baseUrl, "GET", "/me", { token: biaToken.token })).status).toBe(200);
+
+    const events = await eventsOf(t.db, tenant.id, "cli_token.revoked");
+    expect(events).toHaveLength(2);
+    expect(events.map((event) => event.payload.cliTokenId).sort()).toEqual(
+      anaTokens.map((issued) => issued.id).sort(),
+    );
+    for (const event of events) {
+      expect(event).toMatchObject({
+        actorType: "user",
+        actorId: tenant.users.admin!.id,
+        payload: { reason: "user_deactivated", userId: tenant.users.ana!.id },
+      });
+    }
+
+    const listed = await call<{ data: unknown[] }>(
+      t.baseUrl,
+      "GET",
+      `/cli/tokens?userId=${tenant.users.ana!.id}`,
+      { token: tenant.users.admin!.token },
+    );
+    expect(listed.body.data).toEqual([]);
   });
 });

@@ -117,19 +117,24 @@ variable "app_config" {
   description = "Variáveis não secretas da aplicação (.env.example). As de URL, banco, S3 e KMS são calculadas."
   type        = map(string)
   default = {
-    LOG_LEVEL                                = "info"
-    CLI_DEVICE_CODE_TTL_SECONDS              = "600"
-    CLI_TOKEN_TTL_DAYS                       = "90"
-    EMBEDDINGS_PROVIDER                      = "voyage"
-    EMBEDDINGS_MODEL                         = "voyage-3.5"
-    EMBEDDINGS_DIMENSIONS                    = "1024"
-    ANTHROPIC_MODEL                          = "claude-sonnet-5-5"
-    RULE_CONFLICT_TIMEOUT_MS                 = "15000"
-    PLUGIN_MIN_VERSION                       = "0.1.0"
-    SPEC_GENERATING_TIMEOUT_MINUTES          = "120"
-    SYNC_MAX_ATTEMPTS                        = "8"
-    RATE_LIMIT_PER_TOKEN_PER_MINUTE          = "600"
-    RATE_LIMIT_DEVICE_FLOW_PER_IP_PER_MINUTE = "10"
+    LOG_LEVEL                                       = "info"
+    CLI_DEVICE_CODE_TTL_SECONDS                     = "600"
+    CLI_DEVICE_POLL_INTERVAL_SECONDS                = "5"
+    CLI_TOKEN_TTL_DAYS                              = "90"
+    EMBEDDINGS_PROVIDER                             = "voyage"
+    EMBEDDINGS_MODEL                                = "voyage-3.5"
+    EMBEDDINGS_DIMENSIONS                           = "1024"
+    ANTHROPIC_MODEL                                 = "claude-sonnet-5-5"
+    RULE_CONFLICT_TIMEOUT_MS                        = "15000"
+    PLUGIN_MIN_VERSION                              = "0.1.0"
+    SPEC_GENERATING_TIMEOUT_MINUTES                 = "120"
+    SYNC_MAX_ATTEMPTS                               = "8"
+    RATE_LIMIT_PER_TOKEN_PER_MINUTE                 = "600"
+    RATE_LIMIT_DEVICE_FLOW_PER_IP_PER_MINUTE        = "10"
+    RATE_LIMIT_DEVICE_APPROVAL_PER_USER_PER_MINUTE  = "10"
+    KNOWLEDGE_SEARCH_RATE_LIMIT_PER_USER_PER_MINUTE = "30"
+    # A API fica atrás do ALB: o IP do cliente (limite por IP) vem do X-Forwarded-For dele.
+    TRUST_PROXY_HOPS = "1"
   }
 }
 

@@ -191,16 +191,20 @@ Token opaco do plugin/MCP server (ADR-0005). Códigos de device flow são efême
 |---|---|---|---|
 | id | uuid | sim | |
 | tenant_id | uuid | sim | FK |
-| user_id | uuid | sim | FK `users` |
-| token_hash | bytea | sim | SHA-256 do token; único |
+| user_id | uuid | sim | FK composta `(tenant_id, user_id)` → `users` |
+| token_hash | bytea | sim | SHA-256 do token (`ipcli_` + 32 bytes aleatórios); único |
 | label | text | sim | ex. hostname da máquina |
 | plugin_version | text | não | |
 | last_used_at | timestamptz | não | |
-| expires_at | timestamptz | sim | criado com +90 dias; renovado (+90 dias) a cada uso |
+| expires_at | timestamptz | sim | criado com +90 dias (`CLI_TOKEN_TTL_DAYS`); renovado (+90 dias) no uso. A renovação (`last_used_at` e `expires_at`) é gravada no máximo uma vez por hora por token |
 | revoked_at | timestamptz | não | |
 | created_at | timestamptz | sim | UTC |
 
-**Regra:** a busca por `token_hash` ocorre antes de o tenant ser conhecido; é feita por função `SECURITY DEFINER` que devolve só `(tenant_id, user_id, expires_at, revoked_at)`.
+**Índices:** `token_hash` único; `(tenant_id, user_id)`.
+**Exclusão:** nunca; revogar é preencher `revoked_at` (o papel da aplicação não tem `DELETE`). Token vencido fica na tabela.
+**Quem pode ler/escrever:** o próprio usuário lista e revoga os seus; `users.manage` lista e revoga os de qualquer usuário do tenant. Desativar o usuário revoga todos na mesma transação.
+**Regra:** a busca por `token_hash` ocorre antes de o tenant ser conhecido; é feita pela função `SECURITY DEFINER` `find_cli_token_by_hash`, que devolve só `(id, tenant_id, user_id, expires_at, revoked_at)`.
+**Regra:** a tela de ativação lista as empresas do usuário antes de o tenant ser escolhido: a função `SECURITY DEFINER` `list_tenants_for_workos_user(workos_user_id)` devolve `(tenant_id, name, user_id)` dos tenants `active` em que há `User` `active` com aquele `workos_user_id`.
 
 ### CompanyProfile (`company_profiles`)
 
@@ -654,7 +658,7 @@ Log imutável de tudo o que acontece. Alimenta a auditoria e o analytics futuro.
 | actor_type | actor_type | sim | |
 | actor_id | text | não | `users.id`, nome do agente ou do provedor |
 | on_behalf_of_user_id | uuid | não | quando `actor_type = agent`: dev que executou (header `X-Issue-Pilot-Agent`) |
-| event_type | text | sim | ex. `issue.transitioned`, `spec.version_created`, `checkpoint.approved`, `feedback.submitted`, `gate.recorded`, `override.requested`, `override.decided`, `scope_change.decided`, `tenant.settings_updated`, `rule.version_created` (com `rule_version_ids` e, em regra de projeto ou repositório, `project_id`), `rule.approved`, `rule.rejected`, `rule.archived`, `role.assigned`, `integration.connected`, `cli_token.issued`, `project.created`, `project.updated`, `project.archived`, `project.unarchived`, `repository.linked`, `repository.unlinked`, `repository.claude_md_checked` (só quando status ou seções faltando mudam), `company_profile.updated`, `project_profile.updated`, `repository_profile.updated`, `repository_profile.removed`, `issue_template.created`, `issue_template.updated`, `issue_template.deleted`, `knowledge.document_uploaded` (versão 1 e novas versões), `knowledge.document_indexed`, `knowledge.document_ingestion_failed`, `knowledge.document_archived`. Em regra sugerida pela IA, `rule.version_created` tem `actor_type = system`. Os eventos `knowledge.*` levam ids, tipo, escopo, versão, tamanho e formato; nunca o título, o nome do arquivo nem o conteúdo |
+| event_type | text | sim | ex. `issue.transitioned`, `spec.version_created`, `checkpoint.approved`, `feedback.submitted`, `gate.recorded`, `override.requested`, `override.decided`, `scope_change.decided`, `tenant.settings_updated`, `rule.version_created` (com `rule_version_ids` e, em regra de projeto ou repositório, `project_id`), `rule.approved`, `rule.rejected`, `rule.archived`, `role.assigned`, `integration.connected`, `cli_token.issued` (payload: id do token e `userId` do dono), `cli_token.revoked` (payload: id do token, `userId` do dono e `reason`: `self`, `admin` ou `user_deactivated`; um evento por token; nunca o rótulo da máquina nem o token), `project.created`, `project.updated`, `project.archived`, `project.unarchived`, `repository.linked`, `repository.unlinked`, `repository.claude_md_checked` (só quando status ou seções faltando mudam), `company_profile.updated`, `project_profile.updated`, `repository_profile.updated`, `repository_profile.removed`, `issue_template.created`, `issue_template.updated`, `issue_template.deleted`, `knowledge.document_uploaded` (versão 1 e novas versões), `knowledge.document_indexed`, `knowledge.document_ingestion_failed`, `knowledge.document_archived`. Em regra sugerida pela IA, `rule.version_created` tem `actor_type = system`. Os eventos `knowledge.*` levam ids, tipo, escopo, versão, tamanho e formato; nunca o título, o nome do arquivo nem o conteúdo |
 | from_state | issue_state | não | em transições |
 | to_state | issue_state | não | em transições |
 | spec_version | int | não | |

@@ -33,7 +33,9 @@ export const test = base.extend<{ world: World }, { db: DbClient; sql: postgres.
     { scope: "worker" },
   ],
   world: async ({ request, db, sql }, use) => {
-    await use(new World(request, db, sql));
+    const world = new World(request, db, sql);
+    await use(world);
+    await world.dispose();
   },
 });
 

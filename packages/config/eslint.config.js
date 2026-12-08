@@ -37,6 +37,14 @@ const storageAndPdfOnlyInKnowledge = {
     "O storage S3 e a extração de PDF ficam em @issue-pilot/knowledge; use as interfaces do pacote.",
 };
 
+// O MCP server roda na máquina do dev e chama a API com o token dele (constitution.md §2): nenhum pacote
+// interno além dos contratos (schemas Zod) entra no bundle do plugin.
+const mcpServerOnlyContracts = {
+  regex: "^@issue-pilot/(?!contracts$)",
+  message:
+    "apps/mcp-server só importa @issue-pilot/contracts: o plugin fala com o backend só pela API (constitution.md §2).",
+};
+
 const vendorsOutOfDomain = {
   group: [
     "@issue-pilot/db",
@@ -75,6 +83,7 @@ export default tseslint.config(
       "playwright-report/**",
       "test-results/**",
       ".features-gen/**",
+      "plugin/server/**",
       "packages/db/migrations/**",
     ],
   },
@@ -134,6 +143,22 @@ export default tseslint.config(
       "no-restricted-imports": [
         "error",
         { patterns: [aiSdkOnlyInAi, storageAndPdfOnlyInKnowledge] },
+      ],
+    },
+  },
+  {
+    files: ["apps/mcp-server/**"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            ormOnlyInDb,
+            aiSdkOnlyInAi,
+            storageAndPdfOnlyInKnowledge,
+            mcpServerOnlyContracts,
+          ],
+        },
       ],
     },
   },

@@ -133,7 +133,7 @@ Funcionalidade: Isolamento multi-tenant e controle de acesso
   Cenário: Tenant suspenso
     Dado que o Platform Admin suspendeu o tenant "Acme"
     Quando um usuário de "Acme" chama qualquer rota, inclusive GET /me
-    Então recebe 403 com code "FORBIDDEN"
+    Então recebe 403 com code "TENANT_SUSPENDED"
 
   Cenário: Slug em uso
     Dado o tenant "acme" existente
@@ -195,7 +195,7 @@ Os textos das linhas "Menu" em diante foram propostos no mockup `design/telas/us
 - 2026-12-03: autenticado no WorkOS sem tenant (organização sem tenant, ou sem `User` e sem convite pendente) → a API responde 403 com code `NO_TENANT` e a mensagem "Você ainda não foi convidado para nenhuma empresa."; o console mostra essa página.
 - 2026-12-03: o cenário "Recurso de outro tenant pelo id" usa `PATCH /users/{id}` (o contrato não tem `GET /users/{id}`).
 - 2026-12-03: sem a API de projetos (feature 003), o campo Projeto do convite e da atribuição mostra só "Tenant inteiro" na 001; a parte de UI do cenário "Convidar com papel restrito a projeto" fica pendente (`@depende-003`) e a atribuição por projeto é coberta pela API. Papel restrito a projeto aparece na lista como "· projeto" até a 003 trazer o nome.
-- 2026-12-03: usuários de tenant suspenso recebem 403 `FORBIDDEN` em todas as rotas, inclusive `GET /me`.
+- 2026-12-03: usuários de tenant suspenso recebem 403 `FORBIDDEN` em todas as rotas, inclusive `GET /me`. Alterado em 2026-12-08 pela feature 007 (decisão do Luigi no plano da 007): o código passa a ser `TENANT_SUSPENDED`, para o CLI distinguir tenant suspenso de falta de permissão; status 403 e mensagem continuam os mesmos.
 - 2026-12-03: os cenários "Desativar usuário revoga tokens de CLI" (depende da 007) e a parte do `/issue-pilot:list` de "Admin informa a conta do Jira" (depende da 010) ficam completos nos `.feature`, com tags `@depende-007`/`@depende-010`, como pendentes (fixme); na 001 é testada a parte existente (PATCH e gancho `onUserDeactivated`).
 
 ## Perguntas em aberto

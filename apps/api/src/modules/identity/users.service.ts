@@ -17,6 +17,7 @@ import {
 import { assertKeepsTenantAdmin } from "@issue-pilot/domain";
 import { uuidv7 } from "uuidv7";
 import { ApiError } from "../../common/errors/api-error.js";
+import { actorOf } from "../../common/guards/actor.js";
 import type { UserAuth } from "../../common/guards/auth.types.js";
 import { DB_CLIENT } from "../../infra/tokens.js";
 import { toRoleAssignment, toUser } from "./mappers.js";
@@ -71,7 +72,7 @@ export class UserService {
             deactivateUserId: userId,
           });
           await identityRepo.updateUser(tx, userId, { status: "deactivated" });
-          await this.hooks.userDeactivated(tx, { tenantId: auth.tenantId, userId });
+          await this.hooks.userDeactivated(tx, { tenantId: auth.tenantId, userId }, actorOf(auth));
           await event("user.deactivated");
         } else {
           await identityRepo.updateUser(tx, userId, { status: "active" });

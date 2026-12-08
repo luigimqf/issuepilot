@@ -9,6 +9,7 @@ import { OAUTH_BINDING_COOKIE } from "@issue-pilot/contracts";
 import { knowledgeRepo, projectsRepo, type DbClient } from "@issue-pilot/db";
 import type { RoleKey } from "@issue-pilot/domain";
 import { encodeFakeSessionToken, fakeOrganizationId } from "@issue-pilot/integrations";
+import { Redis } from "ioredis";
 import type postgres from "postgres";
 import { apiUrl, appUrl } from "../e2e/urls.js";
 
@@ -103,6 +104,8 @@ export class World {
   rows?: Array<Record<string, unknown>>;
   error?: unknown;
   data: Record<string, unknown> = {};
+  /** Encerramentos do cenário (ex. a sessão de CLI), rodados pelo fixture ao fim. */
+  cleanup: Array<() => Promise<void>> = [];
 
   /** Sufixo por execução: o banco de teste guarda execuções anteriores (slugs são únicos). */
   readonly runId = randomUUID().slice(0, 8);
@@ -112,6 +115,10 @@ export class World {
     readonly db: DbClient,
     readonly sql: postgres.Sql,
   ) {}
+
+  async dispose(): Promise<void> {
+    for (const close of this.cleanup.splice(0)) await close().catch(() => undefined);
+  }
 
   async call<T = Record<string, unknown>>(
     method: string,
@@ -200,8 +207,9 @@ export class World {
     label: string,
     roleKey: RoleKey,
     project?: string,
+    /** E-mail fixo do cenário (ex. "ana@acme.com"); o e-mail só precisa ser único dentro do tenant. */
+    email = `${label}@${tenant.slug}.test`,
   ): Promise<Person> {
-    const email = `${label}@${tenant.slug}.test`;
     const invited = await this.call("POST", "/invitations", {
       token: tenant.people.admin!.token,
       body: { email, roles: [{ roleKey, projectId: project ? tenant.projects[project] : null }] },
@@ -339,6 +347,85 @@ export class World {
     });
     if (res.status !== 200) throw new Error(`Busca falhou: ${JSON.stringify(res.body)}`);
     return res.body.data;
+  }
+
+  /**
+   * A mesma pessoa (mesma identidade no provedor) em outro tenant: convite com o mesmo e-mail e primeiro
+   * login na organização de lá. Devolve a pessoa com a sessão do outro tenant.
+   */
+  async addSamePerson(
+    tenant: TenantFixture,
+    label: string,
+    roleKey: RoleKey,
+    base: Person,
+  ): Promise<Person> {
+    const invited = await this.call("POST", "/invitations", {
+      token: tenant.people.admin!.token,
+      body: { email: base.email, roles: [{ roleKey, projectId: null }] },
+    });
+    if (invited.status !== 201) {
+      throw new Error(`Convite de ${base.email} falhou: ${JSON.stringify(invited.body)}`);
+    }
+    const person = await this.login({
+      email: base.email,
+      name: base.name,
+      workosUserId: base.workosUserId,
+      token: encodeFakeSessionToken({
+        userId: base.workosUserId,
+        organizationId: tenant.orgId,
+        email: base.email,
+        name: base.name,
+      }),
+    });
+    tenant.people[label] = person;
+    return person;
+  }
+
+  /** Emite um token de CLI para a pessoa pelo device flow da API (iniciar, confirmar, trocar). */
+  async issueCliToken(
+    person: Person,
+    clientLabel = "notebook-de-teste",
+  ): Promise<{ id: string; token: string }> {
+    const started = await this.call<{ deviceCode: string; userCode: string }>(
+      "POST",
+      "/cli/device-authorizations",
+      { body: { clientLabel, pluginVersion: "0.1.0" } },
+    );
+    if (started.status !== 201) {
+      throw new Error(`Início do device flow falhou: ${JSON.stringify(started.body)}`);
+    }
+    const approved = await this.call(
+      "POST",
+      `/cli/device-authorizations/${started.body.userCode}/approve`,
+      { token: person.token, body: {} },
+    );
+    if (approved.status !== 204) {
+      throw new Error(`Confirmação do código falhou: ${JSON.stringify(approved.body)}`);
+    }
+    const issued = await this.call<{ id: string; token: string }>("POST", "/cli/tokens", {
+      body: { deviceCode: started.body.deviceCode },
+    });
+    if (issued.status !== 201) {
+      throw new Error(`Troca do código falhou: ${JSON.stringify(issued.body)}`);
+    }
+    return { id: issued.body.id, token: issued.body.token };
+  }
+
+  /**
+   * Apaga do Redis as chaves de um código do device flow: é o que o fim do TTL de 10 minutos faz
+   * (chaves de `DeviceFlowService`: `cli:usercode:<código>` aponta para `cli:device:<hash>`).
+   */
+  async expireDeviceCode(userCode: string): Promise<void> {
+    const redis = new Redis(process.env.REDIS_URL || "redis://localhost:6379", {
+      maxRetriesPerRequest: 2,
+    });
+    try {
+      const deviceKey = await redis.get(`cli:usercode:${userCode}`);
+      if (!deviceKey) throw new Error(`Código ${userCode} não está no Redis.`);
+      await redis.del(`cli:usercode:${userCode}`, `cli:device:${deviceKey}`);
+    } finally {
+      redis.disconnect();
+    }
   }
 
   /** Abre o console com a sessão (fake) da pessoa. */

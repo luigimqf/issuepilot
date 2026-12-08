@@ -2,7 +2,8 @@
 import { randomUUID } from "node:crypto";
 import { expect, type Page } from "@playwright/test";
 import { eventsRepo, identityRepo } from "@issue-pilot/db";
-import { Given, pending, Then, When } from "./fixtures.js";
+import { CliSession } from "../../support/mcp-client.js";
+import { Given, pending, Then, When, type Person } from "./fixtures.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -156,9 +157,46 @@ Then("vê {string}", async ({ page }, text: string) => {
 });
 
 // Dependem dos tokens de CLI (feature 007) e do /issue-pilot:list (feature 010).
-Given("Ana com dois tokens de CLI ativos", pending("feature 007"));
-When("o Tenant Admin desativa Ana", pending("feature 007"));
-Then("os dois tokens são revogados e o próximo comando dela no CLI falha", pending("feature 007"));
+// ── Tokens de CLI (feature 007) ──
+Given("Ana com dois tokens de CLI ativos", async ({ world }) => {
+  const ana = await world.addPerson(world.meTenant!, "ana", "developer");
+  const tokens = [
+    await world.issueCliToken(ana, "notebook-ana"),
+    await world.issueCliToken(ana, "desktop-ana"),
+  ];
+  world.data.ana = ana;
+  world.data.cliTokens = tokens;
+});
+
+When("o Tenant Admin desativa Ana", async ({ world }) => {
+  const ana = world.data.ana as Person;
+  const res = await world.call("PATCH", `/users/${ana.id}`, {
+    token: world.meTenant!.people.admin!.token,
+    body: { status: "deactivated" },
+  });
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+});
+
+Then("os dois tokens são revogados e o próximo comando dela no CLI falha", async ({ world }) => {
+  const ana = world.data.ana as Person;
+  const tokens = world.data.cliTokens as Array<{ id: string; token: string }>;
+  const listed = await world.call<{ data: unknown[] }>("GET", `/cli/tokens?userId=${ana.id}`, {
+    token: world.meTenant!.people.admin!.token,
+  });
+  expect(listed.status, JSON.stringify(listed.body)).toBe(200);
+  expect(listed.body.data).toEqual([]);
+  const events = await world.db.withTenant(world.meTenant!.id, (tx) =>
+    eventsRepo.listEventsByType(tx, "cli_token.revoked"),
+  );
+  expect(events).toHaveLength(2);
+
+  for (const { token } of tokens) {
+    const cli = await CliSession.start({ token });
+    world.cleanup.push(() => cli.close());
+    const result = await cli.call("get_rules");
+    expect(result.text).toContain("Sua sessão foi encerrada. Rode /issue-pilot:login.");
+  }
+});
 Given("que o Jira não expôs o e-mail de Ana", pending("feature 010"));
 When("o Tenant Admin informa a conta Jira de Ana", pending("feature 010"));
 Then(
