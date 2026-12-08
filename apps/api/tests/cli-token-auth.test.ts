@@ -218,6 +218,15 @@ describe("token de CLI no AuthGuard", () => {
     });
   });
 
+  it("X-Issue-Pilot-Agent com a sessão do console: ignorado (o ator é o usuário)", async () => {
+    const session = await call(t.baseUrl, "GET", "/probe-auth", {
+      token: acme.users.ana!.token,
+      headers: { "X-Issue-Pilot-Agent": "spec-writer" },
+    });
+    expect(session.status).toBe(200);
+    expect(session.body).toEqual({ via: "session", cliTokenId: null, agent: null });
+  });
+
   it("o valor do token não vai para o log nem para a resposta de erro", async () => {
     const logged: string[] = [];
     for (const level of ["log", "warn", "error", "debug"] as const) {

@@ -489,7 +489,7 @@ paths:
               type: object
               required: [deviceCode]
               properties:
-                deviceCode: { type: string }
+                deviceCode: { type: string, minLength: 1, maxLength: 128 }
       responses:
         "201":
           description: Token emitido (exibido uma única vez)
@@ -1268,6 +1268,7 @@ paths:
       operationId: listRules
       x-feature: 005-regras
       parameters:
+        - $ref: "#/components/parameters/AgentHeader"
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PageSize"
         - { name: status, in: query, schema: { $ref: "#/components/schemas/RuleStatus" } }
@@ -1598,6 +1599,8 @@ paths:
         pouco tempo. Tente de novo em instantes.".
       operationId: searchKnowledge
       x-feature: 006-base-conhecimento
+      parameters:
+        - $ref: "#/components/parameters/AgentHeader"
       requestBody:
         required: true
         content:
@@ -2311,9 +2314,9 @@ components:
       in: header
       required: false
       description: |
-        Header opcional, aceito em qualquer rota autenticada: nome do agente do plugin que fez a chamada pelo
-        MCP server. O evento de auditoria grava actor_type=agent e on_behalf_of_user_id = dono do token. Valor
-        fora da lista → 400.
+        Header opcional, aceito em qualquer rota autenticada com token de CLI: nome do agente do plugin que fez a
+        chamada pelo MCP server. O evento de auditoria grava actor_type=agent e on_behalf_of_user_id = dono do
+        token. Valor fora da lista → 400. Com a sessão do console o header é ignorado (o ator é o usuário).
       schema:
         type: string
         enum:

@@ -204,7 +204,7 @@ export class RepositoriesService {
   async resolve(auth: UserAuth, remoteUrl: string): Promise<Repository> {
     const remote = parseRemoteUrl(remoteUrl);
     if (!remote) throw ApiError.validation(CLI_MESSAGES.invalidRemoteUrl);
-    const provider = PROVIDER_BY_HOST[remote.host];
+    const provider = PROVIDER_BY_HOST.get(remote.host);
     const repo = provider
       ? await this.db.withTenant(auth.tenantId, (tx) =>
           repositoriesRepo.findLinkedByFullName(tx, provider, remote.fullName),
@@ -237,9 +237,7 @@ export class RepositoriesService {
 }
 
 /** Host do remote do Git → provedor dos repositórios vinculados (só GitHub no MVP). */
-const PROVIDER_BY_HOST: Record<string, RepositoryRow["provider"] | undefined> = {
-  "github.com": "github",
-};
+const PROVIDER_BY_HOST = new Map<string, RepositoryRow["provider"]>([["github.com", "github"]]);
 
 /** Mesma regra do PermissionGuard, para rotas cujo projeto vem do recurso: sem acesso → 404; sem permissão → 403. */
 function assertProjectPermission(auth: UserAuth, projectId: string, permission: Permission) {

@@ -5,7 +5,6 @@ import { MESSAGES } from "../messages.js";
 import { agentParam, dataBlock, guarded, text, type ToolDeps } from "./shared.js";
 
 const PAGE_SIZE = 100;
-const MAX_PAGES = 20;
 
 export function registerRulesTool(server: McpServer, deps: ToolDeps): void {
   server.registerTool(
@@ -19,7 +18,8 @@ export function registerRulesTool(server: McpServer, deps: ToolDeps): void {
       guarded(deps, "read", async () => {
         const { token, repository } = await deps.session.require("read");
         const rules: Rule[] = [];
-        for (let page = 1; page <= MAX_PAGES; page += 1) {
+        // Todas as páginas, sem teto: para no total informado ou numa página vazia.
+        for (let page = 1; ; page += 1) {
           const result = await deps.api.request<{ data?: Rule[]; meta?: PageMeta }>(
             "GET",
             "/rules",
@@ -35,8 +35,9 @@ export function registerRulesTool(server: McpServer, deps: ToolDeps): void {
               },
             },
           );
-          rules.push(...(result.data ?? []));
-          if (page * PAGE_SIZE >= (result.meta?.total ?? 0)) break;
+          const data = result.data ?? [];
+          rules.push(...data);
+          if (data.length === 0 || page * PAGE_SIZE >= (result.meta?.total ?? 0)) break;
         }
         // Sem repositório vinculado não há projeto para aplicar: só as regras do tenant inteiro.
         const applicable = repository ? rules : rules.filter((rule) => rule.scopeType === "tenant");

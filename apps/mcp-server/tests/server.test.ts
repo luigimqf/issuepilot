@@ -31,6 +31,8 @@ interface Seen {
   query: URLSearchParams;
   headers: Record<string, string>;
   body: Record<string, unknown> | undefined;
+  /** Hora (relógio simulado do teste) em que a requisição chegou. */
+  at: number;
 }
 
 const json = (status: number, body: unknown) =>
@@ -97,6 +99,8 @@ async function harness(
     },
   };
   const calls: Seen[] = [];
+  // Relógio simulado: só anda com o sleep das ferramentas ou com advance().
+  let clock = Date.UTC(2026, 11, 8, 12);
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
     const headers: Record<string, string> = {};
@@ -107,6 +111,7 @@ async function harness(
       query: url.searchParams,
       headers,
       body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+      at: clock,
     };
     calls.push(seen);
     for (const route of options.routes ?? []) {
@@ -130,7 +135,9 @@ async function harness(
       options.remote === undefined ? "git@github.com:acme/payments.git" : options.remote,
     sleep: async (ms) => {
       slept.push(ms);
+      clock += ms;
     },
+    now: () => clock,
   });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
@@ -142,6 +149,9 @@ async function harness(
     calls,
     slept,
     client,
+    advance(ms: number) {
+      clock += ms;
+    },
     async call(name: string, args: Record<string, unknown> = {}) {
       const result = await client.callTool({ name, arguments: args });
       const content = (result.content ?? []) as Array<{ type: string; text?: string }>;
@@ -393,6 +403,78 @@ describe("login por device flow", () => {
     expect(h.slept).toEqual([10000]);
   });
 
+  it("entre duas chamadas de login_wait, a primeira consulta respeita o intervalo desde a anterior", async () => {
+    // Como a API: consulta antes de 5 s desde a última aceita → SLOW_DOWN.
+    let last: number | null = null;
+    let polls = 0;
+    const strict: Route = (seen) => {
+      if (seen.path !== "/cli/tokens") return undefined;
+      if (last !== null && seen.at - last < 5000) return apiError(400, "SLOW_DOWN");
+      last = seen.at;
+      polls += 1;
+      return polls < 6 ? apiError(400, "AUTHORIZATION_PENDING") : json(201, issued);
+    };
+    const h = await harness({ token: null, routes: [start, strict, session()] });
+    await h.call("login_start");
+    expect((await h.call("login_wait", { timeoutSeconds: 12 })).text).toBe(TEXT.pending);
+    expect((await h.call("login_wait", { timeoutSeconds: 12 })).text).toBe(TEXT.pending);
+    expect((await h.call("login_wait", { timeoutSeconds: 12 })).text).toContain("Conectado a Acme");
+    const at = h.calls.filter((c) => c.path === "/cli/tokens").map((c) => c.at);
+    expect(at).toHaveLength(6);
+    for (let i = 1; i < at.length; i += 1) expect(at[i]! - at[i - 1]!).toBeGreaterThanOrEqual(5000);
+  });
+
+  it("cada chamada de login_wait dura o tempo pedido, mesmo com o intervalo maior que ele", async () => {
+    const h = await harness({
+      token: null,
+      routes: [start, exchange(10, () => json(201, issued)), session()],
+    });
+    await h.call("login_start");
+    // Intervalo de 5 s e chamadas de 2 s: a chamada espera, não volta na hora.
+    expect((await h.call("login_wait", { timeoutSeconds: 2 })).text).toBe(TEXT.pending);
+    expect((await h.call("login_wait", { timeoutSeconds: 2 })).text).toBe(TEXT.pending);
+    expect(h.slept).toEqual([2000, 2000]);
+  });
+
+  it("SLOW_DOWN repetido: o intervalo cresce de 5 em 5 s até 30 s", async () => {
+    let polls = 0;
+    const slow: Route = (seen) => {
+      if (seen.path !== "/cli/tokens") return undefined;
+      polls += 1;
+      return polls <= 8 ? apiError(400, "SLOW_DOWN") : json(201, issued);
+    };
+    const h = await harness({ token: null, routes: [start, slow, session()] });
+    await h.call("login_start");
+    let output = TEXT.pending;
+    for (let i = 0; i < 20 && output === TEXT.pending; i += 1)
+      output = (await h.call("login_wait")).text;
+    expect(output).toContain("Conectado a Acme");
+    const at = h.calls.filter((c) => c.path === "/cli/tokens").map((c) => c.at);
+    const gaps = at.slice(1).map((value, i) => value - at[i]!);
+    expect(gaps).toEqual([10000, 15000, 20000, 25000, 30000, 30000, 30000, 30000]);
+  });
+
+  it("se o vínculo do repositório não puder ser conferido, o login continua concluído", async () => {
+    const failing: Route = (seen) =>
+      seen.path === "/repositories/resolve"
+        ? apiError(
+            503,
+            "SERVICE_UNAVAILABLE",
+            "Serviço indisponível no momento. Tente de novo em instantes.",
+          )
+        : undefined;
+    const h = await harness({
+      token: null,
+      routes: [start, exchange(0, () => json(201, issued)), failing, session()],
+    });
+    await h.call("login_start");
+    expect(await h.call("login_wait")).toEqual({
+      text: "Conectado a Acme como ana@acme.com.\nServiço indisponível no momento. Tente de novo em instantes.",
+      isError: false,
+    });
+    expect(h.store.value).toBe(TOKEN);
+  });
+
   it("código expirado: avisa e encerra o login", async () => {
     const h = await harness({
       token: null,
@@ -426,6 +508,34 @@ describe("login por device flow", () => {
   });
 });
 
+describe("sessão em memória", () => {
+  const noRules: Route = (seen) =>
+    seen.path === "/rules"
+      ? json(200, { data: [], meta: { page: 1, pageSize: 100, total: 0 } })
+      : undefined;
+
+  it("vínculo feito no console depois do login aparece em até 1 minuto, sem reiniciar", async () => {
+    let linked = false;
+    const resolve: Route = (seen) =>
+      seen.path === "/repositories/resolve" && !linked ? apiError(404, "NOT_FOUND") : undefined;
+    const h = await harness({ routes: [resolve, session(), noRules] });
+    const rulesQuery = () => h.calls.filter((c) => c.path === "/rules").at(-1)!.query;
+
+    await h.call("get_rules");
+    expect(rulesQuery().get("effectiveForRepositoryId")).toBeNull();
+    linked = true;
+    h.advance(30_000);
+    await h.call("get_rules");
+    expect(rulesQuery().get("effectiveForRepositoryId")).toBeNull();
+    expect(h.calls.filter((c) => c.path === "/me")).toHaveLength(1);
+
+    h.advance(31_000);
+    await h.call("get_rules");
+    expect(rulesQuery().get("effectiveForRepositoryId")).toBe(REPOSITORY);
+    expect(h.calls.filter((c) => c.path === "/me")).toHaveLength(2);
+  });
+});
+
 describe("get_rules", () => {
   const rule = (title: string, scopeType = "tenant", extra: Record<string, unknown> = {}) => ({
     id: "0190a000-0000-7000-8000-0000000000aa",
@@ -441,6 +551,31 @@ describe("get_rules", () => {
     createdAt: "2026-12-01T12:00:00.000Z",
     updatedAt: "2026-12-01T12:00:00.000Z",
     ...extra,
+  });
+
+  it("mais de 20 páginas: busca todas, sem cortar", async () => {
+    const rules: Route = (seen) => {
+      if (seen.path !== "/rules") return undefined;
+      const page = Number(seen.query.get("page"));
+      return json(200, {
+        data: [rule(`Regra da página ${page}`)],
+        meta: { page, pageSize: 100, total: 2501 },
+      });
+    };
+    const h = await harness({ routes: [session(), rules] });
+    const result = await h.call("get_rules");
+    expect(h.calls.filter((c) => c.path === "/rules")).toHaveLength(26);
+    expect(result.text).toContain("Regra da página 26");
+  });
+
+  it("página vazia encerra a busca, mesmo com o total maior", async () => {
+    const rules: Route = (seen) =>
+      seen.path === "/rules"
+        ? json(200, { data: [], meta: { page: 1, pageSize: 100, total: 500 } })
+        : undefined;
+    const h = await harness({ routes: [session(), rules] });
+    expect((await h.call("get_rules")).text).toBe("Nenhuma regra ativa.");
+    expect(h.calls.filter((c) => c.path === "/rules")).toHaveLength(1);
   });
 
   it("repositório vinculado: as regras que valem para ele, em todas as páginas, como dado delimitado", async () => {

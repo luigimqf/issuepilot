@@ -10,6 +10,7 @@ export interface ToolDeps {
   session: Session;
   clientLabel: string;
   sleep: (ms: number) => Promise<void>;
+  now: () => number;
 }
 
 export const text = (value: string, isError = false): CallToolResult => ({

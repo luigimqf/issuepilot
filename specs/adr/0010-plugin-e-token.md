@@ -29,5 +29,5 @@ A feature 007 entrega o plugin carregável por pasta local (`claude --plugin-dir
 ## Consequências
 
 - **Positivas:** nenhuma publicação, conta ou custo antes do lançamento; nenhuma dependência nativa; o MCP server continua testável dentro do monorepo.
-- **Negativas / riscos aceitos:** três caminhos de cofre para testar, e só o do sistema em que o teste roda é exercitado de verdade; no arquivo de fallback o token fica em texto, protegido só pela permissão do arquivo; o bundle precisa ser gerado antes de usar o plugin e antes de publicar no marketplace.
+- **Negativas / riscos aceitos:** o `.mcp.json` cai em `http://localhost:3000/api` quando `MCP_API_URL` não está definida (serve ao uso por pasta local); antes de publicar no marketplace, o padrão precisa ser a API de produção, vinda de `API_URL` na geração do plugin; três caminhos de cofre para testar, e só o do sistema em que o teste roda é exercitado de verdade; no arquivo de fallback o token fica em texto, protegido só pela permissão do arquivo; o bundle precisa ser gerado antes de usar o plugin e antes de publicar no marketplace.
 - **O que precisaria acontecer para revermos:** criação do pipeline de release (a opção B fica viável); um sistema em que o comando do cofre não aceite o segredo por stdin e o fallback em arquivo não seja aceitável para o cliente.

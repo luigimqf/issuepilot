@@ -24,15 +24,24 @@ export interface SessionContext {
 /** Códigos em que o token guardado não serve mais: ele sai do cofre. */
 const TOKEN_GONE = new Set(["UNAUTHORIZED", "TOKEN_REVOKED", "TOKEN_EXPIRED"]);
 
+/**
+ * Validade do que fica em memória (`/me` e o vínculo do repositório): papel trocado ou repositório vinculado
+ * no console aparece em até 1 minuto, sem reiniciar o Claude Code. A API confere as permissões em toda rota.
+ */
+export const SESSION_CACHE_MS = 60_000;
+
 export class Session {
   private token: string | null | undefined;
   private me: Me | undefined;
   private link: RepositoryLink | null | undefined;
+  /** Quando `me` e `link` foram lidos da API. */
+  private loadedAt = 0;
 
   constructor(
     private readonly api: ApiClient,
     private readonly store: TokenStore,
     private readonly origin: () => Promise<string | null>,
+    private readonly now: () => number = Date.now,
   ) {}
 
   /** Login concluído: guarda o token novo e esquece o que estava em memória. */
@@ -48,15 +57,23 @@ export class Session {
     const token = this.token;
     if (!token) throw new ToolError(MESSAGES.notLoggedIn);
 
-    try {
-      this.me ??= await this.api.request<Me>("GET", "/me", { token });
-      if (this.link === undefined) this.link = await this.resolveRepository(token);
-    } catch (error) {
-      await this.invalidate(error);
-      throw error;
+    const fresh = this.now() - this.loadedAt < SESSION_CACHE_MS;
+    let me = fresh ? this.me : undefined;
+    let repository = fresh ? this.link : undefined;
+    if (me === undefined || repository === undefined) {
+      try {
+        me = await this.api.request<Me>("GET", "/me", { token });
+        repository = await this.resolveRepository(token);
+      } catch (error) {
+        this.me = undefined;
+        this.link = undefined;
+        await this.invalidate(error);
+        throw error;
+      }
+      this.me = me;
+      this.link = repository;
+      this.loadedAt = this.now();
     }
-    const me = this.me;
-    const repository = this.link;
 
     if (kind === "pipeline") {
       const grants = me.permissions.filter((p) => p.permission === "pipeline.execute");

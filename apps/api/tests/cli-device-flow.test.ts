@@ -208,6 +208,14 @@ describe("device flow", () => {
     });
   });
 
+  it("deviceCode vazio ou maior que 128 caracteres: 400", async () => {
+    for (const deviceCode of ["", "x".repeat(129)]) {
+      const res = await exchange(t, deviceCode);
+      expect(res.status).toBe(400);
+      expect(res.body).toMatchObject({ code: "VALIDATION_ERROR" });
+    }
+  });
+
   it("com tenantId, o token fica ligado à empresa escolhida e ao usuário de lá", async () => {
     const started = await start(t);
     // Sessão de Acme, escolhendo Globex.

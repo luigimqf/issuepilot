@@ -1,7 +1,7 @@
 # Feature 007 — Login do CLI, MCP server e esqueleto do plugin
 
 - **Requisitos do PRD:** RF-011
-- **Status:** implementada; falta o roteiro manual com a WorkOS real e o Claude Code (T42)
+- **Status:** implementada; roteiro manual com a WorkOS real e o Claude Code feito em 2026-12-08 (T42)
 - **Aprovada por / em:** Luigi, 2026-12-08
 
 ## Objetivo
@@ -168,7 +168,14 @@ Funcionalidade: Login do CLI
   - cofre do token: Keychain no macOS e Secret Service no Linux (comandos montados e testados com executor simulado, não em máquina real); no Windows, arquivo cifrado pelo DPAPI do usuário (testado de verdade); sem cofre, arquivo `0600`;
   - no diálogo "Dispositivos" de Usuários e papéis, "Dispositivo revogado." aparece dentro do diálogo (com ele aberto, o resto da página fica fora da árvore de acessibilidade);
   - quem abre `/cli/ativar?code=` sem sessão volta à tela com o código depois do login (`/login?codigo=`; só o código validado viaja pelo login).
-- Limites conhecidos: tokens vencidos ficam na tabela; não há `/issue-pilot:logout`; o texto das regras servido por `get_rules` não passa por varredura de segredos; o plugin só é carregado por pasta local (`claude --plugin-dir ./plugin`) até o marketplace existir.
+- Decididas na revisão independente (2026-12-08):
+  - `login_wait` guarda entre as chamadas quando a próxima consulta pode sair (a chamada seguinte não consulta antes do `interval`); cada `SLOW_DOWN` soma 5 s ao intervalo, até 30 s; cada chamada dura o tempo pedido, nunca volta na hora;
+  - o MCP server guarda `/me` e o vínculo do repositório por 1 minuto: papel trocado ou repositório vinculado no console aparece sem reiniciar o Claude Code;
+  - se o vínculo não puder ser conferido logo depois do login, o login vale do mesmo jeito: a segunda linha mostra o motivo (o texto do erro), no lugar da linha do vínculo;
+  - `X-Issue-Pilot-Agent` só vale com token de CLI; com a sessão do console é ignorado e o ator do evento é o usuário;
+  - `deviceCode` em `POST /cli/tokens` tem de 1 a 128 caracteres;
+  - `get_rules` lê todas as páginas, sem teto.
+- Limites conhecidos: tokens vencidos ficam na tabela; não há `/issue-pilot:logout`; o texto das regras servido por `get_rules` não passa por varredura de segredos; o plugin só é carregado por pasta local (`claude --plugin-dir ./plugin`) até o marketplace existir; o `.mcp.json` usa `http://localhost:3000/api` quando `MCP_API_URL` não está definida, e o padrão precisa passar a ser a API de produção (por `API_URL` na geração do plugin, nunca o domínio fixo no código) antes de publicar no marketplace.
 
 ## Perguntas em aberto
 

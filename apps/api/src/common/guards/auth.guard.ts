@@ -71,10 +71,11 @@ export class AuthGuard implements CanActivate {
       auth = await this.resolver.resolve(session);
     }
 
-    // Chamada feita por um agente do plugin: o evento grava o agente e o dev (dono da credencial).
+    // Chamada feita por um agente do plugin (só com token de CLI): o evento grava o agente e o dev, dono da
+    // credencial. Com a sessão do console o header é ignorado: o ator é sempre o usuário.
     const agentHeader = request.headers[AGENT_HEADER];
     const agent = Array.isArray(agentHeader) ? agentHeader[0] : agentHeader;
-    if (agent !== undefined) {
+    if (agent !== undefined && auth.via === "cli") {
       if (!isAgentName(agent)) throw ApiError.validation(CLI_MESSAGES.invalidAgent);
       auth.agent = agent;
     }

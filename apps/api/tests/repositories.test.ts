@@ -680,6 +680,10 @@ describe("GET /repositories/resolve (feature 007)", () => {
       "git@github.com:acme/checkout.git",
       "git@gitlab.com:acme/payments.git",
       "https://github.com/outra/payments",
+      // Host com nome de propriedade de objeto: não pode cair no protótipo do mapa de provedores.
+      "git@constructor:acme/payments.git",
+      "git@__proto__:acme/payments.git",
+      "ssh://git@constructor/acme/payments",
     ]) {
       const res = await resolve(tenant.users.dev!.token, remote);
       expect(res.status).toBe(404);

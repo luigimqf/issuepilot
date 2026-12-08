@@ -81,7 +81,7 @@ export type DeviceApprovalInput = z.infer<typeof deviceApprovalInputSchema>;
 
 /** Corpo de POST /cli/tokens. */
 export const deviceCodeExchangeInputSchema = z.object({
-  deviceCode: z.string(),
+  deviceCode: z.string().min(1).max(128),
 });
 export type DeviceCodeExchangeInput = z.infer<typeof deviceCodeExchangeInputSchema>;
 

@@ -15,7 +15,7 @@
 | Atribuição de papel | `RoleAssignment` | Liga um usuário a um papel, no tenant inteiro ou restrito a um projeto. | — |
 | Convite | `Invitation` | Convite por e-mail para entrar no tenant com papéis definidos. | — |
 | Platform Admin | `PlatformAdmin` | Operador do Issue-Pilot. Gerencia tenants; não vê dados de negócio por padrão. | "Tenant Admin" |
-| Token de CLI | `CliToken` | Credencial do dev para o plugin/MCP server, emitida via device flow. | "Credencial de integração" |
+| Token de CLI | `CliToken` | Credencial do dev para o plugin/MCP server, emitida via device flow. No console aparece como "Dispositivo" (tela Meus dispositivos), com o rótulo da máquina. | "Credencial de integração" |
 
 ## Configuração do tenant
 

@@ -18,6 +18,8 @@ export interface ServerDeps {
   store: TokenStore;
   readOrigin: (projectDir: string) => Promise<string | null>;
   sleep: (ms: number) => Promise<void>;
+  /** Relógio em milissegundos (os testes o simulam junto com o sleep). */
+  now: () => number;
 }
 
 const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -31,11 +33,13 @@ export function createServer(overrides: Partial<ServerDeps> = {}): McpServer {
   const api = new ApiClient(config.apiUrl, overrides.fetch ?? fetch);
   const store = overrides.store ?? createTokenStore(config);
   const origin = overrides.readOrigin ?? readOrigin;
+  const now = overrides.now ?? Date.now;
   const deps: ToolDeps = {
     api,
-    session: new Session(api, store, () => origin(config.projectDir)),
+    session: new Session(api, store, () => origin(config.projectDir), now),
     clientLabel: config.clientLabel,
     sleep: overrides.sleep ?? realSleep,
+    now,
   };
 
   const server = new McpServer({ name: "issue-pilot", version: PLUGIN_VERSION });
