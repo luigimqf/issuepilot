@@ -17,6 +17,24 @@ export function readOrigin(projectDir: string): Promise<string | null> {
 }
 
 /**
+ * Raiz do repositório da pasta (`git rev-parse --show-toplevel`); nulo fora de um repositório. O Claude Code
+ * pode estar aberto numa subpasta (monorepo): o `CLAUDE.md` é sempre o da raiz.
+ */
+export function readRepositoryRoot(projectDir: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    execFile(
+      "git",
+      ["rev-parse", "--show-toplevel"],
+      { cwd: projectDir, timeout: 10_000, windowsHide: true },
+      (error, stdout) => {
+        const root = stdout.trim();
+        resolve(error || !root ? null : root);
+      },
+    );
+  });
+}
+
+/**
  * Tira usuário e senha embutidos numa URL de remote (`https://ana:token@host/...`): credencial do Git do
  * dev nunca é enviada à API. A forma `git@host:dono/repo` não leva segredo e fica como está.
  */

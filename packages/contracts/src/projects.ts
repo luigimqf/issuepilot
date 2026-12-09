@@ -12,7 +12,6 @@ export const PROJECT_MESSAGES = {
   alreadyLinked: (project: string) => `Este repositório já está vinculado ao projeto ${project}.`,
   githubNotConnected: "Conecte o GitHub para vincular repositórios.",
   repositoryNotFound: "Repositório não encontrado no GitHub.",
-  claudeMdContentNotSupported: "O envio do conteúdo do CLAUDE.md ainda não é aceito.",
 } as const;
 
 /** Chave do projeto no Jira (ex. PAG em PAG-42). */
@@ -28,14 +27,20 @@ export const claudeMdCheckSchema = z.object({
   missingSections: z.array(z.string()).optional(),
   conflictingRuleVersionIds: z.array(z.uuid()).optional(),
   checkedAt: z.iso.datetime().nullable().optional(),
+  /** Só no modo `content` (feature 008): o conteúdo enviado é igual ao validado no branch padrão. */
+  matchesValidated: z.boolean().nullable().optional(),
 });
 export type ClaudeMdCheck = z.infer<typeof claudeMdCheckSchema>;
 
-/** Corpo de POST /repositories/{id}/claude-md-check; na 003 só o modo servidor (sem corpo). */
+/** Tamanho máximo do `CLAUDE.md` enviado pelo plugin (modo `content`, feature 008; ADR-0011). */
+export const CLAUDE_MD_CONTENT_MAX = 200_000;
+
+/** Corpo de POST /repositories/{id}/claude-md-check: sem corpo, o servidor lê do GitHub; com `content`, não grava. */
 export const claudeMdCheckInputSchema = z.object({
-  content: z.string().optional(),
-  commitSha: z.string().optional(),
+  content: z.string().max(CLAUDE_MD_CONTENT_MAX).optional(),
+  commitSha: z.string().max(64).optional(),
 });
+export type ClaudeMdCheckInput = z.infer<typeof claudeMdCheckInputSchema>;
 
 export const repositorySchema = z.object({
   id: z.uuid(),

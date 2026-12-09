@@ -8,6 +8,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { FAKE_GITHUB_COMMITS, FAKE_WEBHOOK_SECRETS } from "@issue-pilot/integrations";
 import { apiUrl } from "../../e2e/urls.js";
 import { Given, Then, When, type World } from "./fixtures.js";
+import { openHealthScreen } from "./saude.steps.js";
 
 interface ProjectBody {
   id: string;
@@ -306,6 +307,8 @@ Given("que o GitHub não está conectado", async ({ world }) => {
 });
 
 When("abro {string}", async ({ world, page }, button: string) => {
+  // Feature 008: a tela Início é a Saúde da configuração.
+  if (button === "Saúde da configuração") return openHealthScreen(world, page);
   expect(button).toBe("Vincular repositório");
   await actor(world, page);
   await ensureProject(world, "Pagamentos");

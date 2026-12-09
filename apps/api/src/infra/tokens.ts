@@ -17,3 +17,5 @@ export const RULE_CONSISTENCY_QUEUE = Symbol("RULE_CONSISTENCY_QUEUE");
 export const KNOWLEDGE_SERVICES = Symbol("KNOWLEDGE_SERVICES");
 /** `KnowledgeIngestionQueue`: fila da ingestão de documentos (BullMQ; fake nos testes). */
 export const KNOWLEDGE_INGESTION_QUEUE = Symbol("KNOWLEDGE_INGESTION_QUEUE");
+/** `ClaudeMdConsistencyQueue`: fila da checagem `CLAUDE.md` × regra (feature 008; BullMQ; fake nos testes). */
+export const CLAUDE_MD_CONSISTENCY_QUEUE = Symbol("CLAUDE_MD_CONSISTENCY_QUEUE");

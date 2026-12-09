@@ -115,6 +115,7 @@ Funcionalidade: Máquina de estados e sincronização
 - Timeout: `spec_generating` sem `save_spec` por 2 h volta a `previous_state` (job do worker a cada 10 min).
 - Mudança manual de status no Jira: o worker reaplica o status mapeado.
 - Retry: 8 tentativas, espera exponencial até 1 h.
+- Deixado pronto pela 008 (2026-12-08): as checagens de saúde são uma função pura do domínio (`evaluateConfigHealth` em `packages/domain/src/config-health/`), alimentada por `loadHealthSnapshot` (`apps/api/src/modules/config-health/snapshot.ts`). O item `integrations.status_mapping` hoje só olha os estados sem status mapeado ("O mapeamento de status não cobre todos os estados da pipeline: {estados}."); o texto "Mapeamento de status desatualizado…" desta spec **não foi implementado** e entra aqui: checagem nova (ou estado novo da mesma) no catálogo do domínio, a ordem em `HEALTH_CHECK_ORDER` de `packages/contracts` (um teste de paridade quebra se divergirem) e o dado no snapshot. No `POST /webhooks/github`, o push que muda o `CLAUDE.md` já revalida o arquivo e enfileira `claude_md.consistency.check` depois do commit (ADR-0011); quem estender o endpoint mantém essa ordem.
 
 ## Perguntas em aberto
 

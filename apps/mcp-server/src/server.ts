@@ -2,8 +2,10 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ApiClient } from "./api-client.js";
 import { ConfigError, loadConfig, type McpConfig } from "./config.js";
 import { readOrigin } from "./git.js";
+import { createLocalEnvironment, type LocalEnvironment } from "./local-checks.js";
 import { Session } from "./session.js";
 import { createTokenStore, type TokenStore } from "./token-store/index.js";
+import { registerHealthTools } from "./tools/health.js";
 import { registerKnowledgeTool } from "./tools/knowledge.js";
 import { registerLoginTools } from "./tools/login.js";
 import { registerPendingTools } from "./tools/pending.js";
@@ -20,6 +22,8 @@ export interface ServerDeps {
   sleep: (ms: number) => Promise<void>;
   /** Relógio em milissegundos (os testes o simulam junto com o sleep). */
   now: () => number;
+  /** Máquina do dev: CLAUDE.md da raiz e executáveis do PATH (os testes passam um ambiente simulado). */
+  local: LocalEnvironment;
 }
 
 const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -40,12 +44,16 @@ export function createServer(overrides: Partial<ServerDeps> = {}): McpServer {
     clientLabel: config.clientLabel,
     sleep: overrides.sleep ?? realSleep,
     now,
+    pluginVersion: config.pluginVersion ?? PLUGIN_VERSION,
+    projectDir: config.projectDir,
+    local: overrides.local ?? createLocalEnvironment(),
   };
 
   const server = new McpServer({ name: "issue-pilot", version: PLUGIN_VERSION });
   registerLoginTools(server, deps);
   registerKnowledgeTool(server, deps);
   registerRulesTool(server, deps);
+  registerHealthTools(server, deps);
   registerPendingTools(server, deps);
   return server;
 }

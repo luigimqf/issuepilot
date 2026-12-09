@@ -41,6 +41,10 @@ const testEnv = {
   RATE_LIMIT_DEVICE_APPROVAL_PER_USER_PER_MINUTE: "100000",
   RATE_LIMIT_KEY_PREFIX: "e2e:",
   CLI_DEVICE_POLL_INTERVAL_SECONDS: "1",
+  // Saúde da configuração (feature 008): versão mínima do plugin fixa (o cenário "Plugin incompatível" a
+  // cita) e a checagem CLAUDE.md × regra sem a espera de 60 s.
+  PLUGIN_MIN_VERSION: "0.1.0",
+  CLAUDE_MD_CONSISTENCY_DELAY_MS: "0",
 };
 
 // Testes de aceite: os .feature de tests/acceptance viram testes do Playwright (playwright-bdd).
@@ -91,7 +95,9 @@ export default defineConfig({
           // Sem porta HTTP: o Playwright espera a linha "worker pronto" no stdout.
           command: "pnpm --filter @issue-pilot/worker start",
           wait: { stdout: /worker pronto/ },
-          env: { ...testEnv, API_URL: apiUrl },
+          // O fake de GitHub do worker é outro processo: as instalações conectadas pela API contam como
+          // instaladas, com os repositórios fixos (checagem CLAUDE.md × regra, feature 008).
+          env: { ...testEnv, API_URL: apiUrl, INTEGRATIONS_FAKE_REMOTE_INSTALLATIONS: "on" },
           reuseExistingServer: false,
         },
         {

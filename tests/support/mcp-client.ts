@@ -2,9 +2,18 @@
 // plugin faz, apontando para a API do e2e. O cofre do token é um arquivo numa pasta temporária, e o
 // "repositório local" é um repositório Git temporário com o remote `origin` pedido.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { apiUrl } from "../e2e/urls.js";
@@ -16,6 +25,39 @@ export interface CliSessionOptions {
   remote?: string;
   /** Token de CLI já guardado no cofre (dev que já fez login). */
   token?: string;
+  /** Variáveis de ambiente a mais para o MCP server (ex. a versão do plugin simulada). */
+  env?: Record<string, string>;
+  /** `PATH` do MCP server só com estas pastas (ex. só a do `git`, para um repositório "sem pnpm"). */
+  pathDirs?: string[];
+  /** Arquivos gravados na pasta do repositório local antes de o MCP server subir (nome → conteúdo). */
+  files?: Record<string, string>;
+}
+
+/** Pasta do executável do `git`: o mínimo que o MCP server precisa no `PATH` (lê o remote `origin`). */
+export function gitDir(): string {
+  const finder = process.platform === "win32" ? "where" : "which";
+  const found = execFileSync(finder, ["git"], { encoding: "utf8" }).split(/\r?\n/)[0]!.trim();
+  return dirname(found);
+}
+
+/**
+ * Pasta para o `PATH` do MCP server em que só existe o `git`: um repositório "sem pnpm", mesmo que o pnpm
+ * esteja instalado na mesma pasta do git (`/usr/bin`, `/opt/homebrew/bin`). Fora do Windows é uma pasta
+ * temporária com um link para o git. No Windows o `git.exe` de `cmd/` não funciona fora da pasta dele (acha
+ * o resto da instalação pelo próprio caminho): usa-se a pasta dele, conferindo que não tem pnpm.
+ */
+export function gitOnlyDir(): string {
+  const real = gitDir();
+  if (process.platform === "win32") {
+    const intruders = readdirSync(real).filter((file) => /^pnpm(\.|$)/i.test(file));
+    if (intruders.length > 0) {
+      throw new Error(`A pasta do git (${real}) também tem o pnpm: o cenário "sem pnpm" não vale.`);
+    }
+    return real;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "issue-pilot-git-only-"));
+  symlinkSync(join(real, "git"), join(dir, "git"));
+  return dir;
 }
 
 export interface ToolResult {
@@ -42,6 +84,9 @@ export class CliSession {
       git("init", "--quiet");
       git("remote", "add", "origin", options.remote);
     }
+    for (const [name, content] of Object.entries(options.files ?? {})) {
+      writeFileSync(join(projectDir, name), content);
+    }
     if (options.token) {
       // Formato do cofre em arquivo do MCP server (apps/mcp-server/src/token-store/file.ts).
       writeFileSync(
@@ -55,6 +100,11 @@ export class CliSession {
     for (const [key, value] of Object.entries(process.env)) {
       if (value !== undefined) env[key] = value;
     }
+    if (options.pathDirs) {
+      // No Windows a variável pode se chamar `Path`: sai a que veio do ambiente e entra uma só.
+      for (const key of Object.keys(env)) if (key.toLowerCase() === "path") delete env[key];
+      env.PATH = options.pathDirs.join(delimiter);
+    }
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [SERVER_ENTRY],
@@ -65,6 +115,7 @@ export class CliSession {
         ISSUE_PILOT_TOKEN_STORE: "file",
         ISSUE_PILOT_CONFIG_DIR: configDir,
         CLAUDE_PROJECT_DIR: projectDir,
+        ...options.env,
       },
       stderr: "pipe",
     });

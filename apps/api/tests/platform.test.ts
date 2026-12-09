@@ -113,7 +113,9 @@ describe("Platform Admin cria tenant", () => {
     expect(ids).toContain(globex.id);
     // Outros arquivos de teste criam tenants em paralelo: o total só pode crescer durante a leitura.
     expect(new Set(ids).size).toBeGreaterThanOrEqual(first.meta!.total);
-  });
+    // O banco local guarda os tenants de todas as execuções (dezenas de milhares): percorrer as páginas junto
+    // com os outros arquivos passa dos 15 s padrão. No CI o banco nasce vazio e o teste é rápido.
+  }, 60_000);
 });
 
 describe("Slug em uso", () => {

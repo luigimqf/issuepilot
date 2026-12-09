@@ -2,6 +2,7 @@
 import { agentNameSchema } from "@issue-pilot/contracts";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { ApiClient } from "../api-client.js";
+import type { LocalEnvironment } from "../local-checks.js";
 import { errorText, type ToolKind } from "../messages.js";
 import type { Session } from "../session.js";
 
@@ -11,6 +12,12 @@ export interface ToolDeps {
   clientLabel: string;
   sleep: (ms: number) => Promise<void>;
   now: () => number;
+  /** Versão do plugin enviada à API (saúde da configuração: versão mínima suportada). */
+  pluginVersion: string;
+  /** Pasta do repositório local do dev. */
+  projectDir: string;
+  /** Leitura e escrita na máquina do dev (CLAUDE.md da raiz, executáveis do PATH). */
+  local: LocalEnvironment;
 }
 
 export const text = (value: string, isError = false): CallToolResult => ({

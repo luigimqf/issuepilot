@@ -256,6 +256,128 @@ export class World {
     return { resultado, params: url.searchParams };
   }
 
+  /**
+   * Projeto pronto para a saúde da configuração (feature 008): Jira e GitHub conectados (fake), repositório
+   * do fake vinculado, perfil do projeto, uma regra ativa, templates e DoR. Cada opção tira uma parte, para
+   * o cenário que precisa dela pendente. Devolve os ids do projeto e do repositório.
+   */
+  async configureProject(
+    tenant: TenantFixture,
+    options: {
+      project?: string;
+      repository?: string;
+      /** `null` = sem perfil; chaves sobrepõem o perfil completo. */
+      profile?: Record<string, string | null> | null;
+      rule?: boolean;
+      /** Tipos com template no tenant (padrão: os quatro). */
+      templates?: string[];
+    } = {},
+  ): Promise<{ projectId: string; repositoryId: string }> {
+    const admin = tenant.people.admin!.token;
+    const ok = (result: ApiResult<unknown>, status: number, what: string) => {
+      if (result.status !== status) {
+        throw new Error(`${what} falhou (${result.status}): ${JSON.stringify(result.body)}`);
+      }
+    };
+    for (const provider of ["jira", "github"] as const) {
+      const { resultado } = await this.connectIntegration(tenant, provider);
+      if (resultado !== "conectado") throw new Error(`Conexão ${provider}: ${resultado}`);
+    }
+    const name = options.project ?? "Pagamentos";
+    const created = await this.call<{ id: string }>("POST", "/projects", {
+      token: admin,
+      body: { name },
+    });
+    ok(created, 201, "Criar projeto");
+    tenant.projects[name] = created.body.id;
+
+    const fullName = options.repository ?? "acme/payments";
+    const available = await this.call<{ data: Array<{ externalId: string; fullName: string }> }>(
+      "GET",
+      "/integrations/git/repositories",
+      { token: admin },
+    );
+    const repo = available.body.data.find((r) => r.fullName === fullName);
+    if (!repo) throw new Error(`${fullName} não está na instalação do fake.`);
+    const linked = await this.call<{ id: string }>(
+      "POST",
+      `/projects/${created.body.id}/repositories`,
+      { token: admin, body: { externalId: repo.externalId } },
+    );
+    ok(linked, 201, "Vincular repositório");
+
+    if (options.profile !== null) {
+      const profile = await this.call("PUT", `/projects/${created.body.id}/profile`, {
+        token: admin,
+        body: {
+          stack: "Node 22, TypeScript",
+          // `node` existe em qualquer máquina que roda estes testes: os comandos são "executáveis".
+          testCommand: "node --test",
+          lintCommand: "node --check index.js",
+          typecheckCommand: "node --check index.js",
+          buildCommand: "node build.js",
+          branchConvention: "feat/{issueKey}-{slug}",
+          commitConvention: "Conventional Commits",
+          prConvention: "Título no imperativo; descrição com o contexto.",
+          ...options.profile,
+        },
+      });
+      ok(profile, 200, "Salvar perfil do projeto");
+    }
+    if (options.rule !== false) {
+      const rule = await this.call("POST", "/rules", {
+        token: admin,
+        body: {
+          title: `Migrações precisam ser reversíveis ${this.runId}`,
+          description: "Toda migração de banco tem o script de reversão.",
+          category: "architecture",
+          severity: "warning",
+          scopeType: "tenant",
+          scopeId: null,
+        },
+      });
+      ok(rule, 201, "Criar regra");
+    }
+    for (const issueType of options.templates ?? ["feature", "bug", "chore", "spike"]) {
+      const template = await this.call("POST", "/issue-templates", {
+        token: admin,
+        body: {
+          issueType,
+          fields: [
+            {
+              key: "criterios_de_aceite",
+              label: "Critérios de aceite",
+              required: true,
+              help: null,
+              example: null,
+            },
+          ],
+        },
+      });
+      ok(template, 201, `Criar template ${issueType}`);
+    }
+    const dor = await this.call("PUT", "/company-profile", {
+      token: admin,
+      body: { definitionOfReady: [{ criterion: "Critérios de aceite escritos." }] },
+    });
+    ok(dor, 200, "Salvar a DoR");
+    return { projectId: created.body.id, repositoryId: linked.body.id };
+  }
+
+  /** Achados abertos de `CLAUDE.md` × regra do tenant, lidos direto do banco (feature 008). */
+  async openClaudeMdFindings(
+    tenant: TenantFixture,
+  ): Promise<Array<{ repository_id: string; explanation: string; rule_version_ids: string[] }>> {
+    return this.sql.begin(async (tx) => {
+      await tx`select set_config('app.tenant_id', ${tenant.id}, true)`;
+      return tx<Array<{ repository_id: string; explanation: string; rule_version_ids: string[] }>>`
+        select repository_id, explanation, rule_version_ids from consistency_findings
+        where kind = 'claude_md_rule' and resolved_at is null`;
+    }) as Promise<
+      Array<{ repository_id: string; explanation: string; rule_version_ids: string[] }>
+    >;
+  }
+
   /** Documento com a versão 1 na fila, para uma regra sugerida apontar (ver `seedDocumentVersion`). */
   seedDocumentVersion(tenant: TenantFixture, title?: string) {
     return seedDocumentVersion(this.db, tenant, title);

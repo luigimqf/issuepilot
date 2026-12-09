@@ -66,3 +66,37 @@ describe("catálogo da base de conhecimento: domínio = contrato (feature 006)",
     });
   });
 });
+
+describe("catálogo da saúde da configuração: domínio = contrato (feature 008)", () => {
+  it("grupos, rótulos e a ordem geral das checagens", () => {
+    expect([...domain.HEALTH_GROUPS]).toEqual([...contracts.HEALTH_GROUPS]);
+    expect(domain.HEALTH_GROUP_LABELS).toEqual(contracts.HEALTH_GROUP_LABELS);
+    expect([...domain.HEALTH_CHECK_ORDER]).toEqual([...contracts.HEALTH_CHECK_ORDER]);
+    for (const key of domain.HEALTH_CHECK_ORDER) {
+      expect(domain.healthCheckPriority(key)).toBe(contracts.healthCheckPriority(key));
+    }
+  });
+
+  it("as checagens locais do plugin são as que o servidor não calcula, com o mesmo grupo", () => {
+    const local = Object.values(contracts.LOCAL_HEALTH_CHECKS);
+    expect(local.map((check) => check.key).sort()).toEqual(
+      [...domain.LOCAL_HEALTH_CHECK_KEYS].sort(),
+    );
+    const server = domain.HEALTH_CHECK_CATALOG.map((check) => check.key as string);
+    expect([...server, ...local.map((check) => check.key)].sort()).toEqual(
+      [...domain.HEALTH_CHECK_ORDER].sort(),
+    );
+    // O catálogo do servidor segue a ordem geral.
+    const positions = server.map((key) => domain.HEALTH_CHECK_ORDER.indexOf(key as never));
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+    for (const check of local) expect(contracts.HEALTH_GROUPS).toContain(check.group);
+  });
+
+  it("seções do CLAUDE.md e os textos de bloqueio", () => {
+    expect([...domain.CLAUDE_MD_REQUIRED_SECTIONS]).toEqual([
+      ...contracts.CLAUDE_MD_REQUIRED_SECTIONS,
+    ]);
+    expect(domain.CONFIG_INCOMPLETE_MESSAGE).toBe(contracts.CONFIG_HEALTH_MESSAGES.blocking);
+    expect([...domain.ONBOARDING_WIZARD_STEPS, "done"]).toEqual([...contracts.ONBOARDING_STEPS]);
+  });
+});

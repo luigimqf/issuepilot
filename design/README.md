@@ -10,8 +10,8 @@ Console web (o dev usa só o CLI). Princípios de UX: nenhuma configuração exi
 
 | Tela | Arquivo | Requisitos | Status |
 |---|---|---|---|
-| Início / Saúde da configuração | `design/telas/saude-da-configuracao.html` | RF-012 | a fazer |
-| Onboarding guiado | `design/telas/onboarding.html` | RF-013 | a fazer |
+| Início / Saúde da configuração | `design/telas/saude-da-configuracao.html` | RF-012 | aprovado e implementado (feature 008) |
+| Onboarding guiado | `design/telas/onboarding.html` | RF-013 | aprovado e implementado (feature 008; fica no topo da tela Início) |
 | Perfil da empresa | `design/telas/perfil-da-empresa.html` | RF-007 | aprovado e implementado (feature 004) |
 | Usuários e papéis (com Configurações da pipeline) | `design/telas/usuarios-e-papeis.html` | RF-003 | aprovado e implementado (feature 001; ação "Dispositivos" na 007) |
 | Integrações | `design/telas/integracoes.html` | RF-005 | aprovado (feature 002) |

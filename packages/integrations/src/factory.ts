@@ -29,6 +29,7 @@ export interface IntegrationProviders {
 export type IntegrationsEnv = Partial<
   Record<
     | "INTEGRATIONS_PROVIDER"
+    | "INTEGRATIONS_FAKE_REMOTE_INSTALLATIONS"
     | "NODE_ENV"
     | "API_URL"
     | "JIRA_OAUTH_CLIENT_ID"
@@ -87,6 +88,7 @@ export function createIntegrationProviders(
     const fake = new FakeIntegrations({
       jiraRedirectUri: env.JIRA_OAUTH_REDIRECT_URI || `${apiUrl}/integrations/jira/oauth/callback`,
       githubRedirectUri: githubCallbackUrl(apiUrl),
+      remoteInstallations: env.INTEGRATIONS_FAKE_REMOTE_INSTALLATIONS === "on",
     });
     return {
       issueTrackerAuth: fake.issueTrackerAuth,

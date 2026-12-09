@@ -2,6 +2,9 @@ import { Queue, Worker } from "bullmq";
 import { createAiClients } from "@issue-pilot/ai";
 import { createDbClient } from "@issue-pilot/db";
 import {
+  CLAUDE_MD_CONSISTENCY_CHECK_JOB,
+  CLAUDE_MD_CONSISTENCY_JOB_OPTIONS,
+  claudeMdConsistencyJobId,
   KNOWLEDGE_INGEST_JOB,
   KNOWLEDGE_INGEST_JOB_OPTIONS,
   KNOWLEDGE_QUEUE,
@@ -13,7 +16,6 @@ import {
   RULE_CONSISTENCY_JOB_OPTIONS,
   ruleConsistencyJobId,
   RULES_QUEUE,
-  type RuleConsistencyJobData,
 } from "@issue-pilot/domain";
 import {
   createIntegrationProviders,
@@ -49,8 +51,9 @@ const prefix = process.env.QUEUE_PREFIX || "bull";
 const connection = new Redis(redisUrl, { maxRetriesPerRequest: null });
 await connection.ping();
 
-// Fila `rules`: a varredura diária reenfileira as checagens de consistência que ficaram pendentes.
-const rulesQueue = new Queue<RuleConsistencyJobData>(RULES_QUEUE, { connection, prefix });
+// Fila `rules`: a varredura diária reenfileira as checagens de consistência que ficaram pendentes, e a
+// checagem regra × regra encadeia a do `CLAUDE.md` (feature 008).
+const rulesQueue = new Queue(RULES_QUEUE, { connection, prefix });
 
 // Fila `knowledge`: o worker enfileira a sugestão de regras depois de indexar, e a varredura reenfileira o
 // que ficou parado.
@@ -76,6 +79,14 @@ const queues = createQueues({
     await rulesQueue.add(RULE_CONSISTENCY_CHECK_JOB, job, {
       ...RULE_CONSISTENCY_JOB_OPTIONS,
       jobId: ruleConsistencyJobId(job),
+    });
+  },
+  claudeMdConsistency: ai.claudeMdConsistency,
+  // Sem espera: a regra já foi conferida; o id por regra e versão barra a repetição.
+  enqueueClaudeMdConsistency: async (job) => {
+    await rulesQueue.add(CLAUDE_MD_CONSISTENCY_CHECK_JOB, job, {
+      ...CLAUDE_MD_CONSISTENCY_JOB_OPTIONS,
+      jobId: claudeMdConsistencyJobId(job),
     });
   },
   storage: knowledge.storage,

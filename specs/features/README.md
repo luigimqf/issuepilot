@@ -6,7 +6,8 @@ Fatias verticais em ordem de implementação. Todas as decisões foram fechadas 
 - **005:** concluída em 2026-12-07.
 - **006:** implementada em 2026-12-07; falta o roteiro manual com Voyage, Claude API e MinIO reais (T46).
 - **007:** implementada em 2026-12-08, com o roteiro manual (WorkOS real e Claude Code) feito no mesmo dia.
-- **008–015:** spec pronta para aprovação; `plan.md` e `tasks.md` são escritos (P4b/P4c) quando chegar a vez, já com o código real das anteriores.
+- **008:** implementada em 2026-12-08, com o roteiro manual (Claude Code, GitHub e Claude API reais) feito em 2026-12-09.
+- **009–015:** spec pronta para aprovação; `plan.md` e `tasks.md` são escritos (P4b/P4c) quando chegar a vez, já com o código real das anteriores.
 
 | # | Feature | Requisitos | Depende de | Entrega |
 |---|---|---|---|---|

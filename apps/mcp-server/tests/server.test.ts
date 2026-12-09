@@ -164,12 +164,14 @@ async function harness(
 }
 
 describe("registro das ferramentas", () => {
-  it("as dez do documento e as duas do login, com descrição e esquema de entrada", async () => {
+  it("as dez do documento, as duas do login e as duas da saúde, com descrição e esquema de entrada", async () => {
     const h = await harness();
     const { tools } = await h.client.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual([
       "add_issue_comment",
       "check_rule_conflict",
+      "create_claude_md_draft",
+      "get_config_health",
       "get_issue_context",
       "get_rules",
       "list_issues",
@@ -323,7 +325,7 @@ describe("login por device flow", () => {
     expect(h.calls[0]).toMatchObject({
       method: "POST",
       path: "/cli/device-authorizations",
-      body: { clientLabel: "notebook-ana", pluginVersion: "0.1.0" },
+      body: { clientLabel: "notebook-ana", pluginVersion: "0.2.0" },
     });
     expect(h.calls[0]!.headers).not.toHaveProperty("authorization");
   });

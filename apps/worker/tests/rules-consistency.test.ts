@@ -79,16 +79,22 @@ function createRule(t: Tenant, title: string): Promise<RuleView> {
 /** Dependências da fila `rules`; as demais (integrações) não são usadas por ela. */
 function rulesQueue(judge = new FakeRuleConsistencyJudge()) {
   const enqueued: RuleConsistencyJobData[] = [];
+  const claudeMd: unknown[] = [];
   const deps = {
     db,
     ruleConsistency: judge,
     enqueueRuleConsistency: async (job: RuleConsistencyJobData) => {
       enqueued.push(job);
     },
+    // Feature 008: a versão conferida (ou abandonada) encadeia a checagem do CLAUDE.md, coberta em
+    // claude-md-consistency.test.ts.
+    enqueueClaudeMdConsistency: async (job: unknown) => {
+      claudeMd.push(job);
+    },
   } as unknown as WorkerDeps;
   const queue = createQueues(deps).find((q) => q.name === RULES_QUEUE)!;
   const run = (name: string, data: unknown = {}) => queue.processor({ name, data } as Job);
-  return { queue, run, judge, enqueued };
+  return { queue, run, judge, enqueued, claudeMd };
 }
 
 /** Linhas de log do worker (stdout e stderr), já interpretadas. */
@@ -179,9 +185,11 @@ describe("job rules.consistency.check", () => {
     const t = await createTenant();
     await createRule(t, CPF);
     const noPii = await createRule(t, NO_PII);
-    const { run, judge } = rulesQueue();
+    const { run, judge, claudeMd } = rulesQueue();
     const logs = captureLogs();
     for (let i = 0; i < RULE_CONSISTENCY_MAX_FAILURES; i += 1) {
+      // Só a desistência (a última falha) encadeia a comparação com o CLAUDE.md.
+      expect(claudeMd).toEqual([]);
       judge.failNext(
         (input) =>
           new AiOutputError("refusal", "O modelo recusou a checagem de consistência.", [
@@ -207,6 +215,15 @@ describe("job rules.consistency.check", () => {
     );
     const records = await db.withTenant(t.tenantId, (tx) => aiUsageRepo.listAiUsage(tx));
     expect(records).toHaveLength(RULE_CONSISTENCY_MAX_FAILURES);
+
+    // Spec 008 (T44): a regra que desiste do regra × regra ainda é comparada com o CLAUDE.md, uma vez.
+    const job = { tenantId: t.tenantId, ruleId: noPii.id, version: 1 };
+    expect(claudeMd).toEqual([job]);
+    expect(await run(RULE_CONSISTENCY_CHECK_JOB, job)).toEqual({
+      status: "skipped",
+      reason: "gave_up",
+    });
+    expect(claudeMd).toEqual([job]);
 
     // A varredura não reenvia a versão no teto.
     const sweep = rulesQueue();

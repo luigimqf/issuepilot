@@ -1,0 +1,56 @@
+# CLAUDE.md
+
+<!--
+Arquivo de referência do projeto para o Issue-Pilot e para o Claude Code.
+As seis seções abaixo são obrigatórias e os títulos não podem mudar: o Issue-Pilot as reconhece pelo título.
+Preencha cada seção com o que vale de verdade neste repositório. Apague os comentários ao terminar.
+Este arquivo é lido por pessoas e por IA: seja direto, cite caminhos reais e evite texto genérico.
+Não escreva segredos (tokens, senhas, chaves) aqui.
+-->
+
+## Arquitetura e pastas
+
+<!--
+O que o sistema faz, em duas ou três frases.
+As pastas principais e o que mora em cada uma. O que pode importar o quê.
+Exemplo: "apps/api: API HTTP. packages/domain: regras de negócio, sem acesso a banco."
+-->
+
+## Padrões de código e nomenclatura
+
+<!--
+Linguagem e versão. Estilo (formatador e linter usados).
+Como nomear arquivos, classes, funções, tabelas e rotas. Idioma do código e dos textos da interface.
+Como tratar erros e o que nunca fazer (ex. logar dados pessoais).
+-->
+
+## Bibliotecas aprovadas e proibidas
+
+<!--
+Bibliotecas que o projeto usa para cada necessidade (HTTP, banco, testes, validação, datas).
+Bibliotecas proibidas e o motivo. Regra para incluir uma dependência nova.
+-->
+
+## Como rodar testes, lint e build
+
+<!--
+Pré-requisitos (versão do runtime, gerenciador de pacotes, serviços locais).
+Um comando por linha, pronto para copiar: instalar, testar, lint, typecheck, build.
+Como rodar um teste só. O que precisa estar no ar para os testes passarem.
+-->
+
+## Convenções de branch, commit e PR
+
+<!--
+Formato do nome da branch (ex. feat/PAG-42-descricao-curta).
+Formato da mensagem de commit (ex. Conventional Commits).
+O que um PR precisa ter: título, descrição, testes, tamanho máximo, quem revisa.
+-->
+
+## Exemplos de referência
+
+<!--
+Arquivos do próprio repositório que servem de modelo, com o caminho e uma linha dizendo por quê.
+Exemplo: "src/payments/refund.service.ts: serviço com transação e evento de domínio."
+Inclua ao menos um exemplo de teste.
+-->

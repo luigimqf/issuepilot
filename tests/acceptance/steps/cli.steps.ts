@@ -22,19 +22,22 @@ async function dev(world: World): Promise<Person> {
 }
 
 /** Sessão de CLI do cenário (uma só), com o token e o remote que os passos anteriores definiram. */
-async function cli(world: World): Promise<CliSession> {
+export async function cli(world: World): Promise<CliSession> {
   const existing = world.data.cli as CliSession | undefined;
   if (existing) return existing;
   const session = await CliSession.start({
     remote: world.data.remote as string | undefined,
     token: world.data.cliToken as string | undefined,
+    env: world.data.cliEnv as Record<string, string> | undefined,
+    pathDirs: world.data.cliPathDirs as string[] | undefined,
+    files: world.data.cliFiles as Record<string, string> | undefined,
   });
   world.cleanup.push(() => session.close());
   world.data.cli = session;
   return session;
 }
 
-async function run(world: World, tool: string, args: Record<string, unknown> = {}) {
+export async function run(world: World, tool: string, args: Record<string, unknown> = {}) {
   const result = await (await cli(world)).call(tool, args);
   world.data.cliOutput = result.text;
   return result.text;
@@ -79,7 +82,7 @@ async function confirmInConsole(page: Page) {
   await expect(page.getByText("Pronto! Volte ao terminal.", { exact: true })).toBeVisible();
 }
 
-async function loggedInToken(world: World): Promise<string> {
+export async function loggedInToken(world: World): Promise<string> {
   const issued = await world.issueCliToken(await dev(world));
   world.data.cliToken = issued.token;
   world.data.cliTokenId = issued.id;
@@ -92,6 +95,10 @@ async function loggedInToken(world: World): Promise<string> {
 When(/^rodo "(\/issue-pilot:[^"]*)"$/, async ({ world }, command: string) => {
   if (command === "/issue-pilot:login") {
     await startLogin(world);
+  } else if (command === "/issue-pilot:doc") {
+    // Feature 008: o dev já fez login antes de rodar o doc.
+    if (!world.data.cliToken) await loggedInToken(world);
+    await run(world, "get_config_health");
   } else if (command === "/issue-pilot:list") {
     await run(world, "list_issues");
   } else if (command.startsWith("/issue-pilot:spec")) {

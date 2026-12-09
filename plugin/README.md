@@ -34,9 +34,16 @@ O `.mcp.json` só repassa `MCP_API_URL`; as outras duas valem se estiverem no am
 
 Sem cofre disponível, o token vai para `credentials.json` na mesma pasta, com permissão só para o dono. Para encerrar a sessão, revogue o dispositivo em "Meus dispositivos" no console.
 
-## O que existe hoje (feature 007)
+## O que existe hoje (features 007 e 008)
 
 - `/issue-pilot:login`.
-- Ferramentas MCP: `login_start`, `login_wait`, `search_knowledge` e `get_rules`. As outras oito do documento (`list_issues`, `get_issue_context`, `check_rule_conflict`, `save_spec`, `add_issue_comment`, `transition_issue`, `open_pull_request`, `record_gate_result`) estão registradas e passam pela verificação comum (login, tenant ativo, permissão), mas só são implementadas nas features 010 a 014.
+- `/issue-pilot:doc`: mostra a saúde da configuração do repositório atual (o que está ok, o que falta e o próximo passo, em ordem de prioridade) e, se o repositório não tem `CLAUDE.md`, oferece gerar um rascunho a partir de `templates/CLAUDE.md.template`. O rascunho é gravado na raiz, sem commit, para o Tech Lead revisar.
+- Ferramentas MCP: `login_start`, `login_wait`, `search_knowledge`, `get_rules`, `get_config_health` e `create_claude_md_draft`. As outras oito do documento (`list_issues`, `get_issue_context`, `check_rule_conflict`, `save_spec`, `add_issue_comment`, `transition_issue`, `open_pull_request`, `record_gate_result`) estão registradas e passam pela verificação comum (login, tenant ativo, permissão), mas só são implementadas nas features 010 a 014.
+
+## O que o `/issue-pilot:doc` faz na sua máquina
+
+- Lê o `CLAUDE.md` da raiz do repositório e o envia ao Issue-Pilot só para comparar com o que foi validado no branch padrão. Nada é gravado no servidor (ADR-0011).
+- Procura no `PATH` o executável de cada comando do perfil do projeto (teste, lint, typecheck, build). Nenhum comando é executado.
+- Só grava um arquivo: o `CLAUDE.md` da raiz, quando você aceita o rascunho e o arquivo ainda não existe. Não roda `git`.
 
 A publicação num marketplace Git fica para o lançamento (ADR-0010).

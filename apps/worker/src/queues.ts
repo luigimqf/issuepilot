@@ -1,7 +1,8 @@
 import type { Processor } from "bullmq";
-import type { RuleConsistencyJudge, RuleSuggester } from "@issue-pilot/ai";
+import type { ClaudeMdRuleJudge, RuleConsistencyJudge, RuleSuggester } from "@issue-pilot/ai";
 import type { DbClient } from "@issue-pilot/db";
 import {
+  CLAUDE_MD_CONSISTENCY_CHECK_JOB,
   KNOWLEDGE_INGEST_JOB,
   KNOWLEDGE_INGESTION_SWEEP_JOB,
   KNOWLEDGE_QUEUE,
@@ -9,6 +10,7 @@ import {
   RULE_CONSISTENCY_CHECK_JOB,
   RULE_CONSISTENCY_SWEEP_JOB,
   RULES_QUEUE,
+  type ClaudeMdRuleJobData,
   type KnowledgeIngestJobData,
   type KnowledgeRulesSuggestJobData,
   type RuleConsistencyJobData,
@@ -27,6 +29,7 @@ import {
   sweepKnowledgeIngestion,
 } from "./knowledge/ingestion.js";
 import { log } from "./logger.js";
+import { processClaudeMdConsistencyCheck } from "./rules/claude-md-consistency.js";
 import { processRuleConsistencyCheck, sweepPendingRuleConsistency } from "./rules/consistency.js";
 
 export interface QueueDefinition {
@@ -49,6 +52,10 @@ export interface WorkerDeps {
   ruleConsistency: RuleConsistencyJudge;
   /** Enfileira `rules.consistency.check` na fila `rules` (usado pela varredura diária). */
   enqueueRuleConsistency: (job: RuleConsistencyJobData) => Promise<void>;
+  /** Juiz de consistência `CLAUDE.md` × regra (`@issue-pilot/ai`: Claude API ou fake; feature 008). */
+  claudeMdConsistency: ClaudeMdRuleJudge;
+  /** Enfileira `claude_md.consistency.check` para uma regra, depois da checagem regra × regra. */
+  enqueueClaudeMdConsistency: (job: ClaudeMdRuleJobData) => Promise<void>;
   /** Storage dos documentos da base de conhecimento (S3; arquivo nos testes). */
   storage: DocumentStorage;
   /** Embeddings dos trechos (`@issue-pilot/knowledge`: Voyage ou fake). */
@@ -70,7 +77,8 @@ const errorName = (error: unknown) => (error instanceof Error ? error.name : "er
 
 /**
  * Filas atendidas por este worker. Sincronização com o issue tracker e webhooks chegam com as features 009
- * e 014. A fila `rules` (feature 005) confere a consistência regra × regra; a fila `knowledge` (feature 006)
+ * e 014. A fila `rules` confere a consistência regra × regra (feature 005) e `CLAUDE.md` × regra (feature
+ * 008); a fila `knowledge` (feature 006)
  * indexa os documentos da base de conhecimento e pede as regras sugeridas.
  */
 export function createQueues(deps: WorkerDeps): QueueDefinition[] {
@@ -137,6 +145,10 @@ export function createQueues(deps: WorkerDeps): QueueDefinition[] {
       processor: async (job) => {
         if (job.name === RULE_CONSISTENCY_CHECK_JOB) {
           return processRuleConsistencyCheck(deps, job.data);
+        }
+        // CLAUDE.md × regra (feature 008): por evento, sem varredura agendada.
+        if (job.name === CLAUDE_MD_CONSISTENCY_CHECK_JOB) {
+          return processClaudeMdConsistencyCheck(deps, job.data);
         }
         if (job.name === RULE_CONSISTENCY_SWEEP_JOB) {
           const summary = await sweepPendingRuleConsistency(deps, (tenantId, error) =>

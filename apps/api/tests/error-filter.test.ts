@@ -34,4 +34,30 @@ describe("ErrorFilter", () => {
     expect(logged.join("\n")).toContain("23505");
     expect(logged.join("\n")).not.toContain("ana@acme.com");
   });
+
+  it("CONFIG_INCOMPLETE: 422 com os itens bloqueantes no corpo (feature 008)", async () => {
+    const { ApiError } = await import("../src/common/errors/api-error.js");
+    const check = {
+      key: "claude_md.present",
+      group: "claude_md" as const,
+      title: "CLAUDE.md presente",
+      status: "missing" as const,
+      blocking: true,
+      priority: 130,
+      message: "O repositório acme/legacy não tem CLAUDE.md na raiz do branch padrão.",
+      nextStep: "Crie o CLAUDE.md.",
+      resolveUrl: "https://app.test/projetos",
+      repositoryId: null,
+      repositoryFullName: "acme/legacy",
+    };
+    const h = host();
+    new ErrorFilter().catch(ApiError.configIncomplete([check]), h.host);
+    expect(h.status).toHaveBeenCalledWith(422);
+    expect(h.json).toHaveBeenCalledWith({
+      code: "CONFIG_INCOMPLETE",
+      message:
+        "Há pendências bloqueantes na configuração. Rode /issue-pilot:doc para ver como resolver.",
+      checks: [check],
+    });
+  });
 });

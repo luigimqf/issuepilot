@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { CLAUDE_MD_REQUIRED_SECTIONS } from "@issue-pilot/contracts";
 import { beforeAll, describe, expect, it } from "vitest";
 import { bundle, BUNDLE_FILE } from "../scripts/bundle.js";
 import { PLUGIN_VERSION } from "../src/version.js";
@@ -45,6 +46,38 @@ describe("manifesto e configuração do plugin", () => {
     }
   });
 
+  it("commands/doc.md usa as duas ferramentas da saúde, não roda comandos e não faz commit (feature 008)", () => {
+    const command = readFileSync(resolve(plugin, "commands/doc.md"), "utf8");
+    const frontmatter = command.match(/^---\n([\s\S]*?)\n---\n/)?.[1] ?? "";
+    expect(frontmatter).toMatch(/^description: .+$/m);
+    const body = command.slice(frontmatter.length);
+    for (const tool of ["get_config_health", "create_claude_md_draft"]) {
+      expect(frontmatter).toContain(`mcp__plugin_issue-pilot_issue-pilot__${tool}`);
+      expect(body).toContain(tool);
+    }
+    // Para preencher o template o modelo só lê o repositório: sem Bash, sem escrever por conta própria.
+    const allowed = frontmatter.match(/^allowed-tools: (.+)$/m)?.[1] ?? "";
+    expect(allowed).not.toMatch(/Bash|Write|Edit/);
+    expect(body).toContain("${CLAUDE_PLUGIN_ROOT}/templates/CLAUDE.md.template");
+    // Se o modelo não conseguir ler o template, as seis seções estão no próprio comando.
+    for (const section of CLAUDE_MD_REQUIRED_SECTIONS) expect(body).toContain(`## ${section}`);
+    expect(body).toMatch(/commit/);
+  });
+
+  it("templates/CLAUDE.md.template tem as 6 seções obrigatórias, na ordem (D11)", () => {
+    const template = readFileSync(resolve(plugin, "templates/CLAUDE.md.template"), "utf8");
+    const titles = [...template.matchAll(/^## (.+)$/gm)].map((match) => match[1]);
+    expect(titles).toEqual([...CLAUDE_MD_REQUIRED_SECTIONS]);
+  });
+
+  it("a versão do plugin é a 0.2.0 (comando doc e ferramentas da saúde)", () => {
+    expect(PLUGIN_VERSION).toBe("0.2.0");
+    const pkg = JSON.parse(
+      readFileSync(resolve(plugin, "../apps/mcp-server/package.json"), "utf8"),
+    ) as { version: string };
+    expect(pkg.version).toBe(PLUGIN_VERSION);
+  });
+
   it("as pastas do plugin existem", () => {
     for (const dir of ["commands", "agents", "skills", "templates", "hooks"]) {
       expect(existsSync(resolve(plugin, dir)), dir).toBe(true);
@@ -57,7 +90,7 @@ describe("bundle do MCP server", () => {
     await bundle();
   }, 60_000);
 
-  it("um arquivo único em plugin/server que sobe por stdio e lista as doze ferramentas", async () => {
+  it("um arquivo único em plugin/server que sobe por stdio e lista as catorze ferramentas", async () => {
     expect(BUNDLE_FILE.replaceAll("\\", "/")).toMatch(/\/plugin\/server\/main\.js$/);
     const transport = new StdioClientTransport({
       command: process.execPath,
@@ -74,7 +107,7 @@ describe("bundle do MCP server", () => {
         name: "issue-pilot",
         version: PLUGIN_VERSION,
       });
-      expect((await client.listTools()).tools).toHaveLength(12);
+      expect((await client.listTools()).tools).toHaveLength(14);
     } finally {
       await client.close();
     }

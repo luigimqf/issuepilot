@@ -1,4 +1,5 @@
 // Configuração da API a partir do ambiente (.env.example lista todas as variáveis).
+import { CLAUDE_MD_CONSISTENCY_DEFAULT_DELAY_MS, isPluginVersion } from "@issue-pilot/domain";
 import { masterKeyConfigFromEnv, type MasterKeyConfig } from "@issue-pilot/integrations";
 
 export interface AppConfig {
@@ -32,6 +33,21 @@ export interface AppConfig {
   };
   /** Proxies confiáveis à frente da API (ALB; Caddy no compose): de onde vem o IP do cliente. */
   trustProxyHops: number;
+  /**
+   * Espera do job da checagem `CLAUDE.md` × regra (`CLAUDE_MD_CONSISTENCY_DELAY_MS`): pushes seguidos viram
+   * um job só. Padrão de 60 s; 0 nos testes.
+   */
+  claudeMdConsistencyDelayMs: number;
+  /** Menor versão do plugin aceita (`PLUGIN_MIN_VERSION`, `x.y.z`); abaixo dela, a saúde bloqueia. */
+  pluginMinVersion: string;
+}
+
+function pluginMinVersion(env: NodeJS.ProcessEnv): string {
+  const value = env.PLUGIN_MIN_VERSION?.trim() || "0.1.0";
+  if (!isPluginVersion(value)) {
+    throw new Error("Variável PLUGIN_MIN_VERSION inválida: esperado o formato x.y.z.");
+  }
+  return value;
 }
 
 function intEnv(env: NodeJS.ProcessEnv, name: string, fallback: number, min = 1): number {
@@ -81,5 +97,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       keyPrefix: env.RATE_LIMIT_KEY_PREFIX || "",
     },
     trustProxyHops: intEnv(env, "TRUST_PROXY_HOPS", 0, 0),
+    claudeMdConsistencyDelayMs: intEnv(
+      env,
+      "CLAUDE_MD_CONSISTENCY_DELAY_MS",
+      CLAUDE_MD_CONSISTENCY_DEFAULT_DELAY_MS,
+      0,
+    ),
+    pluginMinVersion: pluginMinVersion(env),
   };
 }

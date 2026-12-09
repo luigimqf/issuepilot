@@ -127,6 +127,12 @@ describe("loadConfig", () => {
     ).toEqual({ provider: "aws", keyId: "alias/x", region: "us-east-1" });
     expect(() => loadConfig({ ...base, KMS_PROVIDER: "vault" })).toThrow(/KMS_PROVIDER/);
   });
+
+  it("PLUGIN_MIN_VERSION (feature 008): padrão 0.1.0; formato inválido impede a subida", () => {
+    expect(loadConfig(base).pluginMinVersion).toBe("0.1.0");
+    expect(loadConfig({ ...base, PLUGIN_MIN_VERSION: "1.2.3" }).pluginMinVersion).toBe("1.2.3");
+    expect(() => loadConfig({ ...base, PLUGIN_MIN_VERSION: "1.2" })).toThrow(/PLUGIN_MIN_VERSION/);
+  });
 });
 
 describe("vault com tenant_data_keys", () => {

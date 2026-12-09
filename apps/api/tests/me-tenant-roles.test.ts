@@ -161,6 +161,56 @@ describe("PATCH /tenant — Configurações da pipeline", () => {
   });
 });
 
+describe("PATCH /tenant — onboarding guiado (feature 008)", () => {
+  it("tenant novo não tem etapa; cada etapa concluída é gravada, com evento, até done", async () => {
+    const tenant = await seedTenant(t.db, {
+      name: "Onboarding",
+      users: {
+        admin: { roles: [{ roleKey: "tenant_admin" }] },
+        lead: { roles: [{ roleKey: "tech_lead" }] },
+      },
+    });
+    const token = tenant.users.admin!.token;
+    const before = await call(t.baseUrl, "GET", "/tenant", { token });
+    expect(tenantSchema.parse(before.body).onboardingStep).toBeNull();
+
+    for (const step of [
+      "company",
+      "integrations",
+      "users",
+      "rules_and_documents",
+      "first_project",
+      "done",
+    ]) {
+      const res = await call(t.baseUrl, "PATCH", "/tenant", {
+        token,
+        body: { onboardingStep: step },
+      });
+      expect(res.status).toBe(200);
+      expect(tenantSchema.parse(res.body).onboardingStep).toBe(step);
+    }
+    const me = await call(t.baseUrl, "GET", "/me", { token });
+    expect(meSchema.parse(me.body).tenant.onboardingStep).toBe("done");
+    const events = await eventsOf(t.db, tenant.id, "tenant.settings_updated");
+    expect(events).toHaveLength(6);
+    expect(events[0]!.payload).toMatchObject({
+      changes: { onboardingStep: { from: null, to: "company" } },
+    });
+
+    // Etapa desconhecida → 400; quem não tem users.manage não grava etapa.
+    const invalid = await call(t.baseUrl, "PATCH", "/tenant", {
+      token,
+      body: { onboardingStep: "fim" },
+    });
+    expect(invalid.status).toBe(400);
+    const lead = await call(t.baseUrl, "PATCH", "/tenant", {
+      token: tenant.users.lead!.token,
+      body: { onboardingStep: "company" },
+    });
+    expect(lead.status).toBe(403);
+  });
+});
+
 describe("GET /roles", () => {
   it("lista os 5 papéis base com nomes e permissões", async () => {
     const res = await call(t.baseUrl, "GET", "/roles", { token: acme.users.lead!.token });

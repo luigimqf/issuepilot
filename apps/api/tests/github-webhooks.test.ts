@@ -1,7 +1,7 @@
 // T17: POST /webhooks/github, recebimento mínimo da 003 (push no branch padrão revalida o CLAUDE.md).
 import { createHmac, randomUUID } from "node:crypto";
 import { repositoryListSchema, repositorySchema } from "@issue-pilot/contracts";
-import { webhookDeliveriesRepo } from "@issue-pilot/db";
+import { repositoriesRepo, webhookDeliveriesRepo } from "@issue-pilot/db";
 import {
   FAKE_GITHUB_COMMITS,
   FAKE_GITHUB_REPOSITORIES,
@@ -135,6 +135,42 @@ describe("POST /webhooks/github", () => {
     const events = await eventsOf(t.db, s.tenant.id, "repository.claude_md_checked");
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ actorType: "webhook", actorId: "github" });
+  });
+
+  it("push que muda o CLAUDE.md enfileira a checagem com as regras; a entrega repetida, não (feature 008)", async () => {
+    const s = await setup();
+    // Vínculo sem arquivo: nada na fila.
+    expect(t.claudeMdQueue.forRepository(s.repositoryId)).toEqual([]);
+    const first = await deliver(pushPayload(s));
+    expect(first.status).toBe(202);
+    expect(t.claudeMdQueue.forRepository(s.repositoryId)).toEqual([
+      { tenantId: s.tenant.id, repositoryId: s.repositoryId },
+    ]);
+    expect((await deliver(pushPayload(s), { deliveryId: first.deliveryId })).status).toBe(200);
+    expect(t.claudeMdQueue.forRepository(s.repositoryId)).toHaveLength(1);
+  });
+
+  it("CLAUDE.md que some e volta igual é comparado de novo com as regras (feature 008)", async () => {
+    const s = await setup();
+    const row = () =>
+      t.db.withTenant(s.tenant.id, (tx) => repositoriesRepo.findRepository(tx, s.repositoryId));
+    expect((await deliver(pushPayload(s))).status).toBe(202);
+    const validated = (await row())!.claudeMdContentSha256!;
+    // O worker comparou este conteúdo com as regras.
+    await t.db.withTenant(s.tenant.id, (tx) =>
+      repositoriesRepo.markClaudeMdConsistencyChecked(tx, s.repositoryId, validated),
+    );
+    // Push que apaga o arquivo: os achados são resolvidos e o conteúdo deixa de contar como comparado.
+    expect((await deliver(pushPayload(s, { after: legacy.head }))).status).toBe(202);
+    expect(await row()).toMatchObject({
+      claudeMdStatus: "missing",
+      claudeMdContentSha256: null,
+      claudeMdConsistencySha256: null,
+    });
+    // O mesmo conteúdo volta: nova checagem na fila.
+    expect((await deliver(pushPayload(s))).status).toBe(202);
+    expect((await row())!.claudeMdContentSha256).toBe(validated);
+    expect(t.claudeMdQueue.forRepository(s.repositoryId)).toHaveLength(2);
   });
 
   it("entrega repetida → 200 sem reprocessar", async () => {

@@ -35,6 +35,10 @@ export const repositories = pgTable(
       .notNull()
       .default(sql`'{}'::text[]`),
     claudeMdCheckedAt: timestamp("claude_md_checked_at", { withTimezone: true }),
+    /** SHA-256 do conteúdo validado pelo servidor (feature 008); nunca o conteúdo (ADR-0011). */
+    claudeMdContentSha256: text("claude_md_content_sha256"),
+    /** Hash do conteúdo já comparado com todas as regras efetivas (checagem `CLAUDE.md` × regra). */
+    claudeMdConsistencySha256: text("claude_md_consistency_sha256"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

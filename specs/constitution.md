@@ -65,7 +65,7 @@ packages/
 - Todo acesso a dados passa por `packages/db`; apps nunca importam o Drizzle direto.
 - Toda transição de estado passa pela máquina de estados de `packages/domain` e grava um `DomainEvent` na mesma transação.
 - Sincronização com o issue tracker é assíncrona (worker), idempotente e com retry.
-- A IA de spec e código roda no Claude Code do dev (ADR-0002); o backend fornece contexto e guarda resultados. O código-fonte do cliente não é enviado ao backend.
+- A IA de spec e código roda no Claude Code do dev (ADR-0002); o backend fornece contexto e guarda resultados. O código-fonte do cliente não é enviado ao backend. A exceção é o `CLAUDE.md`, tratado como configuração (ADR-0011): o servidor o lê do GitHub e o recebe do plugin, sem gravar o conteúdo.
 - A validação de conflito (feedback e spec) e a sugestão de regras rodam no servidor com a Claude API (ADR-0007); o veredito do servidor é a única fonte de verdade. Toda chamada de IA no servidor grava `ai_usage_records`.
 - O plugin fala com o backend só pelo MCP server; console e MCP server usam a mesma API e as mesmas permissões.
 - As checagens de saúde da configuração ficam num único serviço da API (`config-health`).

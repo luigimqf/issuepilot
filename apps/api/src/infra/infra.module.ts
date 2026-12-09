@@ -19,13 +19,16 @@ import { Redis } from "ioredis";
 import { RateLimiter } from "../common/rate-limit/rate-limiter.js";
 import { loadConfig, type AppConfig } from "../config.js";
 import {
+  BullClaudeMdConsistencyQueue,
   BullKnowledgeIngestionQueue,
   BullRuleConsistencyQueue,
+  type ClaudeMdConsistencyQueue,
   type KnowledgeIngestionQueue,
   type RuleConsistencyQueue,
 } from "./queues.js";
 import {
   APP_CONFIG,
+  CLAUDE_MD_CONSISTENCY_QUEUE,
   CREDENTIAL_VAULT,
   DB_CLIENT,
   IDENTITY_PROVIDER,
@@ -47,6 +50,7 @@ export interface InfraOverrides {
   ruleConsistencyQueue?: RuleConsistencyQueue;
   knowledge?: KnowledgeServices;
   knowledgeIngestionQueue?: KnowledgeIngestionQueue;
+  claudeMdConsistencyQueue?: ClaudeMdConsistencyQueue;
 }
 
 class InfraLifecycle implements OnApplicationShutdown {
@@ -56,12 +60,15 @@ class InfraLifecycle implements OnApplicationShutdown {
     private readonly owned: { db: boolean; redis: boolean },
     private readonly queue: RuleConsistencyQueue,
     private readonly knowledgeQueue: KnowledgeIngestionQueue,
+    private readonly claudeMdQueue: ClaudeMdConsistencyQueue,
   ) {}
 
   async onApplicationShutdown(): Promise<void> {
     if (this.queue instanceof BullRuleConsistencyQueue) await this.queue.close();
     if (this.knowledgeQueue instanceof BullKnowledgeIngestionQueue)
       await this.knowledgeQueue.close();
+    if (this.claudeMdQueue instanceof BullClaudeMdConsistencyQueue)
+      await this.claudeMdQueue.close();
     if (this.owned.db) await this.db.close();
     if (this.owned.redis) this.redis.disconnect();
   }
@@ -142,13 +149,32 @@ export class InfraModule {
             BullKnowledgeIngestionQueue.forRedis(redis, config.queuePrefix),
         },
         {
+          // Como as outras filas: com o Redis fora, a checagem do CLAUDE.md fica para o próximo push.
+          provide: CLAUDE_MD_CONSISTENCY_QUEUE,
+          inject: [APP_CONFIG, REDIS],
+          useFactory: (config: AppConfig, redis: Redis): ClaudeMdConsistencyQueue =>
+            overrides.claudeMdConsistencyQueue ??
+            BullClaudeMdConsistencyQueue.forRedis(
+              redis,
+              config.queuePrefix,
+              config.claudeMdConsistencyDelayMs,
+            ),
+        },
+        {
           provide: InfraLifecycle,
-          inject: [DB_CLIENT, REDIS, RULE_CONSISTENCY_QUEUE, KNOWLEDGE_INGESTION_QUEUE],
+          inject: [
+            DB_CLIENT,
+            REDIS,
+            RULE_CONSISTENCY_QUEUE,
+            KNOWLEDGE_INGESTION_QUEUE,
+            CLAUDE_MD_CONSISTENCY_QUEUE,
+          ],
           useFactory: (
             db: DbClient,
             redis: Redis,
             queue: RuleConsistencyQueue,
             knowledgeQueue: KnowledgeIngestionQueue,
+            claudeMdQueue: ClaudeMdConsistencyQueue,
           ) =>
             new InfraLifecycle(
               db,
@@ -156,6 +182,7 @@ export class InfraModule {
               { db: !overrides.db, redis: !overrides.redis },
               queue,
               knowledgeQueue,
+              claudeMdQueue,
             ),
         },
       ],
@@ -170,6 +197,7 @@ export class InfraModule {
         RULE_CONSISTENCY_QUEUE,
         KNOWLEDGE_SERVICES,
         KNOWLEDGE_INGESTION_QUEUE,
+        CLAUDE_MD_CONSISTENCY_QUEUE,
       ],
     };
   }

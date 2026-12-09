@@ -13,3 +13,11 @@ export {
   type RuleSuggestionOutcome,
   type RuleSuggestionSkipReason,
 } from "./suggestion.js";
+export {
+  checkRepositoryClaudeMd,
+  checkRuleAgainstClaudeMd,
+  CLAUDE_MD_CONSISTENCY_BATCH_SIZE,
+  type ClaudeMdConsistencyDeps,
+  type ClaudeMdRepositoryCheckResult,
+  type ClaudeMdRuleCheckResult,
+} from "./claude-md-consistency.js";

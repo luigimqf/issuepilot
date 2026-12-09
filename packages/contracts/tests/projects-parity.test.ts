@@ -67,6 +67,16 @@ describe("entrada de projeto", () => {
   });
 });
 
+describe("modo content do claude-md-check (feature 008)", () => {
+  it("aceita conteúdo de até 200 000 caracteres e devolve matchesValidated", () => {
+    expect(contracts.claudeMdCheckInputSchema.safeParse({ content: "x".repeat(200_000) }).success).toBe(true);
+    expect(contracts.claudeMdCheckInputSchema.safeParse({ content: "x".repeat(200_001) }).success).toBe(false);
+    expect(contracts.claudeMdCheckInputSchema.safeParse({ commitSha: "x".repeat(65) }).success).toBe(false);
+    expect(contracts.claudeMdCheckSchema.parse({ status: "valid", matchesValidated: true }).matchesValidated).toBe(true);
+    expect(contracts.claudeMdCheckSchema.parse({ status: "valid", matchesValidated: null }).matchesValidated).toBeNull();
+  });
+});
+
 describe("contrato da feature 003", () => {
   const doc = loadOpenApi();
   const operation = (path: string, method: string) => doc.paths[path]?.[method] as OpenApiOperation;

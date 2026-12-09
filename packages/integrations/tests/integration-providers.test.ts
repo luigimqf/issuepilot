@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   createIntegrationProviders,
   FAKE_GITHUB_COMMITS,
+  FAKE_GITHUB_REPOSITORIES,
   FAKE_JIRA_SECOND_SITE,
   FAKE_JIRA_SITE,
   FakeIntegrations,
@@ -213,6 +214,7 @@ describe("fake do GitHub: repositórios semeados na instalação", () => {
       "acme/legacy",
       "acme/web",
       "acme/checkout",
+      "acme/public-api",
     ]);
     const claudeMd = async (repo: string) => {
       const head = await git.getBranchHead(repo, "main");
@@ -246,7 +248,7 @@ describe("fake do GitHub: repositórios semeados na instalação", () => {
     await fake.gitAuth.verifyInstallationOwner("fake-ok", "79");
     fake.state.repositories.get("79")!.pop();
     await fake.gitAuth.verifyInstallationOwner("fake-ok", "79");
-    expect(fake.state.repositories.get("79")).toHaveLength(3);
+    expect(fake.state.repositories.get("79")).toHaveLength(FAKE_GITHUB_REPOSITORIES.length - 1);
   });
 });
 
@@ -483,6 +485,65 @@ describe("createIntegrationProviders", () => {
   it("valor desconhecido é recusado", () => {
     expect(() => createIntegrationProviders({ INTEGRATIONS_PROVIDER: "outro" })).toThrow(
       /desconhecido/,
+    );
+  });
+});
+
+describe("feature 008: repositório do conflito CLAUDE.md × regra", () => {
+  it("o fake semeia acme/public-api com CLAUDE.md válido que libera /public", async () => {
+    const { FAKE_GITHUB_REPOSITORIES, FAKE_CLAUDE_MD_PUBLIC_ROUTES } =
+      await import("../src/index.js");
+    const repo = FAKE_GITHUB_REPOSITORIES.find((r) => r.fullName === "acme/public-api");
+    expect(repo).toMatchObject({ id: "1005" });
+    expect(repo!.claudeMd).toContain(FAKE_CLAUDE_MD_PUBLIC_ROUTES);
+    expect(FAKE_CLAUDE_MD_PUBLIC_ROUTES).toBe("rotas de /public não exigem autenticação");
+    for (const section of ["Arquitetura e pastas", "Exemplos de referência"]) {
+      expect(repo!.claudeMd).toContain(`## ${section}`);
+    }
+    expect(new Set(FAKE_GITHUB_REPOSITORIES.map((r) => r.id)).size).toBe(
+      FAKE_GITHUB_REPOSITORIES.length,
+    );
+  });
+});
+
+describe("fake do GitHub em outro processo (worker do e2e, feature 008)", () => {
+  const fakeWith = (remoteInstallations: boolean) =>
+    new FakeIntegrations({
+      jiraRedirectUri: JIRA_CALLBACK,
+      githubRedirectUri: GITHUB_CALLBACK,
+      remoteInstallations,
+    });
+
+  it("por padrão, instalação que este processo não conectou é recusada", async () => {
+    const git = fakeWith(false).git.create({ installationId: "901" });
+    await expect(git.getFile("acme/payments", "CLAUDE.md", "main")).rejects.toMatchObject({
+      code: "revoked",
+    });
+  });
+
+  it("com remoteInstallations, a instalação conectada por outro processo tem os repositórios fixos", async () => {
+    const fake = fakeWith(true);
+    const git = fake.git.create({ installationId: "901" });
+    const repo = FAKE_GITHUB_REPOSITORIES.find((r) => r.fullName === "acme/public-api")!;
+    expect((await git.getFile("acme/public-api", "CLAUDE.md", repo.head))?.content).toBe(
+      repo.claudeMd,
+    );
+    expect(await git.getFile("acme/legacy", "CLAUDE.md", "main")).toBeNull();
+    // Desinstalar neste processo continua valendo.
+    fake.state.installations.get("901")!.uninstalled = true;
+    await expect(git.getBranchHead("acme/payments", "main")).rejects.toMatchObject({
+      code: "revoked",
+    });
+  });
+
+  it("createIntegrationProviders liga a opção por INTEGRATIONS_FAKE_REMOTE_INSTALLATIONS=on", async () => {
+    const { createIntegrationProviders } = await import("../src/index.js");
+    const env = { INTEGRATIONS_PROVIDER: "fake", NODE_ENV: "test" } as const;
+    const off = createIntegrationProviders(env).git.create({ installationId: "902" });
+    await expect(off.listRepositories()).rejects.toMatchObject({ code: "revoked" });
+    const on = createIntegrationProviders({ ...env, INTEGRATIONS_FAKE_REMOTE_INSTALLATIONS: "on" });
+    expect(await on.git.create({ installationId: "902" }).listRepositories()).toHaveLength(
+      FAKE_GITHUB_REPOSITORIES.length,
     );
   });
 });
