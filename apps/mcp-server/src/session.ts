@@ -14,6 +14,8 @@ export interface RepositoryLink {
   fullName: string;
   projectId: string;
   projectName: string;
+  /** Situação do `CLAUDE.md` no branch padrão, como o servidor a conhece (`missing`, `unknown`…). */
+  claudeMdStatus: Repository["claudeMd"]["status"];
 }
 
 export interface SessionContext {
@@ -132,6 +134,7 @@ export class Session {
       fullName: repository.fullName,
       projectId: repository.projectId,
       projectName: project.name,
+      claudeMdStatus: repository.claudeMd.status,
     };
   }
 }

@@ -194,6 +194,9 @@ export const CONFIG_HEALTH_MESSAGES = {
   localClaudeMdDiffers: "O CLAUDE.md desta pasta é diferente do validado no branch padrão.",
   localClaudeMdDiffersNextStep:
     "Faça o commit e o push do CLAUDE.md, ou descarte a mudança local.",
+  localClaudeMdTooLarge:
+    "O CLAUDE.md desta pasta tem mais de 200 mil caracteres e não pôde ser comparado com o validado.",
+  localClaudeMdTooLargeNextStep: "Reduza o CLAUDE.md para menos de 200 mil caracteres.",
   commandNotExecutable: (command: string, executable: string) =>
     `O comando de ${command} não pôde ser executado: ${executable} não encontrado.`,
   commandNotExecutableNextStep: (executable: string) =>

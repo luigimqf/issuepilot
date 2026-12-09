@@ -186,7 +186,7 @@ describe("GET /config-health: formas do relatório", () => {
     expect(one(r, "integrations.status_mapping").status).toBe("ok");
     expect(one(r, "rules.active").status).toBe("warning");
     expect(one(r, "issue_templates.types").message).toBe(
-      "Não há template de tarefa para: feature, bug, chore, spike.",
+      "Não há template de tarefa para: Feature, Bug, Chore, Spike.",
     );
     // Bloqueantes pendentes primeiro; depois, a prioridade.
     expect(r.checks.slice(0, 2).map((c) => c.key)).toEqual([
@@ -248,8 +248,10 @@ describe("GET /config-health: cada checagem pendente", () => {
       resolveUrl: "https://app.test/projetos",
     });
     const invalid = await report(admin(tenant), `?repositoryId=${web}`);
+    expect(invalid.blocking).toBe(true);
     expect(one(invalid, "claude_md.sections")).toMatchObject({
       status: "missing",
+      blocking: true,
       message: "CLAUDE.md incompleto em acme/web: faltam Exemplos de referência.",
     });
   });
@@ -298,7 +300,7 @@ describe("GET /config-health: cada checagem pendente", () => {
     expect(one(r, "issue_templates.types")).toMatchObject({
       status: "warning",
       blocking: false,
-      message: "Não há template de tarefa para: spike.",
+      message: "Não há template de tarefa para: Spike.",
       resolveUrl: `https://app.test/templates-de-tarefa?projeto=${projectId}`,
     });
     expect(r.blocking).toBe(false);
@@ -350,9 +352,40 @@ describe("GET /config-health: cada checagem pendente", () => {
     });
     expect(one(await report(admin(tenant)), "integrations.status_mapping")).toMatchObject({
       status: "warning",
-      message: "O mapeamento de status não cobre todos os estados da pipeline: escalated.",
+      message: "O mapeamento de status não cobre todos os estados da pipeline: Escalada.",
       resolveUrl: "https://app.test/mapeamento-de-status",
     });
+  });
+
+  it("mapeamento de status: com projeto no escopo vale o efetivo (a sobreposição do projeto conta)", async () => {
+    const { tenant, projectId, repositoryId } = await healthyTenant();
+    await t.db.withTenant(tenant.id, async (tx) => {
+      const rows = await statusMappingsRepo.listStatusMappings(tx, null);
+      const values = (row: (typeof rows)[number], id = row.id) => ({
+        id,
+        state: row.state,
+        externalStatus: row.externalStatus,
+        externalStatusName: row.externalStatusName,
+        labels: row.labels,
+      });
+      const escalated = rows.find((row) => row.state === "escalated")!;
+      // O padrão do tenant fica sem "Escalada"; o projeto mapeia esse estado na sobreposição dele.
+      await statusMappingsRepo.replaceStatusMappings(
+        tx,
+        { tenantId: tenant.id, projectId: null },
+        rows.filter((row) => row.state !== "escalated").map((row) => values(row)),
+      );
+      await statusMappingsRepo.replaceStatusMappings(tx, { tenantId: tenant.id, projectId }, [
+        values(escalated, uuidv7()),
+      ]);
+    });
+    const token = admin(tenant);
+    expect(one(await report(token), "integrations.status_mapping").status).toBe("warning");
+    for (const query of [`?projectId=${projectId}`, `?repositoryId=${repositoryId}`]) {
+      expect(one(await report(token, query), "integrations.status_mapping").status, query).toBe(
+        "ok",
+      );
+    }
   });
 
   it("regras em conflito, CLAUDE.md em conflito com regra e documento com falha", async () => {
@@ -483,6 +516,13 @@ describe("GET /config-health: permissão (P2) e erros", () => {
     expect(both.status).toBe(400);
     expect(both.body).toMatchObject({ code: "VALIDATION_ERROR" });
     expect((await health(token, "?repositoryId=nao-e-uuid")).status).toBe(400);
+    expect((await health(token, "?projectId=nao-e-uuid")).status).toBe(400);
+    const longVersion = await health(
+      token,
+      `?repositoryId=${repositoryId}&pluginVersion=${"1".repeat(33)}`,
+    );
+    expect(longVersion.status).toBe(400);
+    expect(longVersion.body).toMatchObject({ code: "VALIDATION_ERROR" });
     expect((await health(token, `?repositoryId=${uuidv7()}`)).status).toBe(404);
     expect((await health(token, `?projectId=${uuidv7()}`)).status).toBe(404);
     expect((await health(token, `?repositoryId=${other.repositoryId}`)).status).toBe(404);
@@ -508,7 +548,12 @@ describe("GET /config-health: versão do plugin", () => {
     });
     expect(one(await withVersion("0.5.0"), "plugin.version").status).toBe("ok");
     expect(one(await withVersion("1.0.0"), "plugin.version").status).toBe("ok");
+    // Spec 008 (T46): só `x.y.z` é aceito; pré-lançamento e texto livre contam como incompatíveis.
     expect(one(await withVersion("beta"), "plugin.version").status).toBe("missing");
+    expect(one(await withVersion("1.0.0-beta"), "plugin.version")).toMatchObject({
+      status: "missing",
+      blocking: true,
+    });
   });
 });
 

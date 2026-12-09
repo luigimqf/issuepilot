@@ -4,6 +4,7 @@
 // grava é o `CLAUDE.md` da raiz.
 import { open, readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { readRepositoryRoot } from "./git.js";
 
 /** Nome do arquivo de referência do projeto, na raiz do repositório. */
 export const CLAUDE_MD_FILE = "CLAUDE.md";
@@ -110,13 +111,17 @@ export async function findExecutable(
 
 /** O que as ferramentas usam da máquina do dev (os testes injetam um ambiente simulado). */
 export interface LocalEnvironment {
-  /** `CLAUDE.md` da raiz da pasta; nulo se não existe; `too_large` acima do limite. */
-  readClaudeMd(projectDir: string): Promise<string | null | "too_large">;
-  /** O executável existe no PATH (ou no caminho, relativo à pasta)? Nada é executado. */
-  findExecutable(name: string, projectDir: string): Promise<boolean>;
-  isGitRepository(projectDir: string): Promise<boolean>;
+  /**
+   * Raiz do repositório Git da pasta aberta (que pode ser uma subpasta); nulo fora de um repositório. As
+   * outras funções recebem essa raiz.
+   */
+  repositoryRoot(projectDir: string): Promise<string | null>;
+  /** `CLAUDE.md` da raiz; nulo se não existe; `too_large` acima do limite. */
+  readClaudeMd(root: string): Promise<string | null | "too_large">;
+  /** O executável existe no PATH (ou no caminho, relativo à raiz)? Nada é executado. */
+  findExecutable(name: string, root: string): Promise<boolean>;
   /** Grava o `CLAUDE.md` na raiz só se ele não existir; nunca sobrescreve. */
-  writeClaudeMdDraft(projectDir: string, content: string): Promise<"created" | "exists">;
+  writeClaudeMdDraft(root: string, content: string): Promise<"created" | "exists">;
 }
 
 const isFile = async (file: string) => {
@@ -145,15 +150,7 @@ export function createLocalEnvironment(
     },
     findExecutable: (name, projectDir) =>
       findExecutable(name, { platform, env, projectDir, isFile }),
-    async isGitRepository(projectDir) {
-      try {
-        // Pasta `.git`, ou arquivo `.git` (worktree).
-        await stat(path.join(projectDir, ".git"));
-        return true;
-      } catch {
-        return false;
-      }
-    },
+    repositoryRoot: readRepositoryRoot,
     async writeClaudeMdDraft(projectDir, content) {
       let handle;
       try {

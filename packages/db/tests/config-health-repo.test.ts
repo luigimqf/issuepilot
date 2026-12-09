@@ -245,6 +245,20 @@ describe("hashes do CLAUDE.md no repositório", () => {
     expect((await check(t, a, null))?.claudeMdContentSha256).toBeNull();
   });
 
+  it("arquivo que some apaga também o hash comparado; conteúdo novo não mexe nele", async () => {
+    const t = await createTenant();
+    const pag = await project(t, "Pagamentos");
+    const a = await repository(t, pag, "acme/payments");
+    await check(t, a, "h1");
+    await client.withTenant(t.tenantId, (tx) =>
+      repositoriesRepo.markClaudeMdConsistencyChecked(tx, a, "h1"),
+    );
+    // Conteúdo novo: o comparado continua o antigo (o worker decide pela diferença).
+    expect((await check(t, a, "h2"))?.claudeMdConsistencySha256).toBe("h1");
+    // Sem arquivo: o mesmo conteúdo, se voltar, precisa ser comparado de novo.
+    expect((await check(t, a, null))?.claudeMdConsistencySha256).toBeNull();
+  });
+
   it("marca o conteúdo comparado só se o hash ainda é o mesmo", async () => {
     const t = await createTenant();
     const pag = await project(t, "Pagamentos");
@@ -275,6 +289,44 @@ describe("hashes do CLAUDE.md no repositório", () => {
       repositoriesRepo.listComparedWithContent(tx, "h1", a),
     );
     expect(same.map((r) => r.id)).toEqual([b]);
+  });
+
+  it("isolamento: repositório gêmeo de outro tenant (mesmo nome, mesmo conteúdo) nunca aparece", async () => {
+    // O hash vem do conteúdo: dois tenants com o mesmo CLAUDE.md têm o mesmo hash de verdade.
+    const sha = `sha-${randomUUID()}`;
+    const mine = await createTenant();
+    const other = await createTenant();
+    const [a, twin, foreign] = await Promise.all([
+      project(mine, "Pagamentos").then((id) => repository(mine, id, "acme/payments")),
+      project(mine, "Checkout").then((id) => repository(mine, id, "acme/checkout")),
+      project(other, "Pagamentos").then((id) => repository(other, id, "acme/payments")),
+    ]);
+    await check(mine, a, sha);
+    for (const [t, id] of [
+      [mine, twin],
+      [other, foreign],
+    ] as const) {
+      await check(t, id, sha);
+      await client.withTenant(t.tenantId, (tx) =>
+        repositoriesRepo.markClaudeMdConsistencyChecked(tx, id, sha),
+      );
+      // Cada gêmeo tem um achado próprio: é dele que a cópia sairia.
+      await claudeMdFinding(t, id, (await rule(t, "R")).currentVersionId);
+    }
+
+    const twins = await client.withTenant(mine.tenantId, (tx) =>
+      repositoriesRepo.listComparedWithContent(tx, sha, a),
+    );
+    expect(twins.map((r) => r.id)).toEqual([twin]);
+    // Os achados que a cópia lê são só os do gêmeo do próprio tenant, mesmo pedindo o id do outro.
+    const findings = await open(mine, [twin, foreign]);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]!.repositoryId).toBe(twin);
+    // Do outro lado, o mesmo: só o dele.
+    const theirs = await client.withTenant(other.tenantId, (tx) =>
+      repositoriesRepo.listComparedWithContent(tx, sha, randomUUID()),
+    );
+    expect(theirs.map((r) => r.id)).toEqual([foreign]);
   });
 
   it("lista os repositórios de vários projetos e os do escopo de uma regra", async () => {

@@ -50,8 +50,10 @@ export async function loadHealthSnapshot(
   const repositoryIds = repositories.map((repo) => repo.id);
 
   const integrations = await integrationsRepo.listIntegrations(tx);
+  // Mapeamento efetivo: com projeto no escopo, a sobreposição dele conta junto com o padrão do tenant
+  // (um estado está coberto se tem linha num dos dois); sem projeto, só o padrão.
   const mapped = new Set(
-    (await statusMappingsRepo.listStatusMappings(tx, null)).map((m) => m.state),
+    (await statusMappingsRepo.listStatusMappings(tx, projectId)).map((m) => m.state),
   );
 
   // Regras ativas que valem no escopo: as do tenant e, com projeto, as dele e as dos repositórios do relatório.

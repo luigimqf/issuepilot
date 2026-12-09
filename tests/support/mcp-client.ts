@@ -2,7 +2,16 @@
 // plugin faz, apontando para a API do e2e. O cofre do token é um arquivo numa pasta temporária, e o
 // "repositório local" é um repositório Git temporário com o remote `origin` pedido.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -29,6 +38,26 @@ export function gitDir(): string {
   const finder = process.platform === "win32" ? "where" : "which";
   const found = execFileSync(finder, ["git"], { encoding: "utf8" }).split(/\r?\n/)[0]!.trim();
   return dirname(found);
+}
+
+/**
+ * Pasta para o `PATH` do MCP server em que só existe o `git`: um repositório "sem pnpm", mesmo que o pnpm
+ * esteja instalado na mesma pasta do git (`/usr/bin`, `/opt/homebrew/bin`). Fora do Windows é uma pasta
+ * temporária com um link para o git. No Windows o `git.exe` de `cmd/` não funciona fora da pasta dele (acha
+ * o resto da instalação pelo próprio caminho): usa-se a pasta dele, conferindo que não tem pnpm.
+ */
+export function gitOnlyDir(): string {
+  const real = gitDir();
+  if (process.platform === "win32") {
+    const intruders = readdirSync(real).filter((file) => /^pnpm(\.|$)/i.test(file));
+    if (intruders.length > 0) {
+      throw new Error(`A pasta do git (${real}) também tem o pnpm: o cenário "sem pnpm" não vale.`);
+    }
+    return real;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "issue-pilot-git-only-"));
+  symlinkSync(join(real, "git"), join(dir, "git"));
+  return dir;
 }
 
 export interface ToolResult {

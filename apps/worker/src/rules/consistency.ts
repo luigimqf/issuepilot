@@ -45,7 +45,8 @@ export interface RuleConsistencyCheckDeps {
   ruleConsistency: RuleConsistencyJudge;
   /**
    * Enfileira `claude_md.consistency.check` para a regra (feature 008): a versão conferida aqui também é
-   * comparada com o `CLAUDE.md` dos repositórios em que a regra vale.
+   * comparada com o `CLAUDE.md` dos repositórios em que a regra vale. Vale também para a versão que desiste do
+   * regra × regra (teto de respostas inutilizáveis): as duas comparações são independentes.
    */
   enqueueClaudeMdConsistency: (job: ClaudeMdRuleJobData) => Promise<void>;
 }
@@ -56,16 +57,20 @@ export async function processRuleConsistencyCheck(
   data: unknown,
 ): Promise<RuleConsistencyResult> {
   const job = parseJob(data);
+  // Versão que chegou ao teto de falhas nesta tentativa (acontece uma vez por versão).
+  let gaveUpVersion: number | null = null;
   try {
     const result = await checkRuleConsistency(
       {
         db: deps.db,
         judge: deps.ruleConsistency,
-        onGaveUp: (info) =>
+        onGaveUp: (info) => {
+          gaveUpVersion = info.version;
           log("warn", "checagem de consistência suspensa: respostas do modelo inutilizáveis", {
             ...info,
             maxFailures: RULE_CONSISTENCY_MAX_FAILURES,
-          }),
+          });
+        },
       },
       { tenantId: job.tenantId, ruleId: job.ruleId },
     );
@@ -82,6 +87,8 @@ export async function processRuleConsistencyCheck(
       ruleId: job.ruleId,
       error: errorName(error),
     });
+    // O regra × regra não será mais tentado para esta versão: a comparação com o `CLAUDE.md` não espera por ele.
+    if (gaveUpVersion !== null) await enqueueClaudeMdCheck(deps, job, gaveUpVersion);
     throw error;
   }
 }

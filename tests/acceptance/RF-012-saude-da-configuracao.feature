@@ -75,4 +75,4 @@ Funcionalidade: Saúde da configuração
   Cenário: Tipo sem template
     Dado que não existe template para "spike"
     Quando a Saúde da configuração roda
-    Então o item "Templates de tarefa" aparece como "aviso" citando "spike"
+    Então o item "Templates de tarefa" aparece como "aviso" citando "Spike"

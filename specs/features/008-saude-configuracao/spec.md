@@ -136,6 +136,7 @@ Cada item tem um título (mostrado também quando está ok), a mensagem quando e
 | `claude_md.sections` | Seções do CLAUDE.md | CLAUDE.md incompleto em {repositório}: faltam {seções}. | Acrescente as seções que faltam e faça o push no branch padrão. |
 | `claude_md.rule_conflicts` | CLAUDE.md e regras | O CLAUDE.md de {repositório} conflita com a regra "{título}" (versão {n}): {explicação} | Ajuste o CLAUDE.md ou a regra, em Regras. |
 | `claude_md.local_matches` (só no plugin) | CLAUDE.md local | O CLAUDE.md desta pasta é diferente do validado no branch padrão. | Faça o commit e o push do CLAUDE.md, ou descarte a mudança local. |
+| `claude_md.local_matches` (arquivo grande demais; aprovado por Luigi em 2026-12-09) | CLAUDE.md local | O CLAUDE.md desta pasta tem mais de 200 mil caracteres e não pôde ser comparado com o validado. | Reduza o CLAUDE.md para menos de 200 mil caracteres. |
 | `project_profile.test_command` | Comando de teste | O perfil de {repositório} não tem comando de teste. | Informe o comando de teste no perfil do projeto, em Projetos. |
 | `project_profile.stack` | Stack | O perfil de {repositório} não descreve a stack. | Preencha a stack no perfil do projeto, em Projetos. |
 | `project_profile.lint_command` | Comando de lint | O perfil de {repositório} não tem comando de lint. | Informe o comando de lint no perfil do projeto, em Projetos. |
@@ -186,6 +187,9 @@ Outros textos novos do CLI:
 | Rascunho — arquivo já existe | Já existe um CLAUDE.md nesta pasta. Nada foi alterado. |
 | Rascunho — seções faltando | O rascunho não tem todas as seções obrigatórias: faltam {seções}. Nada foi gravado. |
 | Rascunho — fora de um repositório | Esta pasta não é um repositório Git. Nada foi gravado. |
+| Linha do grupo (aprovada por Luigi em 2026-12-09) | {grupo}: {status}, antes dos itens do grupo; o status é o pior dos itens dele |
+| Cabeçalho sem vínculo (aprovado por Luigi em 2026-12-09) | Saúde da configuração (repositório não vinculado: não há projeto nem repositório a citar) |
+| Rascunho — seção sem informação (aprovado por Luigi em 2026-12-09) | A definir pelo Tech Lead. |
 
 ## Decisões registradas
 
@@ -210,6 +214,19 @@ Outros textos novos do CLI:
   - Permissões que faltam no Jira e no GitHub usam as mesmas funções da tela Integrações (`missingScopes`, `requiredScopesFor`), não funções novas.
   - Tela Saúde: os grupos com pendência bloqueante vêm primeiro e os demais ficam na ordem do catálogo; itens ok mostram só o título.
   - Assistente: a etapa é guardada no navegador depois de gravada (sem recarregar a página), para a mensagem de conclusão aparecer quando ele some.
+- Correções da revisão independente (2026-12-09, pedidas por Luigi):
+  - `{estados}` em `integrations.status_mapping` e `{tipos}` em `issue_templates.types` usam os nomes pt-BR (os da tela Mapeamento de status e de Templates de tarefa), nunca a chave técnica: "Escalada", não `escalated`; "Spike", não `spike`.
+  - O resumo da tela Saúde com pendência bloqueante segue o texto da spec à risca, também com zero avisos ("Há 1 pendência bloqueante e 0 avisos. …").
+  - `CLAUDE.md` que some do branch padrão zera também `claude_md_consistency_sha256`: se o mesmo conteúdo voltar, ele é comparado de novo com as regras (antes, o achado resolvido no sumiço não voltava).
+  - A linha do grupo e o cabeçalho sem vínculo do relatório e o texto das seções sem informação do rascunho entraram em "Outros textos novos do CLI".
+- Ressalvas da revisão independente decididas por Luigi em 2026-12-09 (T42 a T49):
+  - Subpasta (T42): o `/issue-pilot:doc` resolve a raiz do repositório (`git rev-parse --show-toplevel`). O `CLAUDE.md` lido, comparado e gravado é sempre o da raiz, mesmo com o Claude Code aberto numa subpasta; caminho relativo de comando do perfil também parte da raiz. "Esta pasta não é um repositório Git." só aparece fora de um repositório.
+  - Cabeçalho do relatório (T43): a linha "Saúde da configuração — {projeto} ({repositório})" fica dentro do bloco de dados (nome de projeto e de repositório são dado do tenant); fora do bloco vai só "Saúde da configuração".
+  - Regra que desiste do regra × regra (T44): quando a versão chega ao limite de falhas (`gave_up`), o worker encadeia mesmo assim a comparação da regra com o `CLAUDE.md`, uma vez, na desistência.
+  - Mapeamento de status (T45): com projeto ou repositório no escopo, `integrations.status_mapping` usa o mapeamento efetivo do projeto (a sobreposição onde existir, o padrão do tenant no resto); sem projeto, o padrão do tenant.
+  - Versão do plugin (T46): só o formato `x.y.z` é aceito. Qualquer outro (pré-lançamento como `1.0.0-beta`, texto livre) conta como incompatível e bloqueia, com o mesmo texto de `plugin.version`.
+  - Oferta de rascunho (T48): só aparece quando o `CLAUDE.md` não existe no branch padrão nem na raiz local. Com o arquivo "ainda não verificado", não há oferta (o texto "Este repositório não tem CLAUDE.md" poderia ser falso).
+  - `CLAUDE.md` local grande demais (T49): o item "CLAUDE.md local" aparece como aviso, com o texto novo da tabela de checagens; nada é enviado ao servidor.
 
 ## Perguntas em aberto
 

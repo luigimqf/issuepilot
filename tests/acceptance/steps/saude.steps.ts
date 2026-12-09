@@ -9,12 +9,13 @@ import {
   CLAUDE_MD_REQUIRED_SECTIONS,
   HEALTH_GROUP_LABELS,
   HEALTH_STATUS_LABELS,
+  ISSUE_TYPE_LABELS,
   type HealthCheck,
   type HealthGroup,
   type HealthReport,
 } from "@issue-pilot/contracts";
 import { FAKE_GITHUB_REPOSITORIES } from "@issue-pilot/integrations";
-import { gitDir } from "../../support/mcp-client.js";
+import { gitOnlyDir } from "../../support/mcp-client.js";
 import { cli, loggedInToken, run } from "./cli.steps.js";
 import { Given, Then, When, type World } from "./fixtures.js";
 
@@ -120,16 +121,18 @@ Given(
   "o perfil com teste {string} num repositório sem pnpm",
   async ({ world }, command: string) => {
     await projectWithRepo(world, "acme/payments", {
-      // Só o comando de teste: os outros não existiriam no PATH reduzido.
+      // Perfil completo, para o grupo só ficar em "aviso" por causa da checagem local. Os outros comandos
+      // usam o git, o único executável do PATH reduzido (nenhum deles é executado).
       profile: {
         testCommand: command,
-        lintCommand: null,
-        typecheckCommand: null,
-        buildCommand: null,
+        lintCommand: "git diff --check",
+        typecheckCommand: "git status",
+        buildCommand: "git --version",
       },
     });
     world.data.cliFiles = { "CLAUDE.md": localClaudeMd("acme/payments") };
-    world.data.cliPathDirs = [gitDir()];
+    world.data.cliPathDirs = [gitOnlyDir()];
+    world.data.cliItemTitle = "Comandos do perfil";
   },
 );
 
@@ -203,7 +206,7 @@ Then("o CLAUDE.md aparece antes do template, cada um com o próximo passo", asyn
   expect(template, lines.join("\n")).toBeGreaterThan(claudeMd);
   expect(lines[claudeMd]).toContain("[faltando] (bloqueante)");
   expect(lines[template]).toContain("[aviso]");
-  expect(lines[template]).toContain("spike");
+  expect(lines[template]).toContain(ISSUE_TYPE_LABELS.spike);
   for (const index of [claudeMd, template]) {
     expect(lines[index + 1]?.trim(), lines.join("\n")).toMatch(/^Próximo passo: \S/);
   }
@@ -229,7 +232,19 @@ Then(
   async ({ world }, item: string, status: string, message: string) => {
     const output = world.data.cliOutput as string;
     expect(cliGroupStatus(output, item)).toBe(status);
-    expect(output).toContain(message);
+    // A linha inteira do item: status, título e mensagem.
+    const title = world.data.cliItemTitle as string;
+    const lines = output.split(/\r?\n/).map((line) => line.trim());
+    expect(lines, output).toContain(`[${status}] ${title} — ${message}`);
+    // É o único item pendente do grupo: sem a checagem local, o grupo estaria ok.
+    const group = HEALTH_GROUP_LABELS[groupByLabel(item)];
+    const start = lines.indexOf(`${group}: ${status}`);
+    const end = lines.indexOf("", start);
+    const items = lines.slice(start + 1, end === -1 ? undefined : end);
+    expect(
+      items.filter((line) => /^\[/.test(line) && !line.startsWith("[ok]")),
+      output,
+    ).toHaveLength(1);
   },
 );
 
@@ -307,12 +322,12 @@ Then(
       await expect(item.first()).toBeVisible();
       if (check.status === "ok") continue;
       await expect(item.first().getByText(check.message, { exact: true })).toBeVisible();
-      if (check.resolveUrl) {
-        const url = new URL(check.resolveUrl);
-        await expect(
-          item.first().getByRole("link", { name: new RegExp(`^${button}`) }),
-        ).toHaveAttribute("href", `${url.pathname}${url.search}`);
-      }
+      // Todo item pendente do console tem para onde ir (só `plugin.version` não tem, e ele não aparece aqui).
+      expect(check.resolveUrl, `${check.key} sem resolveUrl`).toBeTruthy();
+      const url = new URL(check.resolveUrl!);
+      await expect(
+        item.first().getByRole("link", { name: new RegExp(`^${button}`) }),
+      ).toHaveAttribute("href", `${url.pathname}${url.search}`);
     }
   },
 );

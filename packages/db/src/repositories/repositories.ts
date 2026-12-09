@@ -135,7 +135,10 @@ export interface ClaudeMdCheckValues {
   status: ClaudeMdStatusValue;
   missingSections: string[];
   commitSha: string;
-  /** SHA-256 do conteúdo lido (feature 008); nulo quando o arquivo não existe. Nunca o conteúdo. */
+  /**
+   * SHA-256 do conteúdo lido (feature 008); nulo quando o arquivo não existe, o que apaga também o hash do
+   * conteúdo já comparado com as regras. Nunca o conteúdo.
+   */
   contentSha256?: string | null;
   checkedAt: Date;
   /** O push traz o branch padrão e o nome atuais (repositório renomeado, branch trocado). */
@@ -158,6 +161,9 @@ export async function saveClaudeMdCheck(
       ...(values.contentSha256 !== undefined
         ? { claudeMdContentSha256: values.contentSha256 }
         : {}),
+      // Sem arquivo, os achados de `CLAUDE.md` × regra são resolvidos: o mesmo conteúdo, se voltar, precisa
+      // ser comparado de novo (senão a checagem o pularia como já comparado e o conflito não voltaria).
+      ...(values.contentSha256 === null ? { claudeMdConsistencySha256: null } : {}),
       ...(values.defaultBranch ? { defaultBranch: values.defaultBranch } : {}),
       ...(values.fullName ? { fullName: values.fullName } : {}),
       updatedAt: new Date(),

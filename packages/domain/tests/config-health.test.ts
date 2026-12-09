@@ -215,7 +215,8 @@ describe("avisos", () => {
     );
     expect(one(checks, "integrations.status_mapping")).toMatchObject({
       status: "warning",
-      message: "O mapeamento de status não cobre todos os estados da pipeline: done, escalated.",
+      message:
+        "O mapeamento de status não cobre todos os estados da pipeline: Concluída, Escalada.",
       resolveUrl: "https://app.test/mapeamento-de-status",
     });
   });
@@ -297,7 +298,7 @@ describe("avisos", () => {
     );
     expect(one(checks, "issue_templates.types")).toMatchObject({
       status: "warning",
-      message: "Não há template de tarefa para: spike.",
+      message: "Não há template de tarefa para: Spike.",
       resolveUrl:
         "https://app.test/templates-de-tarefa?projeto=018f4c1e-0000-7000-8000-0000000000b1",
     });

@@ -122,12 +122,14 @@ When(/^chamo POST \/invitations$/, async ({ world }) => {
 
 Then("o menu {string} não aparece para mim", async ({ world, page }, item: string) => {
   await page.goto("/");
-  // Feature 008: quem tem `config_health.read` (o Tech Lead do cenário) vê a Saúde na tela Início; os
-  // demais, a saudação com o nome do tenant. Nos dois casos o nome do tenant está no menu lateral.
+  // Feature 008: o ator do cenário é o Tech Lead, que tem `config_health.read`: a tela Início é a Saúde da
+  // configuração, e o nome do tenant fica no menu lateral.
   await expect(
     page.getByRole("complementary").getByText(world.meTenant!.name, { exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Saúde da configuração" }),
+  ).toBeVisible();
   const menu = page.getByRole("navigation", { name: "Menu principal" });
   await expect(menu.getByRole("link", { name: "Início" })).toBeVisible();
   await expect(menu.getByRole("link", { name: item })).toHaveCount(0);

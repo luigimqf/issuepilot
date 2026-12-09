@@ -2,6 +2,8 @@
 // - `get_config_health`: o relatório do serviço `config-health` da API (GET /config-health) somado às checagens
 //   que só esta máquina pode fazer (executável dos comandos do perfil, CLAUDE.md local igual ao validado).
 // - `create_claude_md_draft`: grava o rascunho do CLAUDE.md na raiz do repositório, sem commit.
+// O Claude Code pode estar aberto numa subpasta: o CLAUDE.md e os caminhos relativos são sempre os da raiz do
+// repositório (`deps.local.repositoryRoot`).
 // O relatório traz texto do tenant (nomes, regras, explicações): sai num bloco de dados, nunca como instrução.
 import {
   CLAUDE_MD_CONTENT_MAX,
@@ -84,6 +86,7 @@ async function commandChecks(
   deps: ToolDeps,
   token: string,
   repository: RepositoryLink,
+  root: string,
 ): Promise<HealthCheck[]> {
   const profile = await deps.api.request<RepositoryProfile>(
     "GET",
@@ -98,7 +101,7 @@ async function commandChecks(
   if (commands.length === 0) return [];
   const missing: HealthCheck[] = [];
   for (const { label, executable } of commands) {
-    if (await deps.local.findExecutable(executable, deps.projectDir)) continue;
+    if (await deps.local.findExecutable(executable, root)) continue;
     missing.push(
       localCheck(LOCAL_HEALTH_CHECKS.commandsExecutable, {
         message: CONFIG_HEALTH_MESSAGES.commandNotExecutable(label, executable),
@@ -114,9 +117,17 @@ async function localClaudeMdCheck(
   deps: ToolDeps,
   token: string,
   repository: RepositoryLink,
-  content: string,
+  content: string | "too_large",
 ): Promise<HealthCheck[]> {
-  if (content.length > CLAUDE_MD_CONTENT_MAX) return [];
+  // Acima do limite do servidor nada é enviado: o dev fica sabendo que a comparação não foi feita.
+  if (content === "too_large" || content.length > CLAUDE_MD_CONTENT_MAX) {
+    return [
+      localCheck(LOCAL_HEALTH_CHECKS.claudeMdLocal, {
+        message: CONFIG_HEALTH_MESSAGES.localClaudeMdTooLarge,
+        nextStep: CONFIG_HEALTH_MESSAGES.localClaudeMdTooLargeNextStep,
+      }),
+    ];
+  }
   const result = await deps.api.request<ClaudeMdCheck>(
     "POST",
     `/repositories/${repository.repositoryId}/claude-md-check`,
@@ -171,29 +182,33 @@ export function registerHealthTools(server: McpServer, deps: ToolDeps): void {
           token,
           query: { repositoryId: repository.repositoryId, pluginVersion: deps.pluginVersion },
         });
-        const localClaudeMd = await deps.local.readClaudeMd(deps.projectDir);
+        // Fora de um repositório não se chega aqui com vínculo; a pasta aberta fica como reserva.
+        const root = (await deps.local.repositoryRoot(deps.projectDir)) ?? deps.projectDir;
+        const localClaudeMd = await deps.local.readClaudeMd(root);
         const checks = sortChecks([
           ...local,
           localCheck(LOCAL_HEALTH_CHECKS.repositoryLinked),
           ...report.checks,
-          ...(typeof localClaudeMd === "string" && localClaudeMd !== "too_large"
-            ? await localClaudeMdCheck(deps, token, repository, localClaudeMd)
-            : []),
-          ...(await commandChecks(deps, token, repository)),
+          ...(localClaudeMd === null
+            ? []
+            : await localClaudeMdCheck(deps, token, repository, localClaudeMd)),
+          ...(await commandChecks(deps, token, repository, root)),
         ]);
 
         const parts = [
-          dataBlock(
-            "saude",
+          // Nome do projeto e do repositório são dado do tenant: a linha vai dentro do bloco.
+          dataBlock("saude", CONFIG_HEALTH_MESSAGES.reportHeadingUnlinked, [
             CONFIG_HEALTH_MESSAGES.reportHeading(repository.projectName, repository.fullName),
-            render(checks),
-          ),
+            "",
+            ...render(checks),
+          ]),
         ];
         if (checks.every((check) => !isPending(check))) parts.push(CONFIG_HEALTH_MESSAGES.allReady);
-        // Sem CLAUDE.md no branch padrão nem na pasta: oferece o rascunho.
-        const missingOnServer = checks.some(
-          (check) => check.key === "claude_md.present" && isPending(check),
-        );
+        // Sem CLAUDE.md no branch padrão nem na raiz local: oferece o rascunho. "Ainda não verificado"
+        // também deixa `claude_md.present` pendente, mas o arquivo pode existir: aí não há oferta.
+        const missingOnServer =
+          repository.claudeMdStatus === "missing" &&
+          checks.some((check) => check.key === "claude_md.present" && isPending(check));
         if (missingOnServer && localClaudeMd === null)
           parts.push(CONFIG_HEALTH_MESSAGES.draftOffer);
         return text(parts.join("\n\n"));
@@ -216,10 +231,9 @@ export function registerHealthTools(server: McpServer, deps: ToolDeps): void {
     ({ content }) =>
       guarded(deps, "read", async () => {
         const { token, repository } = await deps.session.require("read");
-        if (!(await deps.local.isGitRepository(deps.projectDir))) {
-          return text(CONFIG_HEALTH_MESSAGES.draftNotARepository, true);
-        }
-        if ((await deps.local.readClaudeMd(deps.projectDir)) !== null) {
+        const root = await deps.local.repositoryRoot(deps.projectDir);
+        if (root === null) return text(CONFIG_HEALTH_MESSAGES.draftNotARepository, true);
+        if ((await deps.local.readClaudeMd(root)) !== null) {
           return text(CONFIG_HEALTH_MESSAGES.draftExists, true);
         }
         if (!repository) throw new ToolError(MESSAGES.notLinked);
@@ -235,7 +249,7 @@ export function registerHealthTools(server: McpServer, deps: ToolDeps): void {
             true,
           );
         }
-        const written = await deps.local.writeClaudeMdDraft(deps.projectDir, content);
+        const written = await deps.local.writeClaudeMdDraft(root, content);
         return written === "created"
           ? text(CONFIG_HEALTH_MESSAGES.draftCreated)
           : text(CONFIG_HEALTH_MESSAGES.draftExists, true);

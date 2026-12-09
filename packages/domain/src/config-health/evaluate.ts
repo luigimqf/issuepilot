@@ -1,6 +1,7 @@
 // Saúde da configuração (RF-012; spec 008): do retrato da configuração para a lista de itens, em ordem.
 // Sem I/O e sem fornecedor: a API monta o retrato com o que está gravado e esta função só decide.
-import type { IssueType } from "../issue-templates/template.js";
+import { ISSUE_STATE_LABELS, type IssueState } from "../integrations/status-mapping.js";
+import { ISSUE_TYPE_LABELS, type IssueType } from "../issue-templates/template.js";
 import { formatMissingSections, type ClaudeMdStatus } from "../projects/claude-md.js";
 import {
   HEALTH_CHECK_CATALOG,
@@ -62,7 +63,7 @@ export interface HealthSnapshot {
     git: IntegrationHealthSnapshot | null;
   };
   /** Estados da pipeline sem linha no mapeamento padrão do tenant. */
-  statusMappingMissingStates: readonly string[];
+  statusMappingMissingStates: readonly IssueState[];
   rules: {
     /** Regras ativas que valem no escopo. */
     activeCount: number;
@@ -184,7 +185,7 @@ export function evaluateConfigHealth(snapshot: HealthSnapshot): HealthCheckResul
     "integrations.status_mapping",
     snapshot.statusMappingMissingStates.length === 0
       ? null
-      : `O mapeamento de status não cobre todos os estados da pipeline: ${snapshot.statusMappingMissingStates.join(", ")}.`,
+      : `O mapeamento de status não cobre todos os estados da pipeline: ${snapshot.statusMappingMissingStates.map((state) => ISSUE_STATE_LABELS[state]).join(", ")}.`,
   );
 
   // ── Por repositório: CLAUDE.md e perfil efetivo ──
@@ -281,7 +282,7 @@ export function evaluateConfigHealth(snapshot: HealthSnapshot): HealthCheckResul
     "issue_templates.types",
     snapshot.templates.missingTypes.length === 0
       ? null
-      : `Não há template de tarefa para: ${snapshot.templates.missingTypes.join(", ")}.`,
+      : `Não há template de tarefa para: ${snapshot.templates.missingTypes.map((type) => ISSUE_TYPE_LABELS[type]).join(", ")}.`,
   );
   add(
     "issue_templates.definition_of_ready",

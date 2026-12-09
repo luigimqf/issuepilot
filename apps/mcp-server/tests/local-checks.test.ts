@@ -1,6 +1,7 @@
 // Checagens locais do /issue-pilot:doc (feature 008): executável dos comandos do perfil e o CLAUDE.md da pasta.
 // Nenhum comando do perfil é executado: só se procura o executável.
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -106,12 +107,21 @@ describe("ambiente local: CLAUDE.md da pasta e rascunho", () => {
     expect(await local.readClaudeMd(dir)).toBe("too_large");
   });
 
-  it("isGitRepository: só com a pasta .git", async () => {
+  it("repositoryRoot: a raiz de qualquer subpasta; fora de um repositório → nulo", async () => {
     const dir = tempDir();
     const local = createLocalEnvironment();
-    expect(await local.isGitRepository(dir)).toBe(false);
-    mkdirSync(join(dir, ".git"));
-    expect(await local.isGitRepository(dir)).toBe(true);
+    expect(await local.repositoryRoot(dir)).toBeNull();
+    execFileSync("git", ["init", "-q"], { cwd: dir });
+    const sub = join(dir, "apps", "web");
+    mkdirSync(sub, { recursive: true });
+    for (const from of [dir, sub]) {
+      const root = await local.repositoryRoot(from);
+      expect(root).not.toBeNull();
+      expect(realpathSync.native(root!)).toBe(realpathSync.native(dir));
+    }
+    // O CLAUDE.md é o da raiz, mesmo com o comando rodando na subpasta.
+    writeFileSync(join(dir, "CLAUDE.md"), "# Raiz\n");
+    expect(await local.readClaudeMd((await local.repositoryRoot(sub))!)).toBe("# Raiz\n");
   });
 
   it("o rascunho só é gravado se o arquivo não existe, e sempre na raiz", async () => {

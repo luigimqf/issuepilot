@@ -78,7 +78,8 @@ export function summarize(checks: readonly HealthCheck[], projectId: string | nu
   const warningsText = plural(warnings, "aviso", "avisos");
   if (blocking > 0) {
     const count = plural(blocking, "pendência bloqueante", "pendências bloqueantes");
-    const head = warnings > 0 ? `Há ${count} e ${warningsText}.` : `Há ${count}.`;
+    // Texto da spec, também com zero avisos ("e 0 avisos").
+    const head = `Há ${count} e ${warningsText}.`;
     const tail = projectId
       ? "Enquanto houver pendência bloqueante, a pipeline não roda neste projeto."
       : "Escolha um projeto para ver também o CLAUDE.md e o perfil dos repositórios dele.";
