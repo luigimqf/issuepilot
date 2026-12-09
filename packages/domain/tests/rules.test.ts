@@ -149,3 +149,33 @@ describe("job de consistência", () => {
     expect(id).not.toContain(":");
   });
 });
+
+describe("job da checagem CLAUDE.md × regra (feature 008)", () => {
+  it("ids e opções", async () => {
+    const jobs = await import("../src/rules/jobs.js");
+    expect(jobs.CLAUDE_MD_CONSISTENCY_CHECK_JOB).toBe("claude_md.consistency.check");
+    // Enquanto espera, o job do arquivo é um por repositório: pushes seguidos viram um só.
+    expect(
+      jobs.claudeMdConsistencyJobId({
+        tenantId: "t",
+        repositoryId: "018f4c1e-0000-7000-8000-0000000000a1",
+      }),
+    ).toBe("claude-md-consistency_repo_018f4c1e-0000-7000-8000-0000000000a1");
+    expect(
+      jobs.claudeMdConsistencyJobId({
+        tenantId: "t",
+        ruleId: "018f4c1e-0000-7000-8000-0000000000c1",
+        version: 4,
+      }),
+    ).toBe("claude-md-consistency_rule_018f4c1e-0000-7000-8000-0000000000c1_v4");
+    expect(jobs.claudeMdConsistencyJobId({ tenantId: "t", repositoryId: "r" })).not.toContain(":");
+    expect(jobs.CLAUDE_MD_CONSISTENCY_JOB_OPTIONS).toMatchObject({
+      attempts: 3,
+      removeOnComplete: true,
+      removeOnFail: true,
+    });
+    expect(jobs.CLAUDE_MD_CONSISTENCY_DEFAULT_DELAY_MS).toBe(60_000);
+    expect(jobs.isClaudeMdRepositoryJob({ tenantId: "t", repositoryId: "r" })).toBe(true);
+    expect(jobs.isClaudeMdRepositoryJob({ tenantId: "t", ruleId: "r", version: 1 })).toBe(false);
+  });
+});

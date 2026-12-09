@@ -137,6 +137,19 @@ describe("POST /webhooks/github", () => {
     expect(events[0]).toMatchObject({ actorType: "webhook", actorId: "github" });
   });
 
+  it("push que muda o CLAUDE.md enfileira a checagem com as regras; a entrega repetida, não (feature 008)", async () => {
+    const s = await setup();
+    // Vínculo sem arquivo: nada na fila.
+    expect(t.claudeMdQueue.forRepository(s.repositoryId)).toEqual([]);
+    const first = await deliver(pushPayload(s));
+    expect(first.status).toBe(202);
+    expect(t.claudeMdQueue.forRepository(s.repositoryId)).toEqual([
+      { tenantId: s.tenant.id, repositoryId: s.repositoryId },
+    ]);
+    expect((await deliver(pushPayload(s), { deliveryId: first.deliveryId })).status).toBe(200);
+    expect(t.claudeMdQueue.forRepository(s.repositoryId)).toHaveLength(1);
+  });
+
   it("entrega repetida → 200 sem reprocessar", async () => {
     const s = await setup();
     const first = await deliver(pushPayload(s));

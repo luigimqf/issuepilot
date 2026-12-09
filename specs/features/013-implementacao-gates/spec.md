@@ -125,6 +125,7 @@ Funcionalidade: Implementação e quality gates
 - O backend confia nos resultados de gate (ADR-0002), mas grava o commit avaliado e só abre o PR se o head da branch for esse commit.
 - Push da branch só na abertura do PR (feature 014).
 - Deixado pronto pela 007 (2026-12-08): `record_gate_result` está registrada no MCP server como ferramenta de pipeline (exige `pipeline.execute` no projeto do repositório local) e responde "ainda não está disponível"; a implementação entra aqui. A pasta `plugin/hooks/` existe e está vazia. O limite de 600 requisições por minuto por token de CLI vale para as chamadas dos agentes.
+- Deixado pronto pela 008 (2026-12-08): `ConfigHealthService.assertNoBlocking(tenantId, repositoryId, { pluginVersion })` (módulo `config-health`, exportado) recusa com 422 `CONFIG_INCOMPLETE` quando o repositório tem pendência bloqueante; o `/issue-pilot:dev` chama a mesma verificação que o `spec` (011). O perfil efetivo do repositório (comandos de teste, lint, typecheck e build) já entra na saúde; no plugin, a checagem local `project_profile.commands_executable` só procura o executável no PATH e **nunca roda** o comando (`apps/mcp-server/src/local-checks.ts`): executar os comandos é dos gates desta feature.
 
 ## Perguntas em aberto
 

@@ -8,3 +8,4 @@ export * from "./profiles.js";
 export * from "./issue-templates.js";
 export * from "./rules.js";
 export * from "./knowledge.js";
+export * from "./config-health.js";

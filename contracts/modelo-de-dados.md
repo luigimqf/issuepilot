@@ -107,13 +107,14 @@ Empresa cliente. Raiz do isolamento; **única tabela sem `tenant_id`**.
 | status | text | sim | `active` / `suspended`; padrão `active` |
 | gate_iteration_limit | int | sim | padrão 3; 1–10 (D8) |
 | scope_change_approver | text | sim | `po_only` (padrão) / `po_or_tech_lead` (D6) |
-| onboarding_step | text | não | última etapa concluída do onboarding guiado |
+| onboarding_step | text | não | última etapa concluída do onboarding guiado: `company`, `integrations`, `users`, `rules_and_documents`, `first_project` ou `done` (`CHECK`); nulo = nenhuma |
 | created_at | timestamptz | sim | UTC |
 | updated_at | timestamptz | sim | UTC |
 
 **Índices:** `slug` único; `workos_organization_id` único.
 **Exclusão:** física, em cascata por rotina dedicada (LGPD), só com aprovação.
 **Quem pode ler/escrever:** Platform Admin escreve; usuários do tenant leem o próprio (política `id = app.tenant_id`).
+**Onboarding (feature 008):** enquanto `onboarding_step` não é `done`, quem tem `users.manage` vê o assistente na tela Início (ele não bloqueia as outras telas); cada etapa é gravada ao continuar ou pular (`PATCH /tenant`). Os tenants que existiam antes da feature 008 foram marcados `done` pela migração `0013`.
 
 ### User (`users`)
 
@@ -295,11 +296,13 @@ Perfil técnico próprio de um repositório (feature 004): sobrepõe a stack e o
 | claude_md_commit_sha | text | não | commit em que foi validado: o commit atual do branch padrão (vínculo e revalidação sob demanda) ou o `after` do push |
 | claude_md_missing_sections | text[] | sim | padrão `{}`; seções obrigatórias faltando (D11), na ordem do template; vazio quando `missing`, `valid` ou `unknown` |
 | claude_md_checked_at | timestamptz | não | revalidado por webhook de push no branch padrão e sob demanda |
+| claude_md_content_sha256 | text | não | SHA-256 do conteúdo validado pelo servidor (feature 008); nulo quando `missing` ou `unknown`. Nunca o conteúdo |
+| claude_md_consistency_sha256 | text | não | hash do conteúdo já comparado com todas as regras efetivas (feature 008); a checagem `CLAUDE.md` × regra do arquivo é pulada quando é igual a `claude_md_content_sha256` |
 | created_at, updated_at | timestamptz | sim | UTC |
 
 **Índices:** `(tenant_id, provider, external_id)` único; `(tenant_id, full_name)` único.
 **FK:** `(tenant_id, project_id)` → `projects`.
-**Exclusão:** física (gera `repository.unlinked`). As regras ativas de escopo `repository` daquele repositório são arquivadas na mesma transação, com um `rule.archived` por regra (feature 005). Os documentos da base de conhecimento de escopo `repository` daquele repositório também são arquivados nessa transação, com um `knowledge.document_archived` por documento (feature 006).
+**Exclusão:** física (gera `repository.unlinked`). As regras ativas de escopo `repository` daquele repositório são arquivadas na mesma transação, com um `rule.archived` por regra (feature 005). Os documentos da base de conhecimento de escopo `repository` daquele repositório também são arquivados nessa transação, com um `knowledge.document_archived` por documento (feature 006). Os achados abertos `claude_md_rule` do repositório são resolvidos na mesma transação (feature 008).
 **Quem pode ler/escrever:** quem enxerga o projeto lê; `projects.manage` (tenant inteiro ou no projeto) vincula e desvincula; quem enxerga o projeto pode pedir a revalidação do `CLAUDE.md`.
 **Regra:** o push atualiza também `default_branch` e `full_name` (branch padrão trocado, repositório renomeado).
 
@@ -719,17 +722,20 @@ Avisos de consistência calculados no worker (ADR-0007) e exibidos na saúde da 
 | id | uuid | sim | |
 | tenant_id | uuid | sim | FK |
 | kind | consistency_kind | sim | |
-| repository_id | uuid | não | em `claude_md_rule` (feature 008; nulo até lá) |
-| claude_md_commit_sha | text | não | em `claude_md_rule` (feature 008; nulo até lá) |
+| repository_id | uuid | não | em `claude_md_rule` (feature 008); nulo em `rule_rule`. Sem FK: o repositório é apagado no desvínculo |
+| claude_md_commit_sha | text | não | em `claude_md_rule` (feature 008): commit do arquivo julgado; nulo em `rule_rule` |
 | rule_version_ids | uuid[] | sim | 1 (claude_md_rule) ou 2 (rule_rule); gravado em ordem crescente |
 | explanation | text | sim | |
 | resolved_at | timestamptz | não | preenchido quando uma das partes muda e o conflito some |
 | created_at | timestamptz | sim | UTC |
 
-**Único:** `(tenant_id, kind, rule_version_ids) WHERE resolved_at IS NULL` (um achado aberto por par).
+**Único:** `(tenant_id, kind, coalesce(repository_id, uuid_nil), rule_version_ids) WHERE resolved_at IS NULL` (um achado aberto por par de regras, ou por repositório e regra; migração `0013`).
+**Índices:** `(tenant_id, repository_id) WHERE resolved_at IS NULL`.
 **Regra:** recalculado quando uma regra ganha versão nova ou o `CLAUDE.md` muda (webhook de push no branch padrão).
 **Regra × regra (feature 005):** o job roda quando uma regra ativa ganha versão e quando uma sugerida é aprovada. Compara a regra só com regras ativas que podem valer juntas para um mesmo repositório: de tenant × qualquer uma; de projeto × tenant, o próprio projeto e os repositórios dele; de repositório × tenant, o projeto dele e o próprio repositório. `rules.consistency_checked_version` marca a versão conferida; um job diário reprocessa as que ficaram para trás. Resposta do modelo inutilizável (recusa, corte, formato) soma 1 em `rules.consistency_failures`; com 6, a versão sai da varredura diária (o worker loga o aviso) até a regra ganhar versão ou ser aprovada. O consumo de toda chamada respondida, inclusive as que falham, é gravado em `ai_usage_records` numa transação própria, antes dos achados (uma linha por modelo que respondeu, quando há fallback).
 **Resolução:** quando uma das regras ganha versão ou deixa de estar ativa, os achados abertos que citam versões dela recebem `resolved_at` na mesma transação; se o conflito continuar, o job grava um achado novo com a versão nova. O job grava os achados com as linhas das duas regras travadas (`FOR SHARE`): edição, arquivamento ou desvínculo concorrente espera o commit e então resolve o achado novo.
+**`CLAUDE.md` × regra (feature 008):** o worker compara o `CLAUDE.md` validado do repositório (lido do GitHub no `claude_md_commit_sha`; o conteúdo não é gravado, ADR-0011) com as regras ativas efetivas dele (tenant, projeto e repositório) e grava um achado por regra em conflito, com `repository_id` e `claude_md_commit_sha`. Roda por evento, sem varredura agendada: quando o conteúdo validado muda (vínculo, revalidação sob demanda ou push; job por repositório, com espera de 60 s) e quando uma regra ativa ganha versão ou uma sugerida é aprovada (job por regra, encadeado depois da checagem regra × regra). Para cortar chamadas: repositório sem arquivo, sem regra ativa efetiva ou com `claude_md_consistency_sha256` igual ao hash atual não chama o modelo; o job da regra agrupa os repositórios pelo hash do arquivo e faz uma chamada por conteúdo distinto; o job do arquivo copia os achados de outro repositório do tenant já comparado com o mesmo hash e as mesmas versões de regra. O consumo de toda chamada respondida é gravado em `ai_usage_records` (`consistency_check`) numa transação própria, antes dos achados.
+**Resolução (`claude_md_rule`):** conteúdo validado novo → os achados abertos do repositório são trocados pelos do conteúdo novo; `CLAUDE.md` removido ou repositório desvinculado → resolvidos na mesma transação, sem IA; regra com versão nova ou inativa → resolvidos pela mesma regra dos achados `rule_rule` (citam a versão antiga).
 
 ### WebhookDelivery (`webhook_deliveries`)
 
@@ -751,7 +757,7 @@ Avisos de consistência calculados no worker (ADR-0007) e exibidos na saúde da 
 
 ## Regras de integridade entre entidades
 
-- Toda FK entre tabelas de negócio é composta com `tenant_id`; é impossível referenciar linha de outro tenant. Exceções sem FK, conferidas no service dentro de `withTenant`: `rules.scope_id` (o repositório pode ser apagado e a regra fica), `knowledge_documents.scope_id` e `knowledge_chunks.scope_id` (pelo mesmo motivo) e `consistency_findings.rule_version_ids` (array).
+- Toda FK entre tabelas de negócio é composta com `tenant_id`; é impossível referenciar linha de outro tenant. Exceções sem FK, conferidas no service dentro de `withTenant`: `rules.scope_id` (o repositório pode ser apagado e a regra fica), `knowledge_documents.scope_id` e `knowledge_chunks.scope_id` (pelo mesmo motivo), `consistency_findings.rule_version_ids` (array) e `consistency_findings.repository_id` (o repositório é apagado no desvínculo e o achado resolvido fica).
 - `issues.state` só muda pela máquina de estados; cada mudança grava um `domain_events` com `from_state`/`to_state` na mesma transação.
 - `spec_versions`, `rule_versions`, `gate_runs`, `ai_usage_records` e `domain_events` são somente inserção.
 - Um `pull_requests` só é criado se o head da branch for o `commit_sha` dos `gate_runs` aprovados da última iteração.

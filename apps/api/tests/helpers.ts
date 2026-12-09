@@ -15,6 +15,7 @@ import {
 import {
   BASE_ROLES,
   ROLE_KEYS,
+  type ClaudeMdRepositoryJobData,
   type KnowledgeIngestJobData,
   type RoleKey,
   type RuleConsistencyJobData,
@@ -36,7 +37,11 @@ import { uuidv7 } from "uuidv7";
 import { AppModule } from "../src/app.module.js";
 import { configureApp } from "../src/app.js";
 import type { AppConfig } from "../src/config.js";
-import type { KnowledgeIngestionQueue, RuleConsistencyQueue } from "../src/infra/queues.js";
+import type {
+  ClaudeMdConsistencyQueue,
+  KnowledgeIngestionQueue,
+  RuleConsistencyQueue,
+} from "../src/infra/queues.js";
 
 /** Fila fake: guarda os jobs que a API enfileiraria para o worker (nenhum teste da API usa o BullMQ). */
 export class FakeRuleConsistencyQueue implements RuleConsistencyQueue {
@@ -49,6 +54,20 @@ export class FakeRuleConsistencyQueue implements RuleConsistencyQueue {
   /** Jobs de uma regra, na ordem em que entraram. */
   forRule(ruleId: string): RuleConsistencyJobData[] {
     return this.jobs.filter((job) => job.ruleId === ruleId);
+  }
+}
+
+/** Fila fake da checagem `CLAUDE.md` × regra (feature 008): guarda os jobs que a API enfileiraria. */
+export class FakeClaudeMdConsistencyQueue implements ClaudeMdConsistencyQueue {
+  readonly jobs: ClaudeMdRepositoryJobData[] = [];
+
+  async enqueue(job: ClaudeMdRepositoryJobData): Promise<void> {
+    this.jobs.push(job);
+  }
+
+  /** Jobs de um repositório, na ordem em que entraram. */
+  forRepository(repositoryId: string): ClaudeMdRepositoryJobData[] {
+    return this.jobs.filter((job) => job.repositoryId === repositoryId);
   }
 }
 
@@ -78,6 +97,8 @@ export interface TestApp {
   ruleQueue: FakeRuleConsistencyQueue;
   /** Jobs de ingestão que a API enfileirou. */
   knowledgeQueue: FakeKnowledgeIngestionQueue;
+  /** Jobs da checagem `CLAUDE.md` × regra que a API enfileirou. */
+  claudeMdQueue: FakeClaudeMdConsistencyQueue;
   /** Storage em arquivo (pasta temporária) e embedder fake da base de conhecimento. */
   knowledge: { storage: FileSystemDocumentStorage; embedder: FakeEmbedder };
   db: DbClient;
@@ -101,6 +122,7 @@ export async function createTestApp(
   const db = createDbClient(process.env.DATABASE_URL!, { max: 4 });
   const ruleQueue = new FakeRuleConsistencyQueue();
   const knowledgeQueue = new FakeKnowledgeIngestionQueue();
+  const claudeMdQueue = new FakeClaudeMdConsistencyQueue();
   const knowledge = {
     storage: new FileSystemDocumentStorage(mkdtempSync(join(tmpdir(), "ip-api-storage-"))),
     embedder: new FakeEmbedder(),
@@ -130,6 +152,7 @@ export async function createTestApp(
         ruleConsistencyQueue: ruleQueue,
         knowledge,
         knowledgeIngestionQueue: knowledgeQueue,
+        claudeMdConsistencyQueue: claudeMdQueue,
       }),
     ],
     controllers: options.controllers ?? [],
@@ -144,6 +167,7 @@ export async function createTestApp(
     integrations: integrations.fake!,
     ruleQueue,
     knowledgeQueue,
+    claudeMdQueue,
     knowledge,
     db,
     close: async () => {

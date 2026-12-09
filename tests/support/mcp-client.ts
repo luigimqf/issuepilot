@@ -4,7 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { apiUrl } from "../e2e/urls.js";
@@ -16,6 +16,19 @@ export interface CliSessionOptions {
   remote?: string;
   /** Token de CLI já guardado no cofre (dev que já fez login). */
   token?: string;
+  /** Variáveis de ambiente a mais para o MCP server (ex. a versão do plugin simulada). */
+  env?: Record<string, string>;
+  /** `PATH` do MCP server só com estas pastas (ex. só a do `git`, para um repositório "sem pnpm"). */
+  pathDirs?: string[];
+  /** Arquivos gravados na pasta do repositório local antes de o MCP server subir (nome → conteúdo). */
+  files?: Record<string, string>;
+}
+
+/** Pasta do executável do `git`: o mínimo que o MCP server precisa no `PATH` (lê o remote `origin`). */
+export function gitDir(): string {
+  const finder = process.platform === "win32" ? "where" : "which";
+  const found = execFileSync(finder, ["git"], { encoding: "utf8" }).split(/\r?\n/)[0]!.trim();
+  return dirname(found);
 }
 
 export interface ToolResult {
@@ -42,6 +55,9 @@ export class CliSession {
       git("init", "--quiet");
       git("remote", "add", "origin", options.remote);
     }
+    for (const [name, content] of Object.entries(options.files ?? {})) {
+      writeFileSync(join(projectDir, name), content);
+    }
     if (options.token) {
       // Formato do cofre em arquivo do MCP server (apps/mcp-server/src/token-store/file.ts).
       writeFileSync(
@@ -55,6 +71,11 @@ export class CliSession {
     for (const [key, value] of Object.entries(process.env)) {
       if (value !== undefined) env[key] = value;
     }
+    if (options.pathDirs) {
+      // No Windows a variável pode se chamar `Path`: sai a que veio do ambiente e entra uma só.
+      for (const key of Object.keys(env)) if (key.toLowerCase() === "path") delete env[key];
+      env.PATH = options.pathDirs.join(delimiter);
+    }
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [SERVER_ENTRY],
@@ -65,6 +86,7 @@ export class CliSession {
         ISSUE_PILOT_TOKEN_STORE: "file",
         ISSUE_PILOT_CONFIG_DIR: configDir,
         CLAUDE_PROJECT_DIR: projectDir,
+        ...options.env,
       },
       stderr: "pipe",
     });

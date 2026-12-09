@@ -4,6 +4,9 @@
 // agendada do worker cobre o job que não entrou.
 import { Logger } from "@nestjs/common";
 import {
+  CLAUDE_MD_CONSISTENCY_CHECK_JOB,
+  CLAUDE_MD_CONSISTENCY_JOB_OPTIONS,
+  claudeMdConsistencyJobId,
   KNOWLEDGE_INGEST_JOB,
   KNOWLEDGE_INGEST_JOB_OPTIONS,
   KNOWLEDGE_QUEUE,
@@ -12,6 +15,7 @@ import {
   RULE_CONSISTENCY_JOB_OPTIONS,
   ruleConsistencyJobId,
   RULES_QUEUE,
+  type ClaudeMdRepositoryJobData,
   type KnowledgeIngestJobData,
   type RuleConsistencyJobData,
 } from "@issue-pilot/domain";
@@ -27,6 +31,14 @@ export interface RuleConsistencyQueue {
 export interface KnowledgeIngestionQueue {
   /** Nunca rejeita: falha ao enfileirar só é logada (a varredura do worker reenfileira a versão parada). */
   enqueue(job: KnowledgeIngestJobData): Promise<void>;
+}
+
+export interface ClaudeMdConsistencyQueue {
+  /**
+   * O `CLAUDE.md` validado do repositório mudou: pede a comparação com as regras (feature 008). Nunca
+   * rejeita: falha ao enfileirar só é logada (a checagem volta no próximo push ou em "Revalidar").
+   */
+  enqueue(job: ClaudeMdRepositoryJobData): Promise<void>;
 }
 
 /** O que a implementação usa da fila do BullMQ (os testes passam uma simulada). */
@@ -168,6 +180,48 @@ export class BullKnowledgeIngestionQueue implements KnowledgeIngestionQueue {
   }
 
   enqueue(job: KnowledgeIngestJobData): Promise<void> {
+    return this.enqueuer.enqueue(job);
+  }
+
+  close(): Promise<void> {
+    return this.enqueuer.close();
+  }
+}
+
+export class BullClaudeMdConsistencyQueue implements ClaudeMdConsistencyQueue {
+  private readonly enqueuer: BullEnqueuer<ClaudeMdRepositoryJobData>;
+
+  /**
+   * `delayMs`: espera antes de o job rodar. O id é um por repositório, então pushes seguidos dentro da espera
+   * viram um job só (o worker lê o conteúdo validado na hora de processar).
+   */
+  constructor(
+    createQueue: () => JobQueue<ClaudeMdRepositoryJobData>,
+    delayMs: number,
+    timeoutMs: number = ENQUEUE_TIMEOUT_MS,
+  ) {
+    this.enqueuer = new BullEnqueuer<ClaudeMdRepositoryJobData>(
+      new Logger("ClaudeMdConsistencyQueue"),
+      {
+        jobName: CLAUDE_MD_CONSISTENCY_CHECK_JOB,
+        options: { ...CLAUDE_MD_CONSISTENCY_JOB_OPTIONS, delay: delayMs },
+        jobId: claudeMdConsistencyJobId,
+        describe: (job) => `a checagem do CLAUDE.md do repositório ${job.repositoryId}`,
+      },
+      createQueue,
+      timeoutMs,
+    );
+  }
+
+  /** Fila `rules` no Redis da API, com o prefixo do ambiente (`QUEUE_PREFIX`), o mesmo do worker. */
+  static forRedis(redis: Redis, prefix: string, delayMs: number): BullClaudeMdConsistencyQueue {
+    return new BullClaudeMdConsistencyQueue(
+      () => new Queue<ClaudeMdRepositoryJobData>(RULES_QUEUE, { connection: redis, prefix }),
+      delayMs,
+    );
+  }
+
+  enqueue(job: ClaudeMdRepositoryJobData): Promise<void> {
     return this.enqueuer.enqueue(job);
   }
 

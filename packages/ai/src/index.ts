@@ -59,3 +59,27 @@ export {
 } from "./fake/judge.js";
 export { redactSecrets, SECRET_PLACEHOLDER, type RedactionResult } from "./secrets.js";
 export { AiOutputError, type AiOutputErrorReason, type AiUsage } from "./usage.js";
+export {
+  AnthropicClaudeMdRuleJudge,
+  CLAUDE_MD_CONSISTENCY_EFFORT,
+} from "./anthropic/claude-md-consistency.js";
+export type {
+  ClaudeMdRuleConflict,
+  ClaudeMdRuleInput,
+  ClaudeMdRuleJudge,
+  ClaudeMdRuleVerdict,
+} from "./claude-md-consistency/judge.js";
+export {
+  buildClaudeMdConsistencyMessage,
+  CLAUDE_MD_CONSISTENCY_EXPLANATION_MAX,
+  CLAUDE_MD_CONSISTENCY_MAX_CHARS,
+  CLAUDE_MD_CONSISTENCY_MAX_RULES,
+  CLAUDE_MD_CONSISTENCY_PROMPT_VERSION,
+  CLAUDE_MD_CONSISTENCY_SYSTEM_PROMPT,
+  ruleKey,
+} from "./claude-md-consistency/prompt.v1.js";
+export {
+  FAKE_AI_CLAUDE_MD_CONFLICTS,
+  FAKE_CLAUDE_MD_CONSISTENCY_MODEL,
+  FakeClaudeMdRuleJudge,
+} from "./fake/claude-md-judge.js";

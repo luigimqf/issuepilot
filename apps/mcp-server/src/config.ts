@@ -13,6 +13,11 @@ export interface McpConfig {
   projectDir: string;
   /** Rótulo da máquina mostrado em "Meus dispositivos" (hostname). */
   clientLabel: string;
+  /**
+   * Versão do plugin informada à API. Só difere da real nos testes (`MCP_PLUGIN_VERSION_OVERRIDE`, aceita só
+   * com `NODE_ENV=test`), para simular um plugin fora da faixa suportada.
+   */
+  pluginVersion?: string;
 }
 
 export class ConfigError extends Error {
@@ -43,7 +48,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
     throw new ConfigError("ISSUE_PILOT_TOKEN_STORE aceita keychain ou file.");
   }
 
+  const versionOverride = env.MCP_PLUGIN_VERSION_OVERRIDE?.trim();
+  if (versionOverride && env.NODE_ENV !== "test") {
+    throw new ConfigError("MCP_PLUGIN_VERSION_OVERRIDE só é aceita com NODE_ENV=test.");
+  }
+
   return {
+    ...(versionOverride ? { pluginVersion: versionOverride } : {}),
     apiUrl: raw.replace(/\/+$/, ""),
     tokenStore,
     configDir: env.ISSUE_PILOT_CONFIG_DIR?.trim() || join(homedir(), ".issue-pilot"),

@@ -7,7 +7,12 @@ import {
   repositorySchema,
   ruleSchema,
 } from "@issue-pilot/contracts";
-import { consistencyFindingsRepo, integrationsRepo, rulesRepo } from "@issue-pilot/db";
+import {
+  consistencyFindingsRepo,
+  integrationsRepo,
+  repositoriesRepo,
+  rulesRepo,
+} from "@issue-pilot/db";
 import {
   FAKE_GITHUB_REPOSITORIES,
   IntegrationError,
@@ -348,16 +353,10 @@ describe("POST /repositories/{id}/claude-md-check (T16)", () => {
     expect(await eventsOf(t.db, tenant.id, "repository.claude_md_checked")).toHaveLength(0);
   });
 
-  it("corpo com content ou commitSha → 400; sem acesso → 404; GitHub fora → 424", async () => {
+  it("sem acesso → 404; GitHub fora → 424", async () => {
     const tenant = await newTenant();
     await connectGithub(tenant);
     const crm = await linkOk(tenant, "CRM", "acme/web");
-    expect(
-      await check(crm.id, tenant.users.admin!.token, { content: "# x", commitSha: "abc" }),
-    ).toMatchObject({
-      status: 400,
-      body: { code: "VALIDATION_ERROR", message: PROJECT_MESSAGES.claudeMdContentNotSupported },
-    });
     expect((await check(crm.id, tenant.users.devPag!.token)).status).toBe(404);
     expect((await check(uuidv7(), tenant.users.admin!.token)).status).toBe(404);
     const spy = githubFails("unavailable");
@@ -731,5 +730,197 @@ describe("GET /repositories/resolve (feature 007)", () => {
     }
     expect((await resolve(tenant.users.dev!.token)).status).toBe(400);
     expect((await resolve("", "git@github.com:acme/payments.git")).status).toBe(401);
+  });
+});
+
+describe("CLAUDE.md na feature 008: hash, modo content e checagem com as regras", () => {
+  const check = (repositoryId: string, token: string, body?: unknown) =>
+    call(t.baseUrl, "POST", `/repositories/${repositoryId}/claude-md-check`, { token, body });
+  const row = (tenant: SeededTenant, repositoryId: string) =>
+    t.db.withTenant(tenant.id, (tx) => repositoriesRepo.findRepository(tx, repositoryId));
+  const openFindings = (tenant: SeededTenant, repositoryId: string) =>
+    t.db.withTenant(tenant.id, (tx) =>
+      consistencyFindingsRepo.listOpenClaudeMdFindings(tx, [repositoryId]),
+    );
+  const paymentsContent = () =>
+    t.integrations.state.files.get("acme/payments@main:CLAUDE.md")!.content;
+
+  /** Regra ativa do tenant com um achado aberto de CLAUDE.md × regra no repositório. */
+  async function finding(tenant: SeededTenant, repositoryId: string): Promise<string> {
+    const created = await call(t.baseUrl, "POST", "/rules", {
+      token: tenant.users.admin!.token,
+      body: {
+        title: "Toda rota pública exige autenticação",
+        description: "Descrição.",
+        category: "security",
+        severity: "blocker",
+        scopeType: "tenant",
+        scopeId: null,
+      },
+    });
+    expect(created.status).toBe(201);
+    const rule = ruleSchema.parse(created.body);
+    await t.db.withTenant(tenant.id, (tx) =>
+      consistencyFindingsRepo.insertFinding(tx, {
+        id: uuidv7(),
+        tenantId: tenant.id,
+        kind: "claude_md_rule",
+        repositoryId,
+        claudeMdCommitSha: "abc",
+        ruleVersionIds: [rule.currentVersionId],
+        explanation: "O arquivo libera /public.",
+      }),
+    );
+    return rule.currentVersionId;
+  }
+
+  it("o vínculo grava o hash do conteúdo e enfileira a checagem; sem arquivo, nada", async () => {
+    const tenant = await newTenant();
+    await connectGithub(tenant);
+    const payments = await linkOk(tenant, "Pagamentos", "acme/payments");
+    const legacy = await linkOk(tenant, "Pagamentos", "acme/legacy");
+    expect((await row(tenant, payments.id))?.claudeMdContentSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect((await row(tenant, legacy.id))?.claudeMdContentSha256).toBeNull();
+    expect(t.claudeMdQueue.forRepository(payments.id)).toEqual([
+      { tenantId: tenant.id, repositoryId: payments.id },
+    ]);
+    expect(t.claudeMdQueue.forRepository(legacy.id)).toEqual([]);
+  });
+
+  it("revalidar enfileira enquanto o conteúdo não foi comparado; depois, só com conteúdo novo", async () => {
+    const tenant = await newTenant();
+    await connectGithub(tenant);
+    const repo = await linkOk(tenant, "Pagamentos", "acme/checkout");
+    const jobs = () => t.claudeMdQueue.forRepository(repo.id).length;
+    expect(jobs()).toBe(1);
+    // A checagem do vínculo ainda não rodou (fila simulada): revalidar pede de novo.
+    expect((await check(repo.id, tenant.users.admin!.token)).status).toBe(200);
+    expect(jobs()).toBe(2);
+    const sha = (await row(tenant, repo.id))!.claudeMdContentSha256!;
+    await t.db.withTenant(tenant.id, (tx) =>
+      repositoriesRepo.markClaudeMdConsistencyChecked(tx, repo.id, sha),
+    );
+    await check(repo.id, tenant.users.admin!.token);
+    expect(jobs()).toBe(2);
+
+    const state = t.integrations.state;
+    const previousHead = state.branchHeads.get("acme/checkout@main")!;
+    const newHead = "c".repeat(40);
+    state.branchHeads.set("acme/checkout@main", newHead);
+    state.setFile("acme/checkout", newHead, "CLAUDE.md", `${paymentsContent()}\nNota nova.\n`);
+    try {
+      await check(repo.id, tenant.users.admin!.token);
+      expect(jobs()).toBe(3);
+      expect((await row(tenant, repo.id))!.claudeMdContentSha256).not.toBe(sha);
+    } finally {
+      state.branchHeads.set("acme/checkout@main", previousHead);
+    }
+  });
+
+  it("modo content: confere as seções e compara com o validado, sem gravar, sem evento e sem GitHub", async () => {
+    const tenant = await newTenant();
+    await connectGithub(tenant);
+    const repo = await linkOk(tenant, "Pagamentos", "acme/payments");
+    const before = await row(tenant, repo.id);
+    const queued = t.claudeMdQueue.jobs.length;
+    const token = tenant.users.devPag!.token;
+    // O GitHub fora do ar não atrapalha: o modo content não o chama.
+    const spy = githubFails("unavailable");
+    try {
+      const same = await check(repo.id, token, { content: paymentsContent(), commitSha: "abc123" });
+      expect(same.status).toBe(200);
+      expect(claudeMdCheckSchema.parse(same.body)).toMatchObject({
+        status: "valid",
+        missingSections: [],
+        matchesValidated: true,
+        commitSha: "abc123",
+      });
+      // Fim de linha do Windows não conta como diferença.
+      const crlf = await check(repo.id, token, {
+        content: paymentsContent().replaceAll("\n", "\r\n"),
+      });
+      expect(crlf.body).toMatchObject({ status: "valid", matchesValidated: true, commitSha: null });
+
+      const partial = paymentsContent().replace("## Exemplos de referência", "## Outra coisa");
+      const different = await check(repo.id, token, { content: partial });
+      expect(different.body).toMatchObject({
+        status: "invalid",
+        missingSections: ["Exemplos de referência"],
+        matchesValidated: false,
+      });
+      expect((await check(repo.id, token, { content: "" })).body).toMatchObject({
+        status: "invalid",
+        matchesValidated: false,
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await row(tenant, repo.id)).toEqual(before);
+    expect(await eventsOf(t.db, tenant.id, "repository.claude_md_checked")).toHaveLength(0);
+    expect(t.claudeMdQueue.jobs.length).toBe(queued);
+  });
+
+  it("modo content: sem conteúdo validado → matchesValidated nulo; limite de tamanho; sem acesso → 404", async () => {
+    const tenant = await newTenant();
+    await connectGithub(tenant);
+    const legacy = await linkOk(tenant, "Pagamentos", "acme/legacy");
+    const crm = await linkOk(tenant, "CRM", "acme/web");
+    const token = tenant.users.devPag!.token;
+    expect((await check(legacy.id, token, { content: paymentsContent() })).body).toMatchObject({
+      status: "valid",
+      matchesValidated: null,
+    });
+    // O repositório continua "ausente": o que vale é o que o servidor leu do branch padrão.
+    expect((await row(tenant, legacy.id))?.claudeMdStatus).toBe("missing");
+    expect((await check(legacy.id, token, { content: "x".repeat(200_000) })).status).toBe(200);
+    expect((await check(legacy.id, token, { content: "x".repeat(200_001) })).status).toBe(400);
+    // Acima do limite do corpo JSON da API: 413, antes da validação.
+    expect((await check(legacy.id, token, { content: "x".repeat(1_100_000) })).body).toMatchObject({
+      code: "PAYLOAD_TOO_LARGE",
+    });
+    expect((await check(crm.id, token, { content: "# x" })).status).toBe(404);
+  });
+
+  it("a resposta traz as versões de regra em conflito; arquivo removido resolve os achados", async () => {
+    const tenant = await newTenant();
+    await connectGithub(tenant);
+    const repo = await linkOk(tenant, "Pagamentos", "acme/payments");
+    const versionId = await finding(tenant, repo.id);
+    const token = tenant.users.admin!.token;
+    expect((await check(repo.id, token)).body).toMatchObject({
+      status: "valid",
+      conflictingRuleVersionIds: [versionId],
+    });
+    expect((await check(repo.id, token, { content: "# x" })).body).toMatchObject({
+      conflictingRuleVersionIds: [versionId],
+    });
+
+    const state = t.integrations.state;
+    const previousHead = state.branchHeads.get("acme/payments@main")!;
+    // Commit novo sem o arquivo.
+    state.branchHeads.set("acme/payments@main", "d".repeat(40));
+    try {
+      expect((await check(repo.id, token)).body).toMatchObject({
+        status: "missing",
+        conflictingRuleVersionIds: [],
+      });
+      expect(await openFindings(tenant, repo.id)).toEqual([]);
+      expect((await row(tenant, repo.id))?.claudeMdContentSha256).toBeNull();
+    } finally {
+      state.branchHeads.set("acme/payments@main", previousHead);
+    }
+  });
+
+  it("desvincular resolve os achados do repositório", async () => {
+    const tenant = await newTenant();
+    await connectGithub(tenant);
+    const repo = await linkOk(tenant, "Pagamentos", "acme/payments");
+    await finding(tenant, repo.id);
+    expect(await openFindings(tenant, repo.id)).toHaveLength(1);
+    const res = await call(t.baseUrl, "DELETE", `/repositories/${repo.id}`, {
+      token: tenant.users.admin!.token,
+    });
+    expect(res.status).toBe(204);
+    expect(await openFindings(tenant, repo.id)).toEqual([]);
   });
 });

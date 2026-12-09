@@ -1,6 +1,6 @@
 // Textos do CLI (specs/features/007-login-cli-mcp/spec.md › Textos da interface). O MCP server escolhe o
 // texto pelo código de erro da API; nos demais erros, mostra a mensagem da própria API (pt-BR).
-import { CLI_MESSAGES } from "@issue-pilot/contracts";
+import { CLI_MESSAGES, CONFIG_HEALTH_MESSAGES } from "@issue-pilot/contracts";
 import { ApiRequestError, ApiUnavailableError } from "./api-client.js";
 
 export const MESSAGES = {
@@ -41,6 +41,8 @@ const BY_CODE: Record<string, string> = {
   TOKEN_REVOKED: MESSAGES.tokenRevoked,
   TOKEN_EXPIRED: MESSAGES.tokenExpired,
   TENANT_SUSPENDED: MESSAGES.tenantSuspended,
+  // Pendência bloqueante na saúde da configuração (feature 008): `spec` e `dev` recusam rodar.
+  CONFIG_INCOMPLETE: CONFIG_HEALTH_MESSAGES.blocking,
 };
 
 /** Texto que o dev vê para um erro. Nunca leva detalhes internos (pilha, endereço, token). */

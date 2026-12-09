@@ -64,6 +64,38 @@ describe("migrações (db:migrate)", () => {
   });
 });
 
+describe("migração 0013_config_health (feature 008)", () => {
+  it("repositories ganha os dois hashes do CLAUDE.md", async () => {
+    const columns = await migrator<Array<{ column_name: string }>>`
+      select column_name from information_schema.columns
+      where table_name = 'repositories' and column_name like 'claude_md_%sha256'
+      order by column_name`;
+    expect(columns.map((c) => c.column_name)).toEqual([
+      "claude_md_consistency_sha256",
+      "claude_md_content_sha256",
+    ]);
+  });
+
+  it("o único dos achados abertos inclui o repositório", async () => {
+    const [index] = await migrator<Array<{ indexdef: string }>>`
+      select indexdef from pg_indexes where indexname = 'consistency_findings_open_key'`;
+    expect(index?.indexdef).toMatch(/UNIQUE/);
+    expect(index?.indexdef).toMatch(/COALESCE\(repository_id/i);
+    expect(index?.indexdef).toMatch(/resolved_at IS NULL/i);
+    const [byRepository] = await migrator<Array<{ indexdef: string }>>`
+      select indexdef from pg_indexes where indexname = 'consistency_findings_open_repository_idx'`;
+    expect(byRepository?.indexdef).toMatch(/repository_id/);
+  });
+
+  it("tenants continua com RLS forçado depois da marcação do onboarding", async () => {
+    const [table] = await migrator<
+      Array<{ relrowsecurity: boolean; relforcerowsecurity: boolean }>
+    >`
+      select relrowsecurity, relforcerowsecurity from pg_class where relname = 'tenants'`;
+    expect(table).toEqual({ relrowsecurity: true, relforcerowsecurity: true });
+  });
+});
+
 describe("createDbClient", () => {
   it("executa consultas com o papel da aplicação", async () => {
     const client = createDbClient(requiredEnv("DATABASE_URL"), { max: 1 });

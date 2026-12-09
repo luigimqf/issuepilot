@@ -40,3 +40,44 @@ export function ruleConsistencyJobId(
 ): string {
   return `rule-consistency_${job.ruleId}_v${job.version}`;
 }
+
+// ── Checagem `CLAUDE.md` × regra (feature 008; ADR-0007 e ADR-0011) ──
+
+/** Compara o `CLAUDE.md` validado de um repositório com as regras ativas efetivas dele (fila `rules`). */
+export const CLAUDE_MD_CONSISTENCY_CHECK_JOB = "claude_md.consistency.check";
+
+/** O arquivo mudou (vínculo, revalidação ou push): compara com todas as regras efetivas do repositório. */
+export interface ClaudeMdRepositoryJobData {
+  tenantId: string;
+  repositoryId: string;
+}
+
+/** Uma regra ganhou versão ou foi aprovada: compara só ela, nos repositórios em que vale. */
+export interface ClaudeMdRuleJobData {
+  tenantId: string;
+  ruleId: string;
+  /** Versão que motivou o job (a checagem sempre confere a versão atual). */
+  version: number;
+}
+
+export type ClaudeMdConsistencyJobData = ClaudeMdRepositoryJobData | ClaudeMdRuleJobData;
+
+export const isClaudeMdRepositoryJob = (
+  job: ClaudeMdConsistencyJobData,
+): job is ClaudeMdRepositoryJobData => "repositoryId" in job;
+
+/** Mesmas opções da checagem regra × regra: 3 tentativas e saída da fila ao terminar. */
+export const CLAUDE_MD_CONSISTENCY_JOB_OPTIONS = RULE_CONSISTENCY_JOB_OPTIONS;
+
+/**
+ * Espera do job do arquivo (`CLAUDE_MD_CONSISTENCY_DELAY_MS`): vários pushes seguidos viram um job só,
+ * porque o id é por repositório e o conteúdo é lido na hora de processar.
+ */
+export const CLAUDE_MD_CONSISTENCY_DEFAULT_DELAY_MS = 60_000;
+
+/** Id do job: um por repositório, ou um por regra e versão (o BullMQ não aceita ":" em id próprio). */
+export function claudeMdConsistencyJobId(job: ClaudeMdConsistencyJobData): string {
+  return isClaudeMdRepositoryJob(job)
+    ? `claude-md-consistency_repo_${job.repositoryId}`
+    : `claude-md-consistency_rule_${job.ruleId}_v${job.version}`;
+}

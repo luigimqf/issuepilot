@@ -1,0 +1,911 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mockup · Início / Saúde da configuração — issue-pilot</title>
+    <!--
+      Mockup da feature 008 (RF-012): tela Início (/), que passa a ser a Saúde da configuração para quem tem
+      config_health.read (Tenant Admin e Tech Lead). Os outros papéis continuam com a saudação de hoje.
+      Mostra as mesmas checagens de GET /config-health: sem projeto, só as da empresa; com projeto (?projeto=<id>),
+      também as do projeto e as de cada repositório dele. Os itens bloqueantes pendentes vêm primeiro.
+      Status (ok · aviso · faltando), grupos, títulos, mensagens e próximos passos são os textos aprovados da
+      spec; "Resolver" leva à tela que resolve o item.
+      Selos: a cor fica no ícone e na borda; o texto continua na cor normal (contraste).
+      Textos marcados com o selo "proposto" NÃO estão na spec e precisam de aprovação.
+      Cores, fontes e raios de design/tokens.json (claro e escuro).
+      Use os botões do topo para alternar o estado mostrado e o tema.
+    -->
+    <style>
+      :root {
+        --primary: #2563eb;
+        --primary-foreground: #ffffff;
+        --background: #ffffff;
+        --foreground: #0f172a;
+        --muted: #f1f5f9;
+        --muted-foreground: #64748b;
+        --border: #e2e8f0;
+        --success: #16a34a;
+        --warning: #d97706;
+        --danger: #dc2626;
+        --radius-sm: 0.25rem;
+        --radius-md: 0.5rem;
+        --radius-lg: 0.75rem;
+        --font-sans: Inter, system-ui, sans-serif;
+        --font-mono: "JetBrains Mono", ui-monospace, monospace;
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        --primary: #60a5fa;
+        --primary-foreground: #0b1120;
+        --background: #0b1120;
+        --foreground: #e2e8f0;
+        --muted: #1e293b;
+        --muted-foreground: #94a3b8;
+        --border: #334155;
+        --success: #22c55e;
+        --warning: #f59e0b;
+        --danger: #f87171;
+        color-scheme: dark;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: var(--font-sans);
+        font-size: 14px;
+        line-height: 1.5;
+        color: var(--foreground);
+        background: var(--background);
+      }
+      button, input, select { font: inherit; color: inherit; }
+
+      /* Barra do mockup (não faz parte da tela) */
+      .mock-bar {
+        position: sticky; top: 0; z-index: 50;
+        display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;
+        padding: 0.5rem 1rem; border-bottom: 1px dashed var(--border);
+        background: var(--muted); font-size: 12px;
+      }
+      .mock-bar strong { margin-right: 0.5rem; }
+      .mock-bar button {
+        border: 1px solid var(--border); background: var(--background);
+        border-radius: var(--radius-sm); padding: 0.125rem 0.5rem; cursor: pointer;
+      }
+      .mock-bar button[aria-pressed="true"] { border-color: var(--primary); color: var(--primary); }
+      .proposed {
+        display: inline-block; margin-left: 0.25rem; padding: 0 0.25rem;
+        border: 1px dashed var(--warning); border-radius: var(--radius-sm);
+        font-size: 10px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase;
+        color: var(--muted-foreground); vertical-align: middle;
+      }
+      body.hide-proposed .proposed { display: none; }
+
+      /* Shell */
+      .shell { display: grid; grid-template-columns: 232px 1fr; min-height: calc(100vh - 41px); }
+      .sidebar {
+        border-right: 1px solid var(--border); padding: 1rem 0.75rem;
+        display: flex; flex-direction: column; gap: 1rem;
+      }
+      .brand { font-weight: 600; padding: 0 0.5rem; }
+      .tenant { font-size: 12px; color: var(--muted-foreground); padding: 0 0.5rem; }
+      .nav { display: flex; flex-direction: column; gap: 2px; }
+      .nav a {
+        display: flex; align-items: center; gap: 0.5rem; padding: 0.375rem 0.5rem;
+        border-radius: var(--radius-md); color: var(--muted-foreground); text-decoration: none;
+      }
+      .nav a[aria-current="page"] { background: var(--muted); color: var(--foreground); font-weight: 500; }
+      .nav svg, .icon { width: 16px; height: 16px; flex: none; }
+      .user-menu {
+        margin-top: auto; display: flex; gap: 0.5rem; align-items: center;
+        padding: 0.5rem; border-top: 1px solid var(--border); font-size: 12px;
+      }
+      .avatar {
+        width: 28px; height: 28px; border-radius: 999px; background: var(--muted);
+        display: grid; place-items: center; font-weight: 600; font-size: 11px;
+      }
+      main { padding: 1.5rem 2rem 3rem; max-width: 1120px; width: 100%; min-width: 0; }
+
+      /* Cabeçalho */
+      .page-header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1.25rem; }
+      h1 { font-size: 20px; font-weight: 600; margin: 0; }
+      h2 { font-size: 15px; font-weight: 600; margin: 0; }
+      .subtle { color: var(--muted-foreground); }
+
+      /* Botões */
+      .btn {
+        display: inline-flex; align-items: center; gap: 0.375rem; justify-content: center;
+        height: 34px; padding: 0 0.875rem; border-radius: var(--radius-md);
+        border: 1px solid var(--border); background: var(--background); cursor: pointer; font-weight: 500;
+      }
+      .btn-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
+      .btn-ghost { border-color: transparent; background: transparent; }
+      .btn-sm { height: 28px; padding: 0 0.5rem; font-size: 13px; }
+      .btn:focus-visible, input:focus-visible, select:focus-visible, .nav a:focus-visible {
+        outline: 2px solid var(--primary); outline-offset: 2px;
+      }
+
+      /* Cartões e tabelas */
+      .card { border: 1px solid var(--border); border-radius: var(--radius-lg); margin-bottom: 1.5rem; }
+      .card-header { display: flex; justify-content: space-between; align-items: center; padding: 0.875rem 1rem; border-bottom: 1px solid var(--border); }
+      .card-body { padding: 1rem; }
+      .table-wrap { overflow-x: auto; }
+      table { width: 100%; border-collapse: collapse; }
+      th, td { text-align: left; padding: 0.625rem 1rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
+      th { font-size: 12px; font-weight: 500; color: var(--muted-foreground); white-space: nowrap; }
+      tr:last-child td { border-bottom: 0; }
+      .person { display: flex; flex-direction: column; }
+      .person small { color: var(--muted-foreground); }
+      .badges { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+      .badge {
+        display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.0625rem 0.5rem;
+        border-radius: 999px; border: 1px solid var(--border); font-size: 12px; white-space: nowrap;
+      }
+      .badge .scope { color: var(--muted-foreground); }
+      .badge button { border: 0; background: none; padding: 0; cursor: pointer; color: var(--muted-foreground); line-height: 1; }
+      .status { display: inline-flex; align-items: center; gap: 0.375rem; font-size: 13px; }
+      .dot { width: 8px; height: 8px; border-radius: 999px; background: var(--success); }
+      .dot.off { background: var(--muted-foreground); }
+      .dot.warn { background: var(--warning); }
+      .mono { font-family: var(--font-mono); font-size: 12px; }
+      .actions { display: flex; gap: 0.25rem; justify-content: flex-end; }
+
+      /* Formulários */
+      .field { display: flex; flex-direction: column; gap: 0.375rem; margin-bottom: 1rem; }
+      label, .label { font-weight: 500; }
+      .help { font-size: 12px; color: var(--muted-foreground); }
+      input[type="email"], input[type="text"], input[type="number"], select {
+        height: 36px; padding: 0 0.625rem; border: 1px solid var(--border);
+        border-radius: var(--radius-md); background: var(--background); width: 100%;
+      }
+      input[type="number"] { width: 96px; }
+      .invalid { border-color: var(--danger) !important; }
+      .error-text { font-size: 12px; color: var(--danger); display: flex; gap: 0.25rem; align-items: center; }
+      .radios { display: flex; gap: 1rem; flex-wrap: wrap; }
+      .radios label { font-weight: 400; display: flex; gap: 0.375rem; align-items: center; }
+      .row { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+
+      /* Alertas e toasts */
+      .alert {
+        display: flex; gap: 0.5rem; align-items: flex-start; padding: 0.75rem 1rem;
+        border: 1px solid var(--border); border-left: 4px solid var(--danger);
+        border-radius: var(--radius-md); margin-bottom: 1rem;
+      }
+      .toast {
+        position: fixed; right: 1.5rem; bottom: 1.5rem; z-index: 40;
+        display: flex; gap: 0.5rem; align-items: center; padding: 0.75rem 1rem;
+        border: 1px solid var(--border); border-left: 4px solid var(--success);
+        border-radius: var(--radius-md); background: var(--background); box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+      }
+
+      /* Diálogo */
+      .overlay { position: fixed; inset: 0; z-index: 45; background: rgb(15 23 42 / 0.45); display: grid; place-items: center; padding: 1rem; }
+      .dialog {
+        width: min(480px, 100%); background: var(--background); border: 1px solid var(--border);
+        border-radius: var(--radius-lg); box-shadow: 0 16px 48px rgb(0 0 0 / 0.2);
+      }
+      .dialog header { padding: 1rem 1.25rem 0; }
+      .dialog .body { padding: 1rem 1.25rem; }
+      .dialog footer { display: flex; justify-content: flex-end; gap: 0.5rem; padding: 0 1.25rem 1.25rem; }
+
+      /* Estado vazio e página sem tenant */
+      .empty { text-align: center; padding: 2rem 1rem; color: var(--muted-foreground); }
+      .empty svg { width: 28px; height: 28px; margin-bottom: 0.5rem; }
+      .no-tenant { min-height: calc(100vh - 41px); display: grid; place-items: center; padding: 2rem; text-align: center; }
+      .no-tenant .box { max-width: 420px; }
+
+      [hidden] { display: none !important; }
+
+      @media (max-width: 760px) {
+        .shell { grid-template-columns: 1fr; }
+        .sidebar { flex-direction: row; flex-wrap: wrap; align-items: center; border-right: 0; border-bottom: 1px solid var(--border); }
+        .nav { flex-direction: row; }
+        .user-menu { margin-top: 0; border-top: 0; margin-left: auto; }
+        main { padding: 1rem; }
+        .page-header { flex-direction: column; align-items: stretch; }
+        .row { grid-template-columns: 1fr; }
+        .hide-sm { display: none; }
+      }
+
+      /* Saúde da configuração */
+      .lead { color: var(--muted-foreground); margin: -0.75rem 0 1.25rem; max-width: 640px; }
+      .scope { display: flex; gap: 0.5rem; align-items: center; }
+      .scope select { width: 220px; }
+      .summary {
+        display: flex; gap: 0.5rem; align-items: flex-start; padding: 0.75rem 1rem; margin-bottom: 1.25rem;
+        border: 1px solid var(--border); border-left: 4px solid var(--border); border-radius: var(--radius-md);
+      }
+      .summary.is-missing { border-left-color: var(--danger); }
+      .summary.is-warning { border-left-color: var(--warning); }
+      .summary.is-ok { border-left-color: var(--success); }
+      .summary svg { margin-top: 2px; }
+      .group-status { display: inline-flex; align-items: center; gap: 0.375rem; font-size: 13px; }
+      .checks { list-style: none; margin: 0; padding: 0; }
+      .check { display: grid; grid-template-columns: 20px 1fr auto; gap: 0.75rem; padding: 0.75rem 1rem; border-bottom: 1px solid var(--border); align-items: start; }
+      .check:last-child { border-bottom: 0; }
+      .check svg { width: 18px; height: 18px; margin-top: 1px; }
+      /* A cor fica no ícone e na borda; o texto continua na cor normal (contraste). */
+      .is-ok > svg, .group-status.is-ok svg { color: var(--success); }
+      .is-warning > svg, .group-status.is-warning svg { color: var(--warning); }
+      .is-missing > svg, .group-status.is-missing svg { color: var(--danger); }
+      .check-title { font-weight: 500; }
+      .check-title .repo { font-family: var(--font-mono); font-size: 12px; font-weight: 400; color: var(--muted-foreground); margin-left: 0.375rem; }
+      .check p { margin: 0.125rem 0 0; }
+      .next { color: var(--muted-foreground); }
+      .tag { display: inline-block; margin-left: 0.375rem; padding: 0 0.375rem; border: 1px solid var(--danger); border-radius: var(--radius-sm); font-size: 11px; font-weight: 500; }
+      .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    </style>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <!-- Ícones Lucide (home, users, folder, check, alert-circle, alert-triangle, x-circle, arrow-right) -->
+      <symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10a2 2 0 0 1 .7-1.5l7-6a2 2 0 0 1 2.6 0l7 6a2 2 0 0 1 .7 1.5v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-8h6v8"/></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></symbol>
+      <symbol id="i-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+      <symbol id="i-missing" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
+    </svg>
+
+    <div class="mock-bar" role="toolbar" aria-label="Controles do mockup (não fazem parte da tela)">
+      <strong>Mockup</strong>
+      <span>Estado:</span>
+      <button data-state="pendencias" aria-pressed="true">Com bloqueantes</button>
+      <button data-state="avisos">Só avisos</button>
+      <button data-state="ok">Tudo ok</button>
+      <button data-state="empresa">Só a empresa</button>
+      <button data-state="sem-repositorios">Projeto sem repositório</button>
+      <button data-state="erro">Erro ao carregar</button>
+      <button data-state="outros-papeis">PO / Developer</button>
+      <span style="margin-left: 1rem">Tema:</span>
+      <button data-theme-choice="light" aria-pressed="true">Claro</button>
+      <button data-theme-choice="dark">Escuro</button>
+      <span style="margin-left: 1rem"></span>
+      <button id="toggle-proposed" aria-pressed="true">Mostrar selos "proposto"</button>
+    </div>
+
+    <div class="shell">
+      <aside class="sidebar">
+        <div>
+          <div class="brand">issue-pilot</div>
+          <div class="tenant">Acme</div>
+        </div>
+        <nav class="nav" aria-label="Menu principal">
+          <a href="#" aria-current="page"><svg><use href="#i-home" /></svg>Início</a>
+          <a href="#"><svg><use href="#i-users" /></svg>Usuários e papéis</a>
+          <a href="#"><svg><use href="#i-folder" /></svg>Projetos</a>
+        </nav>
+        <div class="user-menu">
+          <div class="avatar" aria-hidden="true">CT</div>
+          <div class="hide-sm">
+            <div>Carla Teixeira</div>
+            <div class="subtle">Tech Lead</div>
+          </div>
+        </div>
+      </aside>
+
+      <main>
+        <div data-show="pendencias">
+        <div class="page-header">
+          <h1>Saúde da configuração</h1>
+          <div class="scope">
+            <label for="projeto">Projeto<span class="proposed">proposto</span></label>
+            <select id="projeto">
+              <option>Só a empresa</option>
+              <option selected>Pagamentos</option>
+              <option>CRM</option>
+            </select>
+          </div>
+        </div>
+        <p class="lead">O que falta para a pipeline rodar neste projeto. Resolva primeiro os itens bloqueantes.<span class="proposed">proposto</span></p>
+          <div class="summary is-missing" role="status">
+            <svg class="icon" aria-hidden="true" style="color: var(--danger)"><use href="#i-missing" /></svg>
+            <div>Há 2 pendências bloqueantes e 3 avisos. Enquanto houver pendência bloqueante, a pipeline não roda neste projeto.<span class="proposed">proposto</span></div>
+          </div>
+          <section class="card" aria-label="CLAUDE.md do projeto">
+            <div class="card-header">
+              <h2>CLAUDE.md do projeto</h2>
+              <span class="group-status is-missing"><svg class="icon" aria-hidden="true"><use href="#i-missing" /></svg>faltando</span>
+            </div>
+            <ul class="checks">
+              <li class="check is-missing">
+                <svg aria-hidden="true"><use href="#i-missing" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">faltando: </span>CLAUDE.md presente<span class="repo">acme/legacy</span><span class="tag">Bloqueante<span class="proposed">proposto</span></span></div>
+                  <p>O repositório acme/legacy não tem CLAUDE.md na raiz do branch padrão.</p>
+                  <p class="next">Crie o CLAUDE.md (o /issue-pilot:doc gera um rascunho), faça o commit e o push no branch padrão.</p>
+                </div>
+                <div><a class="btn btn-sm" href="#" aria-label="Resolver CLAUDE.md presente">Resolver</a></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>CLAUDE.md presente<span class="repo">acme/payments</span></div>
+                </div>
+                <div></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Seções do CLAUDE.md<span class="repo">acme/payments</span></div>
+                </div>
+                <div></div>
+              </li>
+              <li class="check is-warning">
+                <svg aria-hidden="true"><use href="#i-warn" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">aviso: </span>CLAUDE.md e regras<span class="repo">acme/payments</span></div>
+                  <p>O CLAUDE.md de acme/payments conflita com a regra "Toda rota pública exige autenticação" (versão 2): o arquivo diz que as rotas de /public não exigem autenticação.</p>
+                  <p class="next">Ajuste o CLAUDE.md ou a regra, em Regras.</p>
+                </div>
+                <div><a class="btn btn-sm" href="#" aria-label="Resolver CLAUDE.md e regras">Resolver</a></div>
+              </li>
+            </ul>
+          </section>
+          <section class="card" aria-label="Perfil do projeto">
+            <div class="card-header">
+              <h2>Perfil do projeto</h2>
+              <span class="group-status is-missing"><svg class="icon" aria-hidden="true"><use href="#i-missing" /></svg>faltando</span>
+            </div>
+            <ul class="checks">
+              <li class="check is-missing">
+                <svg aria-hidden="true"><use href="#i-missing" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">faltando: </span>Comando de teste<span class="repo">acme/legacy</span><span class="tag">Bloqueante<span class="proposed">proposto</span></span></div>
+                  <p>O perfil de acme/legacy não tem comando de teste.</p>
+                  <p class="next">Informe o comando de teste no perfil do projeto, em Projetos.</p>
+                </div>
+                <div><a class="btn btn-sm" href="#" aria-label="Resolver Comando de teste">Resolver</a></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Comando de teste<span class="repo">acme/payments</span></div>
+                </div>
+                <div></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Convenções de branch, commit e PR</div>
+                </div>
+                <div></div>
+              </li>
+            </ul>
+          </section>
+          <section class="card" aria-label="Integrações">
+            <div class="card-header">
+              <h2>Integrações</h2>
+              <span class="group-status is-ok"><svg class="icon" aria-hidden="true"><use href="#i-check" /></svg>ok</span>
+            </div>
+            <ul class="checks">
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Jira conectado</div>
+                </div>
+                <div></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>GitHub conectado</div>
+                </div>
+                <div></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Acesso ao Jira</div>
+                </div>
+                <div></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Acesso ao GitHub</div>
+                </div>
+                <div></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Mapeamento de status</div>
+                </div>
+                <div></div>
+              </li>
+            </ul>
+          </section>
+          <section class="card" aria-label="Regras e conhecimento">
+            <div class="card-header">
+              <h2>Regras e conhecimento</h2>
+              <span class="group-status is-warning"><svg class="icon" aria-hidden="true"><use href="#i-warn" /></svg>aviso</span>
+            </div>
+            <ul class="checks">
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Regras ativas</div>
+                </div>
+                <div></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Regras sem conflito</div>
+                </div>
+                <div></div>
+              </li>
+              <li class="check is-warning">
+                <svg aria-hidden="true"><use href="#i-warn" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">aviso: </span>Documentos indexados</div>
+                  <p>1 documento(s) da base de conhecimento com falha na indexação.</p>
+                  <p class="next">Abra a Base de conhecimento, veja o motivo e envie uma nova versão.</p>
+                </div>
+                <div><a class="btn btn-sm" href="#" aria-label="Resolver Documentos indexados">Resolver</a></div>
+              </li>
+            </ul>
+          </section>
+          <section class="card" aria-label="Templates de tarefa">
+            <div class="card-header">
+              <h2>Templates de tarefa</h2>
+              <span class="group-status is-warning"><svg class="icon" aria-hidden="true"><use href="#i-warn" /></svg>aviso</span>
+            </div>
+            <ul class="checks">
+              <li class="check is-warning">
+                <svg aria-hidden="true"><use href="#i-warn" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">aviso: </span>Templates por tipo</div>
+                  <p>Não há template de tarefa para: spike.</p>
+                  <p class="next">Crie os templates que faltam em Templates de tarefa.</p>
+                </div>
+                <div><a class="btn btn-sm" href="#" aria-label="Resolver Templates por tipo">Resolver</a></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Definition of Ready</div>
+                </div>
+                <div></div>
+              </li>
+            </ul>
+          </section>
+        </div>
+
+        <div data-show="avisos">
+        <div class="page-header">
+          <h1>Saúde da configuração</h1>
+          <div class="scope">
+            <label for="projeto">Projeto<span class="proposed">proposto</span></label>
+            <select id="projeto">
+              <option>Só a empresa</option>
+              <option selected>Pagamentos</option>
+              <option>CRM</option>
+            </select>
+          </div>
+        </div>
+        <p class="lead">O que falta para a pipeline rodar neste projeto. Resolva primeiro os itens bloqueantes.<span class="proposed">proposto</span></p>
+          <div class="summary is-warning" role="status">
+            <svg class="icon" aria-hidden="true" style="color: var(--warning)"><use href="#i-warn" /></svg>
+            <div>Nenhuma pendência bloqueante. Há 1 aviso para revisar.<span class="proposed">proposto</span></div>
+          </div>
+          <section class="card" aria-label="Templates de tarefa">
+            <div class="card-header">
+              <h2>Templates de tarefa</h2>
+              <span class="group-status is-warning"><svg class="icon" aria-hidden="true"><use href="#i-warn" /></svg>aviso</span>
+            </div>
+            <ul class="checks">
+              <li class="check is-warning">
+                <svg aria-hidden="true"><use href="#i-warn" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">aviso: </span>Templates por tipo</div>
+                  <p>Não há template de tarefa para: spike.</p>
+                  <p class="next">Crie os templates que faltam em Templates de tarefa.</p>
+                </div>
+                <div><a class="btn btn-sm" href="#" aria-label="Resolver Templates por tipo">Resolver</a></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Definition of Ready</div>
+                </div>
+                <div></div>
+              </li>
+            </ul>
+          </section>
+          <section class="card" aria-label="Integrações">
+            <div class="card-header">
+              <h2>Integrações</h2>
+              <span class="group-status is-ok"><svg class="icon" aria-hidden="true"><use href="#i-check" /></svg>ok</span>
+            </div>
+            <ul class="checks">
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Jira conectado</div>
+                </div>
+                <div></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>GitHub conectado</div>
+                </div>
+                <div></div>
+              </li>
+            </ul>
+          </section>
+        </div>
+
+        <div data-show="ok">
+        <div class="page-header">
+          <h1>Saúde da configuração</h1>
+          <div class="scope">
+            <label for="projeto">Projeto<span class="proposed">proposto</span></label>
+            <select id="projeto">
+              <option>Só a empresa</option>
+              <option selected>Pagamentos</option>
+              <option>CRM</option>
+            </select>
+          </div>
+        </div>
+        <p class="lead">O que falta para a pipeline rodar neste projeto. Resolva primeiro os itens bloqueantes.<span class="proposed">proposto</span></p>
+          <div class="summary is-ok" role="status">
+            <svg class="icon" aria-hidden="true" style="color: var(--success)"><use href="#i-check" /></svg>
+            <div>Tudo certo com a configuração deste projeto.<span class="proposed">proposto</span></div>
+          </div>
+          <section class="card" aria-label="Integrações">
+            <div class="card-header">
+              <h2>Integrações</h2>
+              <span class="group-status is-ok"><svg class="icon" aria-hidden="true"><use href="#i-check" /></svg>ok</span>
+            </div>
+            <ul class="checks">
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Jira conectado</div>
+                </div>
+                <div></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>GitHub conectado</div>
+                </div>
+                <div></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Acesso ao Jira</div>
+                </div>
+                <div></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Acesso ao GitHub</div>
+                </div>
+                <div></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Mapeamento de status</div>
+                </div>
+                <div></div>
+              </li>
+            </ul>
+          </section>
+          <section class="card" aria-label="CLAUDE.md do projeto">
+            <div class="card-header">
+              <h2>CLAUDE.md do projeto</h2>
+              <span class="group-status is-ok"><svg class="icon" aria-hidden="true"><use href="#i-check" /></svg>ok</span>
+            </div>
+            <ul class="checks">
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>CLAUDE.md presente<span class="repo">acme/payments</span></div>
+                </div>
+                <div></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Seções do CLAUDE.md<span class="repo">acme/payments</span></div>
+                </div>
+                <div></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>CLAUDE.md e regras<span class="repo">acme/payments</span></div>
+                </div>
+                <div></div>
+              </li>
+            </ul>
+          </section>
+          <section class="card" aria-label="Perfil do projeto">
+            <div class="card-header">
+              <h2>Perfil do projeto</h2>
+              <span class="group-status is-ok"><svg class="icon" aria-hidden="true"><use href="#i-check" /></svg>ok</span>
+            </div>
+            <ul class="checks">
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Comando de teste<span class="repo">acme/payments</span></div>
+                </div>
+                <div></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Stack<span class="repo">acme/payments</span></div>
+                </div>
+                <div></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Convenções de branch, commit e PR</div>
+                </div>
+                <div></div>
+              </li>
+            </ul>
+          </section>
+          <section class="card" aria-label="Regras e conhecimento">
+            <div class="card-header">
+              <h2>Regras e conhecimento</h2>
+              <span class="group-status is-ok"><svg class="icon" aria-hidden="true"><use href="#i-check" /></svg>ok</span>
+            </div>
+            <ul class="checks">
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Regras ativas</div>
+                </div>
+                <div></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Regras sem conflito</div>
+                </div>
+                <div></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Documentos indexados</div>
+                </div>
+                <div></div>
+              </li>
+            </ul>
+          </section>
+          <section class="card" aria-label="Templates de tarefa">
+            <div class="card-header">
+              <h2>Templates de tarefa</h2>
+              <span class="group-status is-ok"><svg class="icon" aria-hidden="true"><use href="#i-check" /></svg>ok</span>
+            </div>
+            <ul class="checks">
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Templates por tipo</div>
+                </div>
+                <div></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Definition of Ready</div>
+                </div>
+                <div></div>
+              </li>
+            </ul>
+          </section>
+        </div>
+
+        <div data-show="empresa">
+        <div class="page-header">
+          <h1>Saúde da configuração</h1>
+          <div class="scope">
+            <label for="projeto">Projeto<span class="proposed">proposto</span></label>
+            <select id="projeto">
+              <option selected>Só a empresa</option>
+              <option>Pagamentos</option>
+              <option>CRM</option>
+            </select>
+          </div>
+        </div>
+        <p class="lead">O que falta para a pipeline rodar neste projeto. Resolva primeiro os itens bloqueantes.<span class="proposed">proposto</span></p>
+          <div class="summary is-missing" role="status">
+            <svg class="icon" aria-hidden="true" style="color: var(--danger)"><use href="#i-missing" /></svg>
+            <div>Há 1 pendência bloqueante e 1 aviso. Escolha um projeto para ver também o CLAUDE.md e o perfil dos repositórios dele.<span class="proposed">proposto</span></div>
+          </div>
+          <section class="card" aria-label="Integrações">
+            <div class="card-header">
+              <h2>Integrações</h2>
+              <span class="group-status is-missing"><svg class="icon" aria-hidden="true"><use href="#i-missing" /></svg>faltando</span>
+            </div>
+            <ul class="checks">
+              <li class="check is-missing">
+                <svg aria-hidden="true"><use href="#i-missing" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">faltando: </span>Jira conectado<span class="tag">Bloqueante<span class="proposed">proposto</span></span></div>
+                  <p>O Jira não está conectado.</p>
+                  <p class="next">Conecte o Jira em Integrações.</p>
+                </div>
+                <div><a class="btn btn-sm" href="#" aria-label="Resolver Jira conectado">Resolver</a></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>GitHub conectado</div>
+                </div>
+                <div></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Acesso ao GitHub</div>
+                </div>
+                <div></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Mapeamento de status</div>
+                </div>
+                <div></div>
+              </li>
+            </ul>
+          </section>
+          <section class="card" aria-label="Regras e conhecimento">
+            <div class="card-header">
+              <h2>Regras e conhecimento</h2>
+              <span class="group-status is-warning"><svg class="icon" aria-hidden="true"><use href="#i-warn" /></svg>aviso</span>
+            </div>
+            <ul class="checks">
+              <li class="check is-warning">
+                <svg aria-hidden="true"><use href="#i-warn" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">aviso: </span>Regras ativas</div>
+                  <p>Nenhuma regra ativa vale para este escopo.</p>
+                  <p class="next">Cadastre as regras da empresa em Regras.</p>
+                </div>
+                <div><a class="btn btn-sm" href="#" aria-label="Resolver Regras ativas">Resolver</a></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Documentos indexados</div>
+                </div>
+                <div></div>
+              </li>
+            </ul>
+          </section>
+          <section class="card" aria-label="Templates de tarefa">
+            <div class="card-header">
+              <h2>Templates de tarefa</h2>
+              <span class="group-status is-ok"><svg class="icon" aria-hidden="true"><use href="#i-check" /></svg>ok</span>
+            </div>
+            <ul class="checks">
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Templates por tipo</div>
+                </div>
+                <div></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Definition of Ready</div>
+                </div>
+                <div></div>
+              </li>
+            </ul>
+          </section>
+        </div>
+
+        <div data-show="sem-repositorios">
+        <div class="page-header">
+          <h1>Saúde da configuração</h1>
+          <div class="scope">
+            <label for="projeto">Projeto<span class="proposed">proposto</span></label>
+            <select id="projeto">
+              <option>Só a empresa</option>
+              <option>Pagamentos</option>
+              <option selected>CRM</option>
+            </select>
+          </div>
+        </div>
+        <p class="lead">O que falta para a pipeline rodar neste projeto. Resolva primeiro os itens bloqueantes.<span class="proposed">proposto</span></p>
+          <div class="summary is-ok" role="status">
+            <svg class="icon" aria-hidden="true" style="color: var(--success)"><use href="#i-check" /></svg>
+            <div>Tudo certo com a configuração deste projeto.<span class="proposed">proposto</span></div>
+          </div>
+          <div class="card"><div class="empty">Este projeto ainda não tem repositório vinculado. Vincule um repositório em Projetos para ver o CLAUDE.md e o perfil dele aqui.<span class="proposed">proposto</span></div></div>
+          <section class="card" aria-label="Integrações">
+            <div class="card-header">
+              <h2>Integrações</h2>
+              <span class="group-status is-ok"><svg class="icon" aria-hidden="true"><use href="#i-check" /></svg>ok</span>
+            </div>
+            <ul class="checks">
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>Jira conectado</div>
+                </div>
+                <div></div>
+              </li>
+              <li class="check is-ok">
+                <svg aria-hidden="true"><use href="#i-check" /></svg>
+                <div>
+                  <div class="check-title"><span class="sr">ok: </span>GitHub conectado</div>
+                </div>
+                <div></div>
+              </li>
+            </ul>
+          </section>
+        </div>
+
+        <div data-show="erro">
+        <div class="page-header">
+          <h1>Saúde da configuração</h1>
+          <div class="scope">
+            <label for="projeto">Projeto<span class="proposed">proposto</span></label>
+            <select id="projeto">
+              <option>Só a empresa</option>
+              <option selected>Pagamentos</option>
+              <option>CRM</option>
+            </select>
+          </div>
+        </div>
+        <p class="lead">O que falta para a pipeline rodar neste projeto. Resolva primeiro os itens bloqueantes.<span class="proposed">proposto</span></p>
+          <div class="alert" role="alert">
+            <svg class="icon" aria-hidden="true" style="color: var(--danger)"><use href="#i-alert" /></svg>
+            <div>Não foi possível carregar a saúde da configuração. Tente de novo.<span class="proposed">proposto</span></div>
+          </div>
+        </div>
+
+        <div data-show="outros-papeis">
+          <h1>Acme</h1>
+          <p class="subtle" style="margin-top: 0.25rem">Olá, Paula.</p>
+          <p class="help" style="margin-top: 1rem">(PO, Developer e Auditor não têm a permissão de ver a saúde: a tela Início continua só com a saudação, como hoje.)</p>
+        </div>
+      </main>
+    </div>
+
+    <script>
+      // Só controla o mockup: estado mostrado e tema.
+      const root = document.documentElement;
+
+      function setState(state) {
+        document.querySelectorAll("[data-state]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.state === state)));
+        document.querySelectorAll("[data-show]").forEach((el) => (el.hidden = !el.dataset.show.split(" ").includes(state)));
+      }
+
+      function setTheme(theme) {
+        root.dataset.theme = theme;
+        document.querySelectorAll("[data-theme-choice]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.themeChoice === theme)));
+      }
+
+      document.querySelectorAll("[data-state]").forEach((b) => b.addEventListener("click", () => setState(b.dataset.state)));
+      document.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => setState(b.dataset.go)));
+      document.querySelectorAll("[data-theme-choice]").forEach((b) => b.addEventListener("click", () => setTheme(b.dataset.themeChoice)));
+      document.getElementById("toggle-proposed").addEventListener("click", (e) => {
+        const show = document.body.classList.toggle("hide-proposed") === false;
+        e.currentTarget.setAttribute("aria-pressed", String(show));
+      });
+
+      setTheme(matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      setState("pendencias");
+    </script>
+  </body>
+</html>

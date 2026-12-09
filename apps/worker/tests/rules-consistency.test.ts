@@ -85,6 +85,8 @@ function rulesQueue(judge = new FakeRuleConsistencyJudge()) {
     enqueueRuleConsistency: async (job: RuleConsistencyJobData) => {
       enqueued.push(job);
     },
+    // Feature 008: a versão conferida encadeia a checagem do CLAUDE.md (coberta em claude-md-consistency.test.ts).
+    enqueueClaudeMdConsistency: async () => {},
   } as unknown as WorkerDeps;
   const queue = createQueues(deps).find((q) => q.name === RULES_QUEUE)!;
   const run = (name: string, data: unknown = {}) => queue.processor({ name, data } as Job);

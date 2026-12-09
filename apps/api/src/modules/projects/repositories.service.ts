@@ -18,6 +18,7 @@ import {
   rulesRepo,
   type DbClient,
   type RepositoryRow,
+  type Tx,
 } from "@issue-pilot/db";
 import {
   can,
@@ -30,7 +31,8 @@ import {
 import { uuidv7 } from "uuidv7";
 import { ApiError } from "../../common/errors/api-error.js";
 import type { UserAuth } from "../../common/guards/auth.types.js";
-import { DB_CLIENT } from "../../infra/tokens.js";
+import type { ClaudeMdConsistencyQueue } from "../../infra/queues.js";
+import { CLAUDE_MD_CONSISTENCY_QUEUE, DB_CLIENT } from "../../infra/tokens.js";
 import { ClaudeMdCheckService, toClaudeMdCheck } from "./claude-md-check.service.js";
 import { GithubAccessService } from "./github-access.service.js";
 import { toRepository } from "./mappers.js";
@@ -39,6 +41,7 @@ import { toRepository } from "./mappers.js";
 export class RepositoriesService {
   constructor(
     @Inject(DB_CLIENT) private readonly db: DbClient,
+    @Inject(CLAUDE_MD_CONSISTENCY_QUEUE) private readonly claudeMdQueue: ClaudeMdConsistencyQueue,
     private readonly github: GithubAccessService,
     private readonly claudeMd: ClaudeMdCheckService,
   ) {}
@@ -103,6 +106,7 @@ export class RepositoriesService {
           claudeMdMissingSections: reading.missingSections,
           claudeMdCommitSha: reading.commitSha,
           claudeMdCheckedAt: this.claudeMd.now(),
+          claudeMdContentSha256: reading.contentSha256,
         });
         await appendEvent(tx, {
           tenantId: auth.tenantId,
@@ -118,6 +122,8 @@ export class RepositoriesService {
         });
         return inserted;
       });
+      // Depois do commit: compara o CLAUDE.md com as regras do tenant no worker (feature 008).
+      await this.enqueueConsistency(row);
       return toRepository(row);
     } catch (error) {
       // Corrida entre a pré-checagem e o INSERT: o único do banco vira o mesmo 409.
@@ -173,6 +179,8 @@ export class RepositoriesService {
           payload: knowledgeEventPayload(document, null, unlinkedPayload),
         });
       }
+      // Os achados de `CLAUDE.md` × regra do repositório deixam de valer (feature 008).
+      await consistencyFindingsRepo.resolveClaudeMdFindings(tx, repositoryId);
       await repositoriesRepo.deleteRepository(tx, repositoryId);
       await appendEvent(tx, {
         tenantId: auth.tenantId,
@@ -189,12 +197,53 @@ export class RepositoriesService {
     const repo = await this.findAccessible(auth, repositoryId);
     const git = await this.github.git(auth.tenantId);
     const reading = await this.github.call(() => this.claudeMd.read(git, repo));
-    const saved = await this.db.withTenant(auth.tenantId, async (tx) => {
+    const result = await this.db.withTenant(auth.tenantId, async (tx) => {
       const current = await repositoriesRepo.findRepository(tx, repositoryId);
       if (!current) throw ApiError.notFound();
-      return this.claudeMd.save(tx, current, reading, { type: "user", id: auth.userId });
+      const saved = await this.claudeMd.save(tx, current, reading, {
+        type: "user",
+        id: auth.userId,
+      });
+      return { saved, conflicting: await this.conflictingRuleVersionIds(tx, repositoryId) };
     });
-    return toClaudeMdCheck(saved);
+    // Depois do commit: conteúdo ainda não comparado com as regras vai para o worker (feature 008).
+    await this.enqueueConsistency(result.saved);
+    return toClaudeMdCheck(result.saved, result.conflicting);
+  }
+
+  /**
+   * Modo `content` (feature 008; ADR-0011): o plugin envia o `CLAUDE.md` local. O servidor confere as seções e
+   * diz se o conteúdo é o validado no branch padrão. Não lê o GitHub, não grava, não gera evento e não dispara IA.
+   */
+  async checkContent(
+    auth: UserAuth,
+    repositoryId: string,
+    content: string,
+    commitSha: string | undefined,
+  ): Promise<ClaudeMdCheck> {
+    const repo = await this.findAccessible(auth, repositoryId);
+    const conflicting = await this.db.withTenant(auth.tenantId, (tx) =>
+      this.conflictingRuleVersionIds(tx, repositoryId),
+    );
+    const result = this.claudeMd.checkContent(repo, content);
+    return {
+      status: result.status,
+      commitSha: commitSha ?? null,
+      missingSections: result.missingSections,
+      conflictingRuleVersionIds: conflicting,
+      checkedAt: null,
+      matchesValidated: result.matchesValidated,
+    };
+  }
+
+  private async conflictingRuleVersionIds(tx: Tx, repositoryId: string): Promise<string[]> {
+    const findings = await consistencyFindingsRepo.listOpenClaudeMdFindings(tx, [repositoryId]);
+    return findings.map((finding) => finding.ruleVersionId);
+  }
+
+  private async enqueueConsistency(saved: RepositoryRow): Promise<void> {
+    if (!this.claudeMd.needsConsistencyCheck(saved)) return;
+    await this.claudeMdQueue.enqueue({ tenantId: saved.tenantId, repositoryId: saved.id });
   }
 
   /**

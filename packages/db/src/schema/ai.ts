@@ -30,8 +30,9 @@ export const consistencyFindings = pgTable(
       .notNull()
       .references(() => tenants.id),
     kind: consistencyKindEnum("kind").notNull(),
-    /** Em `claude_md_rule` (feature 008); nulo até lá. */
+    /** Em `claude_md_rule` (feature 008); nulo em `rule_rule`. Sem FK: o repositório é apagado no desvínculo. */
     repositoryId: uuid("repository_id"),
+    /** Em `claude_md_rule`: commit do `CLAUDE.md` julgado. */
     claudeMdCommitSha: text("claude_md_commit_sha"),
     /** 1 (`claude_md_rule`) ou 2 (`rule_rule`) ids de `rule_versions`, em ordem crescente. */
     ruleVersionIds: uuid("rule_version_ids").array().notNull(),
@@ -41,9 +42,17 @@ export const consistencyFindings = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    // Um achado aberto por par (a reexecução do job não duplica).
+    // Um achado aberto por par de regras, ou por repositório e regra (a reexecução do job não duplica).
     uniqueIndex("consistency_findings_open_key")
-      .on(t.tenantId, t.kind, t.ruleVersionIds)
+      .on(
+        t.tenantId,
+        t.kind,
+        sql`coalesce(${t.repositoryId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+        t.ruleVersionIds,
+      )
+      .where(sql`${t.resolvedAt} is null`),
+    index("consistency_findings_open_repository_idx")
+      .on(t.tenantId, t.repositoryId)
       .where(sql`${t.resolvedAt} is null`),
   ],
 );

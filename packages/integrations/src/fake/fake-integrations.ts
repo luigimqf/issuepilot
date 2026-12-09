@@ -84,6 +84,13 @@ const claudeMd = (sections: string[]) =>
   );
 
 /**
+ * Frase do `CLAUDE.md` de `acme/public-api` (feature 008): contradiz a regra "Toda rota pública exige
+ * autenticação" no cenário de conflito `CLAUDE.md` × regra. O fake de IA reconhece o par
+ * (`FAKE_AI_CLAUDE_MD_CONFLICTS`, em `packages/ai`).
+ */
+export const FAKE_CLAUDE_MD_PUBLIC_ROUTES = "rotas de /public não exigem autenticação";
+
+/**
  * Repositórios que o fake semeia em toda instalação conectada com `fake-ok` (ids fixos; o branch padrão é
  * `main`, com o commit `head`). `claudeMd` nulo = sem CLAUDE.md na raiz.
  */
@@ -117,6 +124,14 @@ export const FAKE_GITHUB_REPOSITORIES: ReadonlyArray<{
     head: "a004000000000000000000000000000000000004",
     claudeMd: claudeMd(CLAUDE_MD_SECTIONS),
   },
+  {
+    // Válido, mas em conflito com uma regra (feature 008). Fica por último: os testes das features
+    // anteriores usam os quatro primeiros.
+    id: "1005",
+    fullName: "acme/public-api",
+    head: "a005000000000000000000000000000000000005",
+    claudeMd: `${claudeMd(CLAUDE_MD_SECTIONS)}\nAs ${FAKE_CLAUDE_MD_PUBLIC_ROUTES}.\n`,
+  },
 ];
 
 /** Arquivos do fake: `<dono/nome>@<ref>:<caminho>` (o ref pode ser o nome do branch ou o sha do commit). */
@@ -144,6 +159,12 @@ export interface FakeIntegrationsOptions {
   /** Callback do GitHub (`<API_URL>/integrations/github/oauth/callback`). */
   githubRedirectUri: string;
   now?: () => Date;
+  /**
+   * Instalação do GitHub que este processo não conectou conta como instalada por outro processo, com os
+   * repositórios fixos (`INTEGRATIONS_FAKE_REMOTE_INSTALLATIONS=on`). É o caso do worker do e2e: a conexão é
+   * feita na API, e o estado do fake não é compartilhado entre os processos.
+   */
+  remoteInstallations?: boolean;
 }
 
 /** Estado compartilhado pelos fakes; os testes leem e preparam por aqui. */
@@ -487,9 +508,19 @@ export class FakeGitProvider implements GitProvider {
   constructor(
     private readonly state: FakeIntegrationsState,
     private readonly connection: GitConnection,
+    private readonly remoteInstallations = false,
   ) {}
 
   private guard(): void {
+    const { installationId } = this.connection;
+    if (this.remoteInstallations && !this.state.installations.has(installationId)) {
+      // Conectada por outro processo: nasce aqui como na conexão, com os repositórios fixos.
+      this.state.installations.set(installationId, {
+        accountLogin: FAKE_GITHUB_ACCOUNT,
+        uninstalled: false,
+      });
+      this.state.seedInstallationRepositories(installationId);
+    }
     const installation = this.state.installations.get(this.connection.installationId);
     if (!installation || installation.uninstalled) {
       throw new IntegrationError("revoked", "App desinstalado.");
@@ -588,6 +619,9 @@ export class FakeIntegrations {
     this.issueTrackerAuth = new FakeIssueTrackerAuthProvider(this.state, options.jiraRedirectUri);
     this.gitAuth = new FakeGitAuthProvider(this.state, options.githubRedirectUri);
     this.issueTracker = { create: (connection) => new FakeIssueTracker(this.state, connection) };
-    this.git = { create: (connection) => new FakeGitProvider(this.state, connection) };
+    this.git = {
+      create: (connection) =>
+        new FakeGitProvider(this.state, connection, options.remoteInstallations ?? false),
+    };
   }
 }

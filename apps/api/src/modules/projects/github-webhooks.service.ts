@@ -9,7 +9,12 @@ import { isIntegrationError, type IntegrationProviders } from "@issue-pilot/inte
 import { uuidv7 } from "uuidv7";
 import { z } from "zod";
 import { describeForLog } from "../../common/errors/error.filter.js";
-import { DB_CLIENT, INTEGRATION_PROVIDERS } from "../../infra/tokens.js";
+import type { ClaudeMdConsistencyQueue } from "../../infra/queues.js";
+import {
+  CLAUDE_MD_CONSISTENCY_QUEUE,
+  DB_CLIENT,
+  INTEGRATION_PROVIDERS,
+} from "../../infra/tokens.js";
 import { ClaudeMdCheckService } from "./claude-md-check.service.js";
 
 const pushSchema = z.object({
@@ -37,6 +42,7 @@ export class GithubWebhooksService {
   constructor(
     @Inject(DB_CLIENT) private readonly db: DbClient,
     @Inject(INTEGRATION_PROVIDERS) private readonly providers: IntegrationProviders,
+    @Inject(CLAUDE_MD_CONSISTENCY_QUEUE) private readonly claudeMdQueue: ClaudeMdConsistencyQueue,
     private readonly claudeMd: ClaudeMdCheckService,
   ) {}
 
@@ -84,21 +90,27 @@ export class GithubWebhooksService {
       // Chamada ao GitHub fora da transação, no commit do push.
       const git = this.providers.git.create({ installationId: push.installation.id });
       const reading = await this.claudeMd.read(git, { fullName, defaultBranch }, push.after);
-      await this.db.withTenant(tenantId, async (tx) => {
+      const saved = await this.db.withTenant(tenantId, async (tx) => {
         const current = await repositoriesRepo.findRepository(tx, accepted.repositoryId);
-        if (current) {
-          await this.claudeMd.save(
-            tx,
-            current,
-            reading,
-            { type: "webhook", id: "github" },
-            { defaultBranch, fullName },
-          );
-        }
+        const row = current
+          ? await this.claudeMd.save(
+              tx,
+              current,
+              reading,
+              { type: "webhook", id: "github" },
+              { defaultBranch, fullName },
+            )
+          : null;
         await webhookDeliveriesRepo.finishDelivery(tx, accepted.deliveryRowId, {
           status: "processed",
         });
+        return row;
       });
+      // Depois do commit: o CLAUDE.md novo é comparado com as regras no worker (feature 008). Falha ao
+      // enfileirar só loga (a fila nunca rejeita): a entrega já está processada.
+      if (saved && this.claudeMd.needsConsistencyCheck(saved)) {
+        await this.claudeMdQueue.enqueue({ tenantId, repositoryId: saved.id });
+      }
       return "processed";
     } catch (error) {
       const code = isIntegrationError(error) ? error.code : "internal";

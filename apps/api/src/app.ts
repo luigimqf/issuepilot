@@ -6,6 +6,7 @@ import {
   type LogLevel,
 } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
+import type { NestExpressApplication } from "@nestjs/platform-express";
 import { z } from "zod";
 import { AppModule } from "./app.module.js";
 import { ErrorFilter } from "./common/errors/error.filter.js";
@@ -19,9 +20,17 @@ export const API_PREFIX = "api";
 // Mensagens padrão de validação em pt-BR; as da spec vêm dos próprios schemas (packages/contracts).
 z.config(z.locales.pt());
 
+/**
+ * Limite do corpo JSON de toda a API. O padrão do Express (100 KB) não comporta o `CLAUDE.md` local que o
+ * plugin envia (até 200 000 caracteres, feature 008). Acima do limite, 413 PAYLOAD_TOO_LARGE.
+ */
+export const JSON_BODY_LIMIT = "1mb";
+
 /** Configuração comum à aplicação real e à dos testes. */
 export function configureApp<T extends INestApplication>(app: T): T {
   app.setGlobalPrefix(API_PREFIX);
+  // Mantém o corpo cru dos webhooks (`rawBody: true` na criação da aplicação).
+  (app as unknown as NestExpressApplication).useBodyParser("json", { limit: JSON_BODY_LIMIT });
   app.useGlobalFilters(new ErrorFilter());
   app.enableShutdownHooks();
   // IP do cliente (limite por IP do device flow): só vale o X-Forwarded-For posto pelos proxies confiáveis.

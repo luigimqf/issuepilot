@@ -10,6 +10,8 @@ import type { TokenStore } from "./token-store/index.js";
 /** Repositório local resolvido para o repositório e o projeto vinculados no console. */
 export interface RepositoryLink {
   repositoryId: string;
+  /** `dono/repo`, como está vinculado no console. */
+  fullName: string;
   projectId: string;
   projectName: string;
 }
@@ -127,6 +129,7 @@ export class Session {
     });
     return {
       repositoryId: repository.id,
+      fullName: repository.fullName,
       projectId: repository.projectId,
       projectName: project.name,
     };

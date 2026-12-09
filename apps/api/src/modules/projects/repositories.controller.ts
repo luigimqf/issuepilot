@@ -5,14 +5,12 @@ import {
   linkRepositoryInputSchema,
   resolveRepositoryQuerySchema,
   type ResolveRepositoryQuery,
-  PROJECT_MESSAGES,
   type AvailableGitRepository,
   type ClaudeMdCheck,
   type LinkRepositoryInput,
   type Repository,
 } from "@issue-pilot/contracts";
 import type { z } from "zod";
-import { ApiError } from "../../common/errors/api-error.js";
 import { CurrentAuth, RequirePermission } from "../../common/guards/decorators.js";
 import type { UserAuth } from "../../common/guards/auth.types.js";
 import { uuidParam } from "../../common/validation/uuid-param.pipe.js";
@@ -76,7 +74,10 @@ export class RepositoriesController {
     return this.repositories.unlink(auth, repositoryId);
   }
 
-  /** POST /repositories/{repositoryId}/claude-md-check (checkClaudeMd): só o modo servidor na 003. */
+  /**
+   * POST /repositories/{repositoryId}/claude-md-check (checkClaudeMd). Sem `content`: o servidor lê do GitHub e
+   * grava. Com `content` (plugin, feature 008): confere o conteúdo enviado, sem gravar.
+   */
   @Post("repositories/:repositoryId/claude-md-check")
   @HttpCode(200)
   check(
@@ -84,8 +85,8 @@ export class RepositoriesController {
     @Param("repositoryId", uuidParam) repositoryId: string,
     @Body(new ZodPipe(claudeMdCheckInputSchema)) input: z.output<typeof claudeMdCheckInputSchema>,
   ): Promise<ClaudeMdCheck> {
-    if (input.content !== undefined || input.commitSha !== undefined) {
-      throw ApiError.validation(PROJECT_MESSAGES.claudeMdContentNotSupported);
+    if (input.content !== undefined) {
+      return this.repositories.checkContent(auth, repositoryId, input.content, input.commitSha);
     }
     return this.repositories.check(auth, repositoryId);
   }

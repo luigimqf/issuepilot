@@ -1,4 +1,9 @@
-import type { ApiErrorBody, ErrorCode } from "@issue-pilot/contracts";
+import {
+  CONFIG_HEALTH_MESSAGES,
+  type ApiErrorBody,
+  type ErrorCode,
+  type HealthCheck,
+} from "@issue-pilot/contracts";
 
 /** Erro de API no formato `Error` do contrato. A mensagem é em pt-BR, pronta para exibir. */
 export class ApiError extends Error {
@@ -9,6 +14,8 @@ export class ApiError extends Error {
     readonly details?: ApiErrorBody["details"],
     /** Headers da resposta (ex. `Retry-After` no 429). */
     readonly headers?: Record<string, string>,
+    /** Campos a mais no corpo (ex. `checks` no 422 CONFIG_INCOMPLETE). */
+    readonly extra?: Record<string, unknown>,
   ) {
     super(message);
     this.name = "ApiError";
@@ -19,6 +26,7 @@ export class ApiError extends Error {
       code: this.code,
       message: this.message,
       ...(this.details ? { details: this.details } : {}),
+      ...this.extra,
     };
   }
 
@@ -69,6 +77,18 @@ export class ApiError extends Error {
     message = "Serviço indisponível no momento. Tente de novo em instantes.",
   ) {
     return new ApiError(503, "SERVICE_UNAVAILABLE", message);
+  }
+
+  /** 422: pendência bloqueante na saúde da configuração (feature 008); `checks` traz os itens. */
+  static configIncomplete(checks: HealthCheck[]) {
+    return new ApiError(
+      422,
+      "CONFIG_INCOMPLETE",
+      CONFIG_HEALTH_MESSAGES.blocking,
+      undefined,
+      undefined,
+      { checks },
+    );
   }
 
   static notFound(message = "Não encontrado.") {

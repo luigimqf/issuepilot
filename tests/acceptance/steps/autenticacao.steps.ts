@@ -21,7 +21,11 @@ When("faço login", async ({ world, page }) => {
 });
 
 Then("vejo a tela inicial de {string} com o menu do meu papel", async ({ page }, name: string) => {
-  await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+  // Feature 008: para o Tenant Admin a tela Início é a Saúde da configuração; o nome do tenant fica no menu lateral.
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Saúde da configuração" }),
+  ).toBeVisible();
+  await expect(page.getByRole("complementary").getByText(name, { exact: true })).toBeVisible();
   const menu = page.getByRole("navigation", { name: "Menu principal" });
   await expect(menu.getByRole("link", { name: "Início" })).toBeVisible();
   // Tenant Admin tem users.manage: o menu mostra Usuários e papéis.

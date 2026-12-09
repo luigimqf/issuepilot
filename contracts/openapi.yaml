@@ -196,6 +196,9 @@ paths:
     patch:
       tags: [identity]
       summary: Atualizar configurações do tenant (limite de iterações, quem decide escopo, etapa do onboarding)
+      description: |
+        `onboardingStep` é a última etapa concluída do onboarding guiado (feature 008); `done` encerra o
+        assistente. Só campos enviados mudam; cada mudança grava `tenant.settings_updated`.
       operationId: updateCurrentTenant
       x-permission: users.manage
       x-feature: 001-tenancy-rbac
@@ -791,8 +794,11 @@ paths:
       summary: Revalidar o CLAUDE.md do repositório (lido do branch padrão no GitHub ou enviado pelo plugin)
       description: |
         Exige acesso ao projeto do repositório (sem acesso → 404). Sem corpo (feature 003): o servidor lê o
-        `CLAUDE.md` no commit atual do branch padrão; GitHub não conectado ou inacessível → 424. O modo com `content`
-        e `commitSha` enviados pelo plugin chega com a feature 008; até lá, um corpo com esses campos → 400.
+        `CLAUDE.md` no commit atual do branch padrão; GitHub não conectado ou inacessível → 424. Com `content`
+        (feature 008, enviado pelo plugin): o servidor confere as seções do conteúdo recebido e o compara com o
+        validado no branch padrão (`matchesValidated`); não lê o GitHub, não grava nada, não gera evento e não
+        dispara IA. `commitSha` é opcional e só é devolvido. `content` acima de 200 000 caracteres → 400; corpo
+        acima de 1 MB (limite do JSON em toda a API) → 413.
       operationId: checkClaudeMd
       x-feature: 003-projetos-repositorios
       parameters:
@@ -804,8 +810,8 @@ paths:
             schema:
               type: object
               properties:
-                content: { type: string, description: conteúdo local do CLAUDE.md (plugin) }
-                commitSha: { type: string }
+                content: { type: string, maxLength: 200000, description: conteúdo local do CLAUDE.md (plugin) }
+                commitSha: { type: string, maxLength: 64 }
       responses:
         "200":
           description: Resultado
@@ -815,6 +821,7 @@ paths:
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "424": { $ref: "#/components/responses/IntegrationUnavailable" }
   /repositories/{repositoryId}/profile:
     get:
@@ -1633,18 +1640,33 @@ paths:
     get:
       tags: [config-health]
       summary: Relatório de saúde da configuração (plugin /issue-pilot:doc e tela de Saúde)
+      description: |
+        Três formas. Sem parâmetros: só as checagens do tenant. Com `projectId` (console): as do tenant, do
+        projeto e de cada repositório dele. Com `repositoryId` (plugin): as do tenant, do projeto e daquele
+        repositório. `repositoryId` e `projectId` juntos → 400. Com `pluginVersion`, o relatório inclui o item
+        da versão do plugin (mínima em `PLUGIN_MIN_VERSION`); sem ele, o item não aparece.
+        Permissão: com `repositoryId`, `config_health.read` ou `pipeline.execute` no projeto do repositório
+        (ou no tenant inteiro); nas outras formas, `config_health.read` (no tenant inteiro ou, com `projectId`,
+        naquele projeto; sem `projectId`, basta ter a permissão em algum projeto). Sem a permissão → 403.
+        Projeto ou repositório que o usuário não enxerga → 404. A saúde usa só o que está gravado: não chama
+        Jira nem GitHub.
       operationId: getConfigHealth
+      x-permission: config_health.read
       x-feature: 008-saude-configuracao
       parameters:
-        - { name: repositoryId, in: query, schema: { type: string, format: uuid }, description: inclui checagens do repositório/projeto }
-        - { name: pluginVersion, in: query, schema: { type: string } }
+        - { name: repositoryId, in: query, schema: { type: string, format: uuid }, description: inclui as checagens do repositório e do projeto dele }
+        - { name: projectId, in: query, schema: { type: string, format: uuid }, description: inclui as checagens do projeto e de cada repositório dele }
+        - { name: pluginVersion, in: query, schema: { type: string, minLength: 1, maxLength: 32 } }
       responses:
         "200":
           description: Relatório
           content:
             application/json:
               schema: { $ref: "#/components/schemas/HealthReport" }
+        "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   # ───────────── issues ─────────────
   /issues:
@@ -1707,7 +1729,9 @@ paths:
     get:
       tags: [issues]
       summary: Contexto para a IA (MCP get_issue_context) — tarefa, perfis, regras, template, glossário
-      description: Todo conteúdo vindo do tracker é marcado como dado não confiável e passa por varredura de segredos.
+      description: |
+        Todo conteúdo vindo do tracker é marcado como dado não confiável e passa por varredura de segredos.
+        O 422 vem da verificação de pendências bloqueantes do serviço `config-health` (entregue na feature 008).
       operationId: getIssueContext
       x-permission: pipeline.execute
       x-feature: 011-spec-checkpoint1
@@ -2623,8 +2647,19 @@ components:
         status: { type: string, enum: [unknown, missing, invalid, valid] }
         commitSha: { type: [string, "null"] }
         missingSections: { type: array, items: { type: string } }
-        conflictingRuleVersionIds: { type: array, items: { type: string, format: uuid } }
+        conflictingRuleVersionIds:
+          type: array
+          description: |
+            Versões de regra com achado aberto de CLAUDE.md × regra neste repositório (feature 008). Preenchido na
+            resposta de `POST /repositories/{id}/claude-md-check`; nas listas de repositórios vem ausente (o
+            detalhe está em `GET /config-health`).
+          items: { type: string, format: uuid }
         checkedAt: { type: [string, "null"], format: date-time }
+        matchesValidated:
+          type: [boolean, "null"]
+          description: |
+            Só no modo `content`: o conteúdo enviado é igual ao validado no branch padrão. Nulo no modo servidor
+            ou quando o repositório ainda não tem conteúdo validado.
 
     # ── company-profile ──
     CompanyProfile:
@@ -2901,21 +2936,27 @@ components:
       required: [blocking, checks]
       properties:
         blocking: { type: boolean, description: true se algum item bloqueante estiver faltando }
-        checks: { type: array, items: { $ref: "#/components/schemas/HealthCheck" } }
+        checks:
+          type: array
+          description: ordenado — bloqueantes pendentes primeiro, depois por `priority`
+          items: { $ref: "#/components/schemas/HealthCheck" }
     HealthCheck:
       type: object
-      required: [key, group, status, blocking, message, priority]
+      required: [key, group, title, status, blocking, message, priority]
       properties:
         key: { type: string, example: claude_md.present }
+        title: { type: string, description: "nome do item, mostrado também quando está ok (ex. \"Jira conectado\")" }
         group:
           type: string
           enum: [auth_and_link, integrations, claude_md, project_profile, rules_and_knowledge, issue_templates, plugin_environment]
-        status: { type: string, enum: [ok, warning, missing] }
+        status: { type: string, enum: [ok, warning, missing], description: "`missing` só em item bloqueante; os demais pendentes são `warning`" }
         blocking: { type: boolean }
         priority: { type: integer, description: menor = resolver primeiro }
-        message: { type: string }
+        message: { type: string, description: "o que está pendente; quando o item está ok, repete o título" }
         nextStep: { type: [string, "null"], description: o que fazer, em linguagem de negócio }
-        resolveUrl: { type: [string, "null"], format: uri, description: tela do console que resolve o item }
+        resolveUrl: { type: [string, "null"], format: uri, description: "tela do console que resolve o item (endereço absoluto, montado com APP_URL)" }
+        repositoryId: { type: [string, "null"], format: uuid, description: item de um repositório; nulo nos itens do tenant e do projeto }
+        repositoryFullName: { type: [string, "null"], description: "ex. acme/payments" }
 
     # ── issues ──
     Issue:
@@ -3291,15 +3332,19 @@ components:
                 properties:
                   conflicts: { type: array, items: { $ref: "#/components/schemas/RuleConflict" } }
     ConfigIncomplete:
-      description: Pendência bloqueante na saúde da configuração
+      description: |
+        Pendência bloqueante na saúde da configuração (CONFIG_INCOMPLETE). A mensagem é "Há pendências
+        bloqueantes na configuração. Rode /issue-pilot:doc para ver como resolver." e `checks` traz os itens
+        bloqueantes pendentes. A verificação é do serviço `config-health` (feature 008).
       content:
         application/json:
           schema:
-            allOf:
-              - $ref: "#/components/schemas/Error"
-              - type: object
-                properties:
-                  checks: { type: array, items: { $ref: "#/components/schemas/HealthCheck" } }
+            type: object
+            required: [code, message, checks]
+            properties:
+              code: { type: string, enum: [CONFIG_INCOMPLETE] }
+              message: { type: string }
+              checks: { type: array, items: { $ref: "#/components/schemas/HealthCheck" } }
     IntegrationUnavailable:
       description: Fornecedor externo indisponível ou credencial inválida
       content:

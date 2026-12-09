@@ -333,6 +333,51 @@ export async function listDocuments(
   return { rows: await toViews(tx, rows), total: totalRow?.total ?? 0 };
 }
 
+/**
+ * Documentos não arquivados com a versão atual `failed`, no escopo da saúde da configuração (feature 008):
+ * sempre os de tenant; com `projectId`, também os do projeto; com `repositoryIds`, os desses repositórios.
+ */
+export async function countFailedDocuments(
+  tx: Tx,
+  scope: { projectId?: string; repositoryIds?: readonly string[] },
+): Promise<number> {
+  const scopes: SQL[] = [eq(knowledgeDocuments.scopeType, "tenant")];
+  if (scope.projectId) {
+    scopes.push(
+      and(
+        eq(knowledgeDocuments.scopeType, "project"),
+        eq(knowledgeDocuments.scopeId, scope.projectId),
+      )!,
+    );
+  }
+  if (scope.repositoryIds && scope.repositoryIds.length > 0) {
+    scopes.push(
+      and(
+        eq(knowledgeDocuments.scopeType, "repository"),
+        inArray(knowledgeDocuments.scopeId, [...scope.repositoryIds]),
+      )!,
+    );
+  }
+  const [row] = await tx
+    .select({ total: count() })
+    .from(knowledgeDocuments)
+    .innerJoin(
+      knowledgeDocumentVersions,
+      and(
+        eq(knowledgeDocumentVersions.documentId, knowledgeDocuments.id),
+        eq(knowledgeDocumentVersions.version, knowledgeDocuments.currentVersion),
+      ),
+    )
+    .where(
+      and(
+        isNull(knowledgeDocuments.archivedAt),
+        eq(knowledgeDocumentVersions.ingestionStatus, "failed"),
+        or(...scopes),
+      ),
+    );
+  return row?.total ?? 0;
+}
+
 export interface KnowledgeVersionWithDocument {
   document: KnowledgeDocumentScope;
   version: KnowledgeDocumentVersionRow;

@@ -1,8 +1,11 @@
 // Clientes de IA do servidor a partir do ambiente (.env.example). O fake só existe em teste, como o de
 // integrações: `AI_PROVIDER=fake` fora de `NODE_ENV=test` impede a subida.
+import { AnthropicClaudeMdRuleJudge } from "./anthropic/claude-md-consistency.js";
 import { AnthropicRuleConsistencyJudge } from "./anthropic/rule-consistency.js";
 import { AnthropicRuleSuggester } from "./anthropic/rule-suggestion.js";
+import type { ClaudeMdRuleJudge } from "./claude-md-consistency/judge.js";
 import type { RuleConsistencyJudge } from "./consistency/judge.js";
+import { FakeClaudeMdRuleJudge } from "./fake/claude-md-judge.js";
 import { FakeRuleConsistencyJudge } from "./fake/judge.js";
 import { FakeRuleSuggester } from "./fake/suggester.js";
 import type { RuleSuggester } from "./suggestion/suggester.js";
@@ -15,8 +18,12 @@ export interface AiClients {
   ruleConsistency: RuleConsistencyJudge;
   /** Sugestão de regras a partir de documento indexado (feature 006). */
   ruleSuggester: RuleSuggester;
+  /** Checagem `CLAUDE.md` × regra (feature 008). */
+  claudeMdConsistency: ClaudeMdRuleJudge;
   /** Presente só com `AI_PROVIDER=fake`, para os testes conferirem chamadas e programarem falhas. */
   fake?: FakeRuleConsistencyJudge;
+  /** Presente só com `AI_PROVIDER=fake`: o juiz fake de `CLAUDE.md` × regra, para os testes. */
+  fakeClaudeMd?: FakeClaudeMdRuleJudge;
   /** Presente só com `AI_PROVIDER=fake`: o sugeridor fake, para os testes. */
   fakeSuggester?: FakeRuleSuggester;
 }
@@ -29,7 +36,15 @@ export function createAiClients(env: AiEnv): AiClients {
     }
     const fake = new FakeRuleConsistencyJudge();
     const fakeSuggester = new FakeRuleSuggester();
-    return { ruleConsistency: fake, fake, ruleSuggester: fakeSuggester, fakeSuggester };
+    const fakeClaudeMd = new FakeClaudeMdRuleJudge();
+    return {
+      ruleConsistency: fake,
+      fake,
+      ruleSuggester: fakeSuggester,
+      fakeSuggester,
+      claudeMdConsistency: fakeClaudeMd,
+      fakeClaudeMd,
+    };
   }
   if (provider !== "anthropic") {
     throw new Error(`AI_PROVIDER desconhecido: "${provider}" (use "anthropic" ou "fake").`);
@@ -38,5 +53,6 @@ export function createAiClients(env: AiEnv): AiClients {
   return {
     ruleConsistency: new AnthropicRuleConsistencyJudge(options),
     ruleSuggester: new AnthropicRuleSuggester(options),
+    claudeMdConsistency: new AnthropicClaudeMdRuleJudge(options),
   };
 }

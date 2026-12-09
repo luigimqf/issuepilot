@@ -4,7 +4,11 @@
 //   (Redis fora na hora de enfileirar, ou Claude API fora nas três tentativas).
 import type { RuleConsistencyJudge } from "@issue-pilot/ai";
 import { rulesRepo, type DbClient } from "@issue-pilot/db";
-import { RULE_CONSISTENCY_MAX_FAILURES, type RuleConsistencyJobData } from "@issue-pilot/domain";
+import {
+  RULE_CONSISTENCY_MAX_FAILURES,
+  type ClaudeMdRuleJobData,
+  type RuleConsistencyJobData,
+} from "@issue-pilot/domain";
 import { checkRuleConsistency, type RuleConsistencyResult } from "@issue-pilot/rules";
 import { log } from "../logger.js";
 
@@ -39,6 +43,11 @@ function parseJob(data: unknown): RuleConsistencyJobData {
 export interface RuleConsistencyCheckDeps {
   db: DbClient;
   ruleConsistency: RuleConsistencyJudge;
+  /**
+   * Enfileira `claude_md.consistency.check` para a regra (feature 008): a versão conferida aqui também é
+   * comparada com o `CLAUDE.md` dos repositórios em que a regra vale.
+   */
+  enqueueClaudeMdConsistency: (job: ClaudeMdRuleJobData) => Promise<void>;
 }
 
 /** Confere a versão atual da regra. Falha do juiz sobe para o BullMQ tentar de novo. */
@@ -65,6 +74,7 @@ export async function processRuleConsistencyCheck(
       ruleId: job.ruleId,
       ...result,
     });
+    if (result.status === "checked") await enqueueClaudeMdCheck(deps, job, result.version);
     return result;
   } catch (error) {
     log("error", "falha na checagem de consistência da regra", {
@@ -73,6 +83,26 @@ export async function processRuleConsistencyCheck(
       error: errorName(error),
     });
     throw error;
+  }
+}
+
+/**
+ * A checagem regra × regra já está gravada: falha ao enfileirar a do `CLAUDE.md` só loga (a comparação volta
+ * quando o arquivo ou a regra mudar de novo).
+ */
+async function enqueueClaudeMdCheck(
+  deps: RuleConsistencyCheckDeps,
+  job: RuleConsistencyJobData,
+  version: number,
+): Promise<void> {
+  try {
+    await deps.enqueueClaudeMdConsistency({ tenantId: job.tenantId, ruleId: job.ruleId, version });
+  } catch (error) {
+    log("error", "falha ao enfileirar a checagem do CLAUDE.md para a regra", {
+      tenantId: job.tenantId,
+      ruleId: job.ruleId,
+      error: errorName(error),
+    });
   }
 }
 
