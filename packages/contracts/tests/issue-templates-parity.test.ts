@@ -67,6 +67,15 @@ describe("entrada do template de tarefa", () => {
     ).toEqual(["Cada campo precisa de um rótulo único."]);
   });
 
+  it("rótulo repetido, sem diferenciar acentos (a leitura das seções também não diferencia; feature 010)", () => {
+    expect(
+      messages({
+        issueType: "bug",
+        fields: [field("a", "Critérios de aceite"), field("b", "Criterios de aceite")],
+      }),
+    ).toEqual(["Cada campo precisa de um rótulo único."]);
+  });
+
   it("o problema aponta o campo repetido", () => {
     const result = contracts.issueTemplateInputSchema.safeParse({
       issueType: "bug",

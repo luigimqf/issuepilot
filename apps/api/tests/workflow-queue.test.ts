@@ -1,10 +1,20 @@
 // Feature 009: a API enfileira na fila `workflow` (BullMQ) a sincronização com o issue tracker, os
 // comentários e os eventos de webhook.
 import { Logger } from "@nestjs/common";
-import { ISSUE_COMMENT_JOB, ISSUE_SYNC_JOB, WEBHOOK_EVENTS_JOB } from "@issue-pilot/domain";
+import {
+  ASSIGNED_INTAKE_JOB,
+  ISSUE_COMMENT_JOB,
+  ISSUE_INTAKE_JOB,
+  ISSUE_SYNC_JOB,
+  WEBHOOK_EVENTS_JOB,
+  WORKFLOW_QUEUE,
+} from "@issue-pilot/domain";
+import { Worker } from "bullmq";
+import { Redis } from "ioredis";
 import { uuidv7 } from "uuidv7";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { BullWorkflowQueue, type JobQueue } from "../src/infra/queues.js";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { loadConfig } from "../src/config.js";
+import { BullWorkflowQueue, type JobQueue, type JobRunner } from "../src/infra/queues.js";
 
 interface Added {
   name: string;
@@ -277,4 +287,157 @@ describe("BullWorkflowQueue: segunda revisão independente (feature 009)", () =>
       expect(warned[0]).not.toContain("senha-secreta");
     },
   );
+});
+
+// ── Feature 010 (ADR-0013): a API enfileira a entrada na pipeline e espera o resultado do worker ──
+
+describe("BullWorkflowQueue: entrada na pipeline com espera", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  interface Run {
+    name: string;
+    data: unknown;
+    opts: Record<string, unknown>;
+    waitMs: number;
+  }
+  const noQueue = () => {
+    throw new Error("a fila de enfileiramento não deveria ser usada");
+  };
+  const runnerOf = (answer: (run: Run) => Promise<unknown>) => {
+    const runs: Run[] = [];
+    const runner: JobRunner = {
+      run: (name, data, opts, waitMs) => {
+        const run = { name, data, opts: opts as Record<string, unknown>, waitMs };
+        runs.push(run);
+        return answer(run);
+      },
+    };
+    return {
+      runs,
+      queue: new BullWorkflowQueue(noQueue, { intakeWaitMs: 150, runner: () => runner }),
+    };
+  };
+
+  it("as tarefas do dev: job sem id fixo, uma tentativa, e o resultado do worker volta", async () => {
+    const { runs, queue } = runnerOf(async () => ({ status: "ok" }));
+    const job = { tenantId: uuidv7(), userId: uuidv7() };
+    expect(await queue.runAssignedIntake(job)).toEqual({ status: "ok" });
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({ name: ASSIGNED_INTAKE_JOB, data: job, waitMs: 150 });
+    expect(runs[0]!.opts).toMatchObject({ attempts: 1 });
+    expect(runs[0]!.opts).not.toHaveProperty("jobId");
+  });
+
+  it.each(["account_not_linked", "tracker_unavailable"])("repassa %s", async (status) => {
+    const { queue } = runnerOf(async () => ({ status }));
+    expect(await queue.runAssignedIntake({ tenantId: uuidv7(), userId: uuidv7() })).toEqual({
+      status,
+    });
+  });
+
+  it("uma tarefa: repassa ok, not_found e tracker_unavailable", async () => {
+    for (const status of ["ok", "not_found", "tracker_unavailable"]) {
+      const { runs, queue } = runnerOf(async () => ({ status }));
+      const job = { tenantId: uuidv7(), issueKey: "PAG-42" };
+      expect(await queue.runIssueIntake(job)).toEqual({ status });
+      expect(runs[0]).toMatchObject({ name: ISSUE_INTAKE_JOB, data: job });
+    }
+  });
+
+  it("prazo estourado: timeout, sem rejeitar nem esperar o worker", async () => {
+    const { queue } = runnerOf(() => new Promise(() => undefined));
+    const started = Date.now();
+    expect(await queue.runAssignedIntake({ tenantId: uuidv7(), userId: uuidv7() })).toEqual({
+      status: "timeout",
+    });
+    expect(await queue.runIssueIntake({ tenantId: uuidv7(), issueKey: "PAG-1" })).toEqual({
+      status: "timeout",
+    });
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it("fila fora, job que falhou ou resposta fora do formato: timeout, e o log não leva a URL do Redis", async () => {
+    const error = vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    const broken = runnerOf(async () => {
+      throw new Error("connect ECONNREFUSED redis://usuario:senha-secreta@redis:6379");
+    });
+    expect(await broken.queue.runAssignedIntake({ tenantId: uuidv7(), userId: uuidv7() })).toEqual({
+      status: "timeout",
+    });
+    for (const answer of [null, "ok", {}, { status: "qualquer" }, { status: "not_found" }]) {
+      const odd = runnerOf(async () => answer);
+      expect(
+        await odd.queue.runAssignedIntake({ tenantId: uuidv7(), userId: uuidv7() }),
+        JSON.stringify(answer),
+      ).toEqual({ status: "timeout" });
+    }
+    expect(error).toHaveBeenCalled();
+    expect(JSON.stringify(error.mock.calls)).not.toContain("senha-secreta");
+  });
+
+  it("o prazo vem de ISSUE_INTAKE_WAIT_MS (padrão 8 s); valor inválido impede a subida", () => {
+    const base = { DATABASE_URL: "postgres://localhost/x" };
+    expect(loadConfig(base).issueIntakeWaitMs).toBe(8_000);
+    expect(loadConfig({ ...base, ISSUE_INTAKE_WAIT_MS: "1500" }).issueIntakeWaitMs).toBe(1_500);
+    for (const value of ["0", "-1", "abc", "1.5"]) {
+      expect(() => loadConfig({ ...base, ISSUE_INTAKE_WAIT_MS: value }), value).toThrow(
+        "ISSUE_INTAKE_WAIT_MS",
+      );
+    }
+  });
+});
+
+// O caminho real (BullMQ + Redis local): a conexão da API tem `maxRetriesPerRequest`, que o `QueueEvents` do
+// BullMQ não aceita; a espera precisa funcionar mesmo assim.
+describe("BullWorkflowQueue.forRedis: espera de verdade pelo worker (Redis local)", () => {
+  const prefix = `test-intake-${uuidv7()}`;
+  const redisUrl = process.env.REDIS_URL || "redis://localhost:6379";
+  let apiRedis: Redis;
+  let workerRedis: Redis;
+  let worker: Worker;
+  let queue: BullWorkflowQueue;
+
+  beforeAll(async () => {
+    // Mesmas opções da conexão da API (infra.module.ts).
+    apiRedis = new Redis(redisUrl, { lazyConnect: true, maxRetriesPerRequest: 2 });
+    workerRedis = new Redis(redisUrl, { maxRetriesPerRequest: null });
+    worker = new Worker(
+      WORKFLOW_QUEUE,
+      async (job) => {
+        if (job.name === ASSIGNED_INTAKE_JOB) return { status: "account_not_linked" };
+        if ((job.data as { issueKey: string }).issueKey === "PAG-500") throw new Error("falhou");
+        return { status: "ok" };
+      },
+      { connection: workerRedis, prefix },
+    );
+    await worker.waitUntilReady();
+    queue = BullWorkflowQueue.forRedis(apiRedis, prefix, 5_000);
+  });
+
+  afterAll(async () => {
+    await queue.close();
+    await worker.close();
+    const keys = await workerRedis.keys(`${prefix}:*`);
+    if (keys.length > 0) await workerRedis.del(...keys);
+    apiRedis.disconnect();
+    workerRedis.disconnect();
+  });
+
+  it("devolve o que o worker respondeu, nos dois jobs e em pedidos seguidos", async () => {
+    const tenantId = uuidv7();
+    expect(await queue.runIssueIntake({ tenantId, issueKey: "PAG-1" })).toEqual({ status: "ok" });
+    expect(await queue.runAssignedIntake({ tenantId, userId: uuidv7() })).toEqual({
+      status: "account_not_linked",
+    });
+    expect(await queue.runIssueIntake({ tenantId, issueKey: "PAG-1" })).toEqual({ status: "ok" });
+  }, 20_000);
+
+  it("job que falha no worker vira timeout, sem esperar o prazo inteiro", async () => {
+    vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    const started = Date.now();
+    expect(await queue.runIssueIntake({ tenantId: uuidv7(), issueKey: "PAG-500" })).toEqual({
+      status: "timeout",
+    });
+    expect(Date.now() - started).toBeLessThan(4_000);
+  }, 20_000);
 });

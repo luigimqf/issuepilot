@@ -139,6 +139,8 @@ export async function seedWorkflowIssue(
       description: "",
       status: { id: options.tracker?.statusId ?? "10000", name: "A fazer" },
       labels: options.tracker?.labels ?? ["issue-pilot"],
+      priority: null,
+      url: `https://acme.atlassian.net/browse/${key}`,
       assignee: null,
       updatedAt: new Date(),
     });

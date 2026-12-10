@@ -15,9 +15,11 @@ const SYSTEM: TransitionActor = { type: "system" };
 const WEBHOOK: TransitionActor = { type: "webhook" };
 const agent = (name: string): TransitionActor => ({ type: "agent", agent: name });
 
-/** As 22 transições do glossário (specs/glossario.md › Estados e ciclos de vida) e quem pode cada uma. */
+/** As 23 transições do glossário (specs/glossario.md › Estados e ciclos de vida) e quem pode cada uma. */
 const GLOSSARY: Array<[IssueState, IssueState, string[]]> = [
   ["needs_info", "ready", ["system"]],
+  // Feature 010: a tarefa editada no Jira deixa de cumprir a Definition of Ready.
+  ["ready", "needs_info", ["system"]],
   ["ready", "spec_generating", ["user"]],
   ["spec_generating", "spec_review", ["agent:spec-writer", "system"]],
   ["spec_generating", "ready", ["system"]],
@@ -51,13 +53,13 @@ const ACTORS: Array<[string, TransitionActor]> = [
 ];
 
 describe("máquina de estados", () => {
-  it("a tabela tem exatamente as 22 transições do glossário", () => {
+  it("a tabela tem exatamente as 23 transições do glossário", () => {
     expect(TRANSITIONS.map((t) => `${t.from}→${t.to}`).sort()).toEqual(
       GLOSSARY.map(([from, to]) => `${from}→${to}`).sort(),
     );
   });
 
-  it("das 144 combinações de estados, só as 22 do glossário são válidas para algum ator", () => {
+  it("das 144 combinações de estados, só as 23 do glossário são válidas para algum ator", () => {
     const valid = new Set(GLOSSARY.map(([from, to]) => `${from}→${to}`));
     let invalid = 0;
     for (const from of ISSUE_STATES) {
@@ -76,7 +78,7 @@ describe("máquina de estados", () => {
         }
       }
     }
-    expect(invalid).toBe(144 - 22);
+    expect(invalid).toBe(144 - 23);
   });
 
   it.each(GLOSSARY)("%s → %s: só os atores do glossário", (from, to, allowed) => {

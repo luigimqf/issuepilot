@@ -90,6 +90,7 @@ Caminho principal:
              → quality_check → impl_review → pr_draft → in_code_review → done
 
 Retornos:
+  ready          → needs_info        (tarefa editada no Jira deixa de cumprir a DoR)
   spec_review    → spec_generating   (feedback aceito no CP1)
   quality_check  → implementing      (gate falhou, abaixo do limite)
   quality_check  → escalated         (gate falhou, limite estourado)
@@ -106,6 +107,7 @@ Retornos:
 |---|---|---|---|
 | (entrada) | `needs_info` ou `ready` | Tarefa com label `issue-pilot` em projeto mapeado + validação da Definition of Ready | sistema |
 | `needs_info` | `ready` | DoR passa após o PO completar a tarefa, ou mudança de escopo decidida no console | sistema / PO / Tech Lead¹ |
+| `ready` | `needs_info` | Tarefa editada no Jira deixa de cumprir a Definition of Ready (feature 010) | sistema |
 | `ready` | `spec_generating` | `/issue-pilot:spec` | Developer, Tech Lead |
 | `spec_generating` | `spec_review` | spec salva (`save_spec`) | agente `spec-writer` |
 | `spec_generating` | estado anterior (`ready`, `spec_review` ou `escalated`) | 2 h sem salvar spec | sistema |

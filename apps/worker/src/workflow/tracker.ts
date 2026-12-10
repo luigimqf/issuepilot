@@ -50,6 +50,8 @@ export async function openIssueTracker(
   return deps.providers.issueTracker.create({
     siteId: integration.externalAccountId,
     accessToken,
+    // Endereço do site no navegador (o adapter monta o endereço da tarefa; feature 010).
+    siteUrl: integration.externalAccount,
   });
 }
 

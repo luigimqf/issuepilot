@@ -43,6 +43,8 @@ export const issues = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::text[]`),
+    /** Resultado da última validação da DoR (feature 010); nulo em tarefa gravada antes dela. */
+    dorResult: text("dor_result").$type<"passed" | "missing_fields" | "no_template">(),
     /** Estado antes de `spec_generating` (timeout de 2 h). */
     previousState: issueStateEnum("previous_state"),
     externalUpdatedAt: timestamp("external_updated_at", { withTimezone: true }),
@@ -52,6 +54,13 @@ export const issues = pgTable(
     externalSyncStatus: text("external_sync_status").notNull().default("pending"),
     /** Código da última falha de sincronização; nulo em `synced` e `pending`. */
     externalSyncError: text("external_sync_error"),
+    /**
+     * Quando a sincronização foi pedida pela última vez (transição, divergência, mapeamento salvo). É o que a
+     * varredura `issues_pending_sync` compara: `updated_at` também muda com as edições vindas do tracker.
+     */
+    externalSyncRequestedAt: timestamp("external_sync_requested_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
     lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -82,6 +91,10 @@ export const issues = pgTable(
     check(
       "issues_external_sync_status_check",
       sql`${t.externalSyncStatus} in ('synced', 'pending', 'failed')`,
+    ),
+    check(
+      "issues_dor_result_check",
+      sql`${t.dorResult} is null or ${t.dorResult} in ('passed', 'missing_fields', 'no_template')`,
     ),
   ],
 );

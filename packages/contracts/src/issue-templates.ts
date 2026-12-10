@@ -88,7 +88,12 @@ export const listIssueTemplatesQuerySchema = z.object({ projectId: z.uuid().opti
 export type ListIssueTemplatesQuery = z.infer<typeof listIssueTemplatesQuerySchema>;
 
 /** Rótulo como a leitura das seções da descrição o compara: sem as pontas e sem diferenciar maiúsculas. */
-const comparableLabel = (label: string) => label.trim().toLowerCase();
+const comparableLabel = (label: string) =>
+  label
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLowerCase();
 
 /**
  * Corpo de POST e PUT /issue-templates, com as mensagens da spec: ao menos um campo, chave única e

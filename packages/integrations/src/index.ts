@@ -75,6 +75,7 @@ export type {
   WebhookRejection,
   WebhookVerification,
 } from "./webhooks/webhook-handler.js";
+export { TRACKER_OPT_IN_LABEL } from "./webhooks/webhook-handler.js";
 export {
   FAKE_GITHUB_ACCOUNT,
   FAKE_GITHUB_COMMITS,
@@ -92,6 +93,11 @@ export {
   type FakeIntegrationsOptions,
   type FakeWebhook,
 } from "./fake/fake-integrations.js";
+export {
+  FAKE_JIRA_DEFAULT_SPACE,
+  FakeJiraSharedStore,
+  type FakeJiraComment,
+} from "./fake/fake-jira-shared-store.js";
 export {
   DEFAULT_TIMEOUT_MS,
   errorCodeForStatus,

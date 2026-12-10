@@ -1679,6 +1679,15 @@ paths:
     get:
       tags: [issues]
       summary: Listar tarefas (MCP list_issues)
+      description: |
+        Qualquer usuário autenticado. Só entram tarefas dos projetos em que o usuário tem algum papel (ou de
+        todos, se ele tem papel no tenant inteiro). `assignee=me` (padrão) devolve as tarefas atribuídas a ele;
+        `assignee=any`, todas as desses projetos.
+        Com `assignee=me` e na primeira página, antes de ler o banco a API pede ao worker a importação sob demanda (ADR-0013): as
+        tarefas atribuídas ao usuário no issue tracker, com a label `issue-pilot`, em projeto mapeado, entram
+        na pipeline, e as que estão em `needs_info`/`ready` são revalidadas contra a Definition of Ready. A
+        API espera o job por um prazo curto; `sync.status` diz o que aconteceu. A lista sempre sai do banco,
+        mesmo quando a importação não pôde ser feita.
       operationId: listIssues
       x-feature: 010-listagem-dor
       parameters:
@@ -1695,14 +1704,21 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [data, meta, sync]
                 properties:
                   data: { type: array, items: { $ref: "#/components/schemas/Issue" } }
                   meta: { $ref: "#/components/schemas/PageMeta" }
+                  sync: { $ref: "#/components/schemas/IssueListSync" }
+        "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
   /issues/{issueKey}:
     get:
       tags: [issues]
       summary: Ver tarefa com spec atual e histórico de feedback (/issue-pilot:show)
+      description: |
+        Qualquer usuário autenticado com algum papel no projeto da tarefa (ou no tenant inteiro); fora disso,
+        404 "Tarefa não encontrada.". `spec`, `feedback` e `pullRequest` saem vazios (`null`, `[]`,
+        `null`) até as features que criam essas tabelas (011, 012 e 014).
       operationId: getIssue
       x-feature: 010-listagem-dor
       parameters:
@@ -1719,6 +1735,12 @@ paths:
     get:
       tags: [issues]
       summary: Estado, gates pendentes e próximo passo sugerido (/issue-pilot:status)
+      description: |
+        Mesma regra de acesso de `getIssue`. `nextStep` é o texto pronto do próximo passo para o estado
+        atual; `notices` traz os avisos (ex. "O status no Jira ainda está sendo atualizado." enquanto a
+        sincronização está pendente). Gates pendentes e últimas execuções chegam com a feature 013.
+        `blockingHealthChecks` traz as pendências bloqueantes da saúde da configuração quando o projeto da
+        tarefa tem repositório vinculado (só informa; o bloqueio é do `spec` e do `dev`).
       operationId: getIssueStatus
       x-feature: 010-listagem-dor
       parameters:
@@ -1757,7 +1779,14 @@ paths:
     post:
       tags: [issues]
       summary: Rodar de novo a validação da Definition of Ready
+      description: |
+        Exige `pipeline.execute` no projeto da tarefa (tarefa de projeto que o usuário não enxerga → 404).
+        Só vale para tarefa em `needs_info` ou `ready`; nos outros estados, 409 CONFLICT. A API pede ao
+        worker que releia a tarefa no issue tracker e valide de novo (ADR-0013) e espera o resultado por um
+        prazo curto: se a fila estiver fora, o tracker não responder ou o prazo estourar, 503. A resposta traz
+        a tarefa como ficou (`state`, `dorResult`, `dorMissingFields`).
       operationId: validateIssueReadiness
+      x-permission: pipeline.execute
       x-feature: 010-listagem-dor
       parameters:
         - $ref: "#/components/parameters/IssueKey"
@@ -1768,8 +1797,10 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Issue" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /issues/{issueKey}/transitions:
     post:
       tags: [issues]
@@ -1781,7 +1812,8 @@ paths:
         Atores aceitos nesta rota: o usuário com `pipeline.execute` no projeto da tarefa (transições de
         Developer/Tech Lead) e, com o header `X-Issue-Pilot-Agent`, o agente da transição (`spec-writer` em
         `spec_generating → spec_review`; `implementer` em `implementing → quality_check`). Transições de sistema
-        e de webhook não passam por esta rota. Tarefa de projeto que o usuário não enxerga → 404.
+        (entre elas `needs_info → ready` e `ready → needs_info`, da validação da Definition of Ready) e de
+        webhook não passam por esta rota. Tarefa de projeto que o usuário não enxerga → 404.
         O estado e o evento `issue.transitioned` são gravados na mesma transação; a sincronização com o issue
         tracker é assíncrona (a resposta traz `externalSyncStatus: pending`).
       operationId: transitionIssue
@@ -3016,24 +3048,54 @@ components:
         state: { $ref: "#/components/schemas/IssueState" }
         stateChangedAt: { type: string, format: date-time }
         assignee: { oneOf: [{ $ref: "#/components/schemas/User" }, { type: "null" }] }
+        dorResult: { $ref: "#/components/schemas/DorResult" }
+        dorMissingFields: { type: array, items: { type: string }, description: "rótulos dos campos obrigatórios do template que faltam na descrição" }
+        externalUrl: { type: string, format: uri }
+        externalSyncStatus: { type: string, enum: [synced, pending, failed] }
+        externallyUpdatedSinceSpec: { type: boolean, description: "tarefa editada no Jira depois da última versão da spec; sempre false até a feature 011" }
+        gateIteration: { type: integer }
+        branchName: { type: [string, "null"] }
+    DorResult:
+      type: [string, "null"]
+      enum: [passed, missing_fields, no_template, null]
+      description: "resultado da última validação da Definition of Ready: passou, faltam campos obrigatórios ou não há template para o tipo; nulo em tarefa gravada antes da feature 010"
+    IssueListSync:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, skipped, account_not_linked, tracker_unavailable, timeout]
+          description: "importação sob demanda do issue tracker: `ok` (feita), `skipped` (não era `assignee=me` ou não era a primeira página), `account_not_linked` (o usuário não tem conta do tracker vinculada), `tracker_unavailable` (sem integração conectada ou tracker fora do ar), `timeout` (o worker não terminou no prazo ou a fila está fora)"
+    # Mesmas propriedades de Issue, mais as três do detalhe (escritas por extenso para o teste de paridade).
+    IssueDetail:
+      type: object
+      required: [id, key, projectId, title, type, state, externalUrl, spec, feedback, pullRequest]
+      properties:
+        id: { type: string, format: uuid }
+        key: { type: string, example: PAG-42 }
+        projectId: { type: string, format: uuid }
+        title: { type: string }
+        type: { $ref: "#/components/schemas/IssueType" }
+        priority: { type: [string, "null"] }
+        state: { $ref: "#/components/schemas/IssueState" }
+        stateChangedAt: { type: string, format: date-time }
+        assignee: { oneOf: [{ $ref: "#/components/schemas/User" }, { type: "null" }] }
+        dorResult: { $ref: "#/components/schemas/DorResult" }
         dorMissingFields: { type: array, items: { type: string } }
         externalUrl: { type: string, format: uri }
         externalSyncStatus: { type: string, enum: [synced, pending, failed] }
-        externallyUpdatedSinceSpec: { type: boolean, description: tarefa editada no Jira depois da última versão da spec }
+        externallyUpdatedSinceSpec: { type: boolean }
         gateIteration: { type: integer }
         branchName: { type: [string, "null"] }
-    IssueDetail:
-      allOf:
-        - $ref: "#/components/schemas/Issue"
-        - type: object
-          properties:
-            spec: { oneOf: [{ $ref: "#/components/schemas/Spec" }, { type: "null" }] }
-            feedback: { type: array, items: { $ref: "#/components/schemas/Feedback" } }
-            pullRequest: { oneOf: [{ $ref: "#/components/schemas/PullRequest" }, { type: "null" }] }
+        spec: { oneOf: [{ $ref: "#/components/schemas/Spec" }, { type: "null" }], description: nulo até a feature 011 }
+        feedback: { type: array, items: { $ref: "#/components/schemas/Feedback" }, description: vazio até a feature 012 }
+        pullRequest: { oneOf: [{ $ref: "#/components/schemas/PullRequest" }, { type: "null" }], description: nulo até a feature 014 }
     IssueStatus:
       type: object
-      required: [state, nextStep]
+      required: [key, state, nextStep, notices]
       properties:
+        key: { type: string, example: PAG-42 }
         state: { $ref: "#/components/schemas/IssueState" }
         checkpoint: { oneOf: [{ $ref: "#/components/schemas/Checkpoint" }, { type: "null" }] }
         gateIteration: { type: integer }
@@ -3041,6 +3103,7 @@ components:
         pendingGates: { type: array, items: { $ref: "#/components/schemas/GateAgent" } }
         lastGateRuns: { type: array, items: { $ref: "#/components/schemas/GateRun" } }
         nextStep: { type: string, example: "Revise a spec e rode /issue-pilot:approve --id PAG-42" }
+        notices: { type: array, items: { type: string }, description: "avisos prontos para mostrar (sincronização pendente; na 011, tarefa alterada depois da spec)" }
         blockingHealthChecks: { type: array, items: { $ref: "#/components/schemas/HealthCheck" } }
     IssueContext:
       type: object

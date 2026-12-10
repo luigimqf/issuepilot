@@ -4,9 +4,13 @@
 // não recomeçam: a varredura passa pelas tarefas `pending` a cada 10 minutos e, se recomeçasse, as tentativas
 // nunca se esgotariam.
 import {
+  ISSUE_COMMENT_JOB,
+  ISSUE_COMMENT_JOB_OPTIONS,
   ISSUE_SYNC_JOB,
   ISSUE_SYNC_JOB_OPTIONS,
+  issueCommentJobId,
   issueSyncJobId,
+  type IssueCommentJobData,
   type IssueSyncJobData,
 } from "@issue-pilot/domain";
 import type { Queue } from "bullmq";
@@ -30,4 +34,18 @@ export async function enqueueIssueSync(
     await queue.remove(jobId);
   }
   await queue.add(ISSUE_SYNC_JOB, job, { ...ISSUE_SYNC_JOB_OPTIONS, jobId });
+}
+
+/**
+ * Comentário ao PO pedido pela entrada na pipeline (feature 010): mesmo job e mesmas opções do comentário
+ * pedido pela API (`issue.comment`, um job por comentário).
+ */
+export async function enqueueIssueComment(
+  queue: Pick<Queue, "add">,
+  job: IssueCommentJobData,
+): Promise<void> {
+  await queue.add(ISSUE_COMMENT_JOB, job, {
+    ...ISSUE_COMMENT_JOB_OPTIONS,
+    jobId: issueCommentJobId(job),
+  });
 }

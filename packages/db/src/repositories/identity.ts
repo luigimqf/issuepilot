@@ -177,6 +177,46 @@ export async function listUsers(
   return { rows, total };
 }
 
+/** Usuários pelos ids (responsáveis de uma lista de tarefas, lidos de uma vez). */
+export async function listUsersByIds(tx: Tx, userIds: readonly string[]): Promise<UserRow[]> {
+  if (userIds.length === 0) return [];
+  return tx
+    .select()
+    .from(users)
+    .where(inArray(users.id, [...userIds]));
+}
+
+/** Usuário ativo com esta conta do issue tracker (feature 010). */
+export async function findUserByTrackerAccount(tx: Tx, accountId: string): Promise<UserRow | null> {
+  const [row] = await tx
+    .select()
+    .from(users)
+    .where(and(eq(users.issueTrackerAccountId, accountId), eq(users.status, "active")));
+  return row ?? null;
+}
+
+/**
+ * Vínculo por e-mail (Q9): o usuário ativo com este e-mail e ainda sem conta do tracker recebe a conta.
+ * Devolve o usuário vinculado; nulo se ninguém foi vinculado (não há usuário, está desativado ou já tem conta).
+ */
+export async function linkTrackerAccount(
+  tx: Tx,
+  input: { accountId: string; email: string },
+): Promise<UserRow | null> {
+  const [row] = await tx
+    .update(users)
+    .set({ issueTrackerAccountId: input.accountId, updatedAt: new Date() })
+    .where(
+      and(
+        eq(users.email, input.email),
+        eq(users.status, "active"),
+        isNull(users.issueTrackerAccountId),
+      ),
+    )
+    .returning();
+  return row ?? null;
+}
+
 export type UserPatch = Partial<Pick<UserRow, "status" | "issueTrackerAccountId" | "lastLoginAt">>;
 
 export async function updateUser(

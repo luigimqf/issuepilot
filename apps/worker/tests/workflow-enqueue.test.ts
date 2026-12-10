@@ -1,9 +1,13 @@
 // Feature 009 (revisão independente): o worker enfileira `issue.sync` com um job por tarefa. Uma transição
 // (o timeout de `spec_generating`) recomeça o job que espera nova tentativa; a varredura e o webhook não.
-import { ISSUE_SYNC_JOB } from "@issue-pilot/domain";
+import { ISSUE_COMMENT_JOB, ISSUE_SYNC_JOB } from "@issue-pilot/domain";
 import { uuidv7 } from "uuidv7";
 import { describe, expect, it } from "vitest";
-import { enqueueIssueSync, type IssueSyncQueue } from "../src/workflow/enqueue.js";
+import {
+  enqueueIssueComment,
+  enqueueIssueSync,
+  type IssueSyncQueue,
+} from "../src/workflow/enqueue.js";
 
 function fakeQueue(state: string) {
   const calls: string[] = [];
@@ -44,5 +48,32 @@ describe("enqueueIssueSync (worker)", () => {
     const { calls, queue } = fakeQueue("delayed");
     await enqueueIssueSync(queue, job);
     expect(calls).toEqual([`add ${ISSUE_SYNC_JOB} ${id} 8`]);
+  });
+});
+
+describe("enqueueIssueComment (worker, feature 010)", () => {
+  it("um job por comentário, com a espera de 5 s e as 8 tentativas do comentário pedido pela API", async () => {
+    const added: Array<{ name: string; data: unknown; opts: Record<string, unknown> }> = [];
+    const job = {
+      tenantId: uuidv7(),
+      issueId: uuidv7(),
+      commentId: uuidv7(),
+      body: "Faltam os campos.",
+    };
+    await enqueueIssueComment(
+      {
+        add: async (name, data, opts) => {
+          added.push({ name, data, opts: { ...opts } });
+          return undefined as never;
+        },
+      },
+      job,
+    );
+    expect(added).toHaveLength(1);
+    expect(added[0]).toMatchObject({
+      name: ISSUE_COMMENT_JOB,
+      data: job,
+      opts: { jobId: `issue-comment-${job.commentId}`, attempts: 8, delay: 5000 },
+    });
   });
 });

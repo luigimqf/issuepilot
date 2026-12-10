@@ -13,11 +13,13 @@ export interface TransitionRule {
   actors: readonly TransitionActorKind[];
 }
 
-/** As 22 transições do glossário, na ordem da tabela. */
+/** As 23 transições do glossário, na ordem da tabela. */
 export const TRANSITIONS: readonly TransitionRule[] = [
   // O glossário também aceita PO ou Tech Lead aqui (mudança de escopo decidida no console): o ator entra com a
   // feature 012, que implementa essa decisão (spec 009, decisões de 2026-12-10).
   { from: "needs_info", to: "ready", actors: ["system"] },
+  // Tarefa editada no tracker deixa de cumprir a Definition of Ready (feature 010).
+  { from: "ready", to: "needs_info", actors: ["system"] },
   { from: "ready", to: "spec_generating", actors: ["user"] },
   // Spec salva (agente) ou timeout de 2 h voltando ao estado anterior (sistema).
   { from: "spec_generating", to: "spec_review", actors: ["agent:spec-writer", "system"] },

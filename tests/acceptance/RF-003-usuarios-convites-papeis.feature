@@ -1,6 +1,7 @@
 # language: pt
 # Fonte: specs/product.md (RF-003) e specs/features/001-tenancy-rbac/spec.md.
-# A parte do /issue-pilot:list de "Admin informa a conta do Jira" depende da feature 010: fica pendente até lá.
+# "Admin informa a conta do Jira" (feature 010): a tarefa nasce no Jira (fake) sem o e-mail do responsável; depois
+# que o Admin informa a conta, o /issue-pilot:list de Ana a importa.
 
 Funcionalidade: Usuários, convites e papéis
   Como Tenant Admin
@@ -49,7 +50,6 @@ Funcionalidade: Usuários, convites e papéis
     Quando o Tenant Admin desativa Ana
     Então os dois tokens são revogados e o próximo comando dela no CLI falha
 
-  @depende-010 @fixme
   Cenário: Admin informa a conta do Jira
     Dado que o Jira não expôs o e-mail de Ana
     Quando o Tenant Admin informa a conta Jira de Ana

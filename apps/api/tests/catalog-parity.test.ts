@@ -1,6 +1,7 @@
 // O domínio (packages/domain) e o contrato (packages/contracts) mantêm o mesmo catálogo de permissões e papéis.
 import * as contracts from "@issue-pilot/contracts";
 import * as domain from "@issue-pilot/domain";
+import { missingMarkdownSections, TRACKER_OPT_IN_LABEL } from "@issue-pilot/integrations";
 import { describe, expect, it } from "vitest";
 
 describe("catálogo de identidade: domínio = contrato", () => {
@@ -115,5 +116,48 @@ describe("textos das transições: domínio = contrato (feature 009)", () => {
     expect(domain.TRANSITION_ACTOR_NOT_ALLOWED_MESSAGE).toBe(
       contracts.WORKFLOW_MESSAGES.actorNotAllowed,
     );
+  });
+});
+
+describe("entrada na pipeline: domínio = contrato = integrações (feature 010)", () => {
+  it("resultados da DoR e textos dos comentários ao PO", () => {
+    expect([...domain.DOR_RESULTS]).toEqual([...contracts.DOR_RESULTS]);
+    const fields = ["Contexto", "Critérios de aceite"];
+    expect(domain.INTAKE_COMMENTS.dorMissing(fields)).toBe(
+      contracts.ISSUE_INTAKE_MESSAGES.dorMissingComment(fields),
+    );
+    expect(domain.INTAKE_COMMENTS.noTemplate("Spike")).toBe(
+      contracts.ISSUE_INTAKE_MESSAGES.noTemplate("Spike"),
+    );
+    expect(domain.INTAKE_COMMENTS.unsupportedType("Epic")).toBe(
+      contracts.ISSUE_INTAKE_MESSAGES.unsupportedType("Epic"),
+    );
+  });
+
+  it("a label de opt-in é a mesma no domínio e no handler do webhook", () => {
+    expect(TRACKER_OPT_IN_LABEL).toBe(domain.OPT_IN_LABEL);
+  });
+
+  it("o rótulo do template é comparado do mesmo jeito no domínio, no contrato e na leitura das seções", () => {
+    const typed = "  criterios de ACEITE ";
+    expect(domain.normalizeFieldLabel(typed)).toBe(
+      domain.normalizeFieldLabel("Critérios de aceite"),
+    );
+    expect(missingMarkdownSections(`## ${typed.trim()}\nPaga.`, ["Critérios de aceite"])).toEqual(
+      [],
+    );
+    const field = (key: string, label: string) => ({ key, label, required: true });
+    expect(
+      contracts.issueTemplateInputSchema.safeParse({
+        issueType: "bug",
+        fields: [field("a", "Critérios de aceite"), field("b", typed)],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("os estados de checkpoint do contrato existem na máquina de estados", () => {
+    for (const state of Object.keys(contracts.CHECKPOINT_BY_STATE)) {
+      expect(domain.ISSUE_STATES).toContain(state);
+    }
   });
 });

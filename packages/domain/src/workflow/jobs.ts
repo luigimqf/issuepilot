@@ -81,6 +81,44 @@ export const WEBHOOK_EVENTS_JOB_OPTIONS = {
   removeOnFail: true,
 } as const;
 
+// ── Entrada na pipeline (feature 010, ADR-0013) ──
+
+/** Relê uma tarefa no tracker e decide a entrada ou a revalidação da DoR. */
+export const ISSUE_INTAKE_JOB = "issue.intake";
+/** Importa e revalida as tarefas atribuídas a um usuário (`GET /issues?assignee=me`). */
+export const ASSIGNED_INTAKE_JOB = "issues.intake.assigned";
+
+export type IntakeTrigger = "webhook" | "list" | "api";
+
+export interface IssueIntakeJobData {
+  tenantId: string;
+  /** Chave da tarefa no tracker (ex. `PAG-42`). */
+  issueKey: string;
+}
+
+export interface AssignedIntakeJobData {
+  tenantId: string;
+  userId: string;
+}
+
+/** `not_found`: a tarefa não existe no tracker ou a integração não a enxerga. */
+export type IssueIntakeJobResult = { status: "ok" | "not_found" | "tracker_unavailable" };
+export type AssignedIntakeJobResult = {
+  status: "ok" | "account_not_linked" | "tracker_unavailable";
+};
+
+/**
+ * Uma tentativa: quem pediu está esperando a resposta, e o próximo pedido refaz a leitura. Sem id próprio:
+ * cada pedido é um job (com id fixo, o pedido seguinte ficaria esperando um job que já terminou). O
+ * resultado fica um minuto no Redis, para quem espera conseguir lê-lo.
+ */
+export const ISSUE_INTAKE_JOB_OPTIONS = {
+  attempts: 1,
+  removeOnComplete: { age: 60 },
+  removeOnFail: { age: 60 },
+} as const;
+export const ASSIGNED_INTAKE_JOB_OPTIONS = ISSUE_INTAKE_JOB_OPTIONS;
+
 /**
  * Um job por tarefa: transições seguidas viram um job só (ele lê o estado na hora de rodar). O BullMQ não
  * aceita ":" no id.

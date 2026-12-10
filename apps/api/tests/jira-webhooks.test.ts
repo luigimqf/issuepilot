@@ -251,22 +251,48 @@ describe("POST /webhooks/jira", () => {
     expect(jobsFor(s)).toEqual([]);
   });
 
-  it("evento que a 009 não trata (criação, outro campo) → 200, gravado como ignored", async () => {
+  it("tarefa criada ou editada (feature 010) → 202, com o evento da entrada na fila, sem o conteúdo", async () => {
     const s = await setup();
     const created = await deliver(s, {
       ...statusChange("1", "PAG-1"),
       webhookEvent: "jira:issue_created",
     });
-    expect(created.status).toBe(200);
+    expect(created.status).toBe(202);
     expect(await delivery(s, created.deliveryId)).toMatchObject({
-      status: "ignored",
+      status: "received",
       eventType: "jira:issue_created",
     });
     const summary = statusChange("1", "PAG-1");
-    summary.changelog.items = [{ field: "summary", from: "a", to: "b" }];
+    // `toString` aqui é o campo do changelog do Jira, não o método.
+    summary.changelog.items = [
+      { field: "summary", fromString: "Segredo", toString: "Outro segredo" },
+    ] as never;
     const edited = await deliver(s, summary);
+    expect(edited.status).toBe(202);
+    const jobs = jobsFor(s);
+    expect(jobs.map((job) => job.events)).toMatchObject([
+      [{ type: "issue.created", externalId: "1", data: { key: "PAG-1" } }],
+      [{ type: "issue.updated", externalId: "1", data: { key: "PAG-1", changed: ["summary"] } }],
+    ]);
+    expect(JSON.stringify(jobs)).not.toContain("egredo");
+  });
+
+  it("evento que a pipeline não trata (outro campo, tarefa apagada) → 200, gravado como ignored", async () => {
+    const s = await setup();
+    const rank = statusChange("1", "PAG-1");
+    rank.changelog.items = [{ field: "Rank", from: "a", to: "b" }];
+    const edited = await deliver(s, rank);
     expect(edited.status).toBe(200);
     expect(await delivery(s, edited.deliveryId)).toMatchObject({ status: "ignored" });
+    const deleted = await deliver(s, {
+      ...statusChange("1", "PAG-1"),
+      webhookEvent: "jira:issue_deleted",
+    });
+    expect(deleted.status).toBe(200);
+    expect(await delivery(s, deleted.deliveryId)).toMatchObject({
+      status: "ignored",
+      eventType: "jira:issue_deleted",
+    });
     // JSON malformado é recusado pelo parser da API (400) antes da rota: nada é gravado.
     const broken = await deliver(s, null, { rawBody: "{não é json" });
     expect(broken.status).toBe(400);

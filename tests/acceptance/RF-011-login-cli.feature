@@ -4,8 +4,7 @@
 # que o comando chamaria (login → login_start; list → list_issues; spec → save_spec). Sem papel declarado,
 # o dev é Ana (ana@acme.com), Developer no tenant inteiro.
 # "E, depois que confirmo…" da spec está sem a vírgula depois do "E": o Gherkin não a aceita na palavra-chave.
-# O exemplo com "list_issues" depende da feature 010 (a ferramenta só é registrada na 007): fica pendente, e
-# o isolamento por tenant é testado aqui com "get_rules" e "search_knowledge".
+# O isolamento por tenant é testado com "list_issues" (feature 010) e com "get_rules" e "search_knowledge".
 
 Funcionalidade: Login do CLI
   Como dev
@@ -64,7 +63,6 @@ Funcionalidade: Login do CLI
     Quando rodo "/issue-pilot:spec --id PAG-42"
     Então vejo "Seu papel não permite executar a pipeline neste projeto."
 
-  @depende-010 @fixme
   Cenário: MCP server aplica o tenant do token
     Dado um token de "Acme"
     Quando a ferramenta "list_issues" é chamada

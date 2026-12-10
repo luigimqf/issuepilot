@@ -3,7 +3,9 @@ import type { ClaudeMdRuleJudge, RuleConsistencyJudge, RuleSuggester } from "@is
 import type { DbClient } from "@issue-pilot/db";
 import {
   CLAUDE_MD_CONSISTENCY_CHECK_JOB,
+  ASSIGNED_INTAKE_JOB,
   ISSUE_COMMENT_JOB,
+  ISSUE_INTAKE_JOB,
   ISSUE_SYNC_JOB,
   ISSUE_SYNC_SWEEP_JOB,
   KNOWLEDGE_INGEST_JOB,
@@ -19,6 +21,7 @@ import {
   WEBHOOK_EVENTS_JOB,
   WORKFLOW_QUEUE,
   type ClaudeMdRuleJobData,
+  type IssueCommentJobData,
   type IssueSyncJobData,
   type KnowledgeIngestJobData,
   type KnowledgeRulesSuggestJobData,
@@ -42,6 +45,12 @@ import { processClaudeMdConsistencyCheck } from "./rules/claude-md-consistency.j
 import { processRuleConsistencyCheck, sweepPendingRuleConsistency } from "./rules/consistency.js";
 import { purgeWebhookDeliveries } from "./workflow/deliveries-purge.js";
 import { processIssueComment } from "./workflow/issue-comment.js";
+import {
+  intakeIssueByKey,
+  processAssignedIntake,
+  processIssueIntake,
+  type IssueIntakeDeps,
+} from "./workflow/issue-intake.js";
 import { processIssueSync, requeueIfPendingAfterSync } from "./workflow/issue-sync.js";
 import { timeOutSpecGenerating } from "./workflow/spec-timeout.js";
 import { sweepPendingIssueSync } from "./workflow/sync-sweep.js";
@@ -94,6 +103,8 @@ export interface WorkerDeps {
    * `restart` (transição): recomeça o job que espera nova tentativa.
    */
   enqueueIssueSync: (job: IssueSyncJobData, options?: IssueSyncEnqueueOptions) => Promise<void>;
+  /** Enfileira `issue.comment` na fila `workflow` (comentário da DoR ao PO; feature 010). */
+  enqueueIssueComment: (job: IssueCommentJobData) => Promise<void>;
   /** Base da espera entre tentativas da sincronização (`ISSUE_SYNC_BACKOFF_BASE_MS`; padrão 1 min). */
   issueSyncBackoffBaseMs?: number;
   /** Tempo em `spec_generating` até o timeout (`SPEC_GENERATING_TIMEOUT_MINUTES`; padrão 2 h). */
@@ -259,6 +270,18 @@ export function createQueues(deps: WorkerDeps): QueueDefinition[] {
       processor: async (job) => {
         // `attemptsMade` conta as tentativas anteriores: na última, a falha passageira vira `failed`.
         const lastAttempt = job.attemptsMade + 1 >= (job.opts?.attempts ?? 1);
+        // Entrada na pipeline (feature 010): o mesmo caminho para o webhook, o `list` e a revalidação.
+        const intakeDeps: IssueIntakeDeps = {
+          ...deps,
+          onError: (what, error) =>
+            log("error", "falha na entrada na pipeline", { what, error: errorName(error) }),
+        };
+        if (job.name === ISSUE_INTAKE_JOB) {
+          return processIssueIntake(intakeDeps, job.data);
+        }
+        if (job.name === ASSIGNED_INTAKE_JOB) {
+          return processAssignedIntake(intakeDeps, job.data);
+        }
         if (job.name === ISSUE_SYNC_JOB) {
           return processIssueSync(deps, job.data, { lastAttempt });
         }
@@ -270,6 +293,7 @@ export function createQueues(deps: WorkerDeps): QueueDefinition[] {
             {
               db: deps.db,
               enqueueIssueSync: deps.enqueueIssueSync,
+              intakeIssue: (data, context) => intakeIssueByKey(intakeDeps, data, context),
               onEnqueueError: (issueId, error) =>
                 log("error", "falha ao enfileirar a sincronização da tarefa", {
                   issueId,

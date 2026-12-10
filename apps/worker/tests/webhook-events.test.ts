@@ -1,8 +1,24 @@
 // Feature 009: o job `webhook.process` decide o que fazer com uma entrega do Jira já normalizada.
-import { createDbClient, webhookDeliveriesRepo, type DbClient } from "@issue-pilot/db";
-import { createIntegrationProviders, type IntegrationProviders } from "@issue-pilot/integrations";
+import {
+  createDbClient,
+  issuesRepo,
+  issueTemplatesRepo,
+  webhookDeliveriesRepo,
+  type DbClient,
+} from "@issue-pilot/db";
+import type { IssueIntakeJobData } from "@issue-pilot/domain";
+import {
+  createIntegrationProviders,
+  type IntegrationProviders,
+  type TrackerIssue,
+} from "@issue-pilot/integrations";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  intakeIssueByKey,
+  type IntakeContext,
+  type IssueIntakeDeps,
+} from "../src/workflow/issue-intake.js";
 import { processWebhookEvents } from "../src/workflow/webhook-events.js";
 import {
   eventsOf,
@@ -333,5 +349,241 @@ describe("webhook.process (Jira)", () => {
     );
     expect(outcome).toBe("processed");
     expect((await findIssue(ctx, t, issue.id)).externalSyncStatus).toBe("pending");
+  });
+});
+
+// ── Feature 010: tarefa criada ou editada dispara a entrada na pipeline ──
+
+describe("webhook.process: tarefa criada e editada (feature 010)", () => {
+  const SECTIONS = ["Contexto", "Critérios de aceite"];
+  let n = 5000;
+
+  async function setup() {
+    const t = await seedWorkflowTenant(ctx);
+    await db.withTenant(t.tenantId, (tx) =>
+      issueTemplatesRepo.insertTemplate(tx, {
+        id: uuidv7(),
+        tenantId: t.tenantId,
+        projectId: null,
+        issueType: "feature",
+        fields: SECTIONS.map((label, i) => ({
+          key: `campo_${i}`,
+          label,
+          required: true,
+          help: null,
+          example: null,
+        })),
+        createdBy: t.userId,
+      }),
+    );
+    return t;
+  }
+
+  function jira(t: WorkflowTenant, overrides: Partial<TrackerIssue> = {}): TrackerIssue {
+    n += 1;
+    const issue: TrackerIssue = {
+      id: `ext-${uuidv7()}`,
+      key: `PAG-${n}`,
+      projectKey: "PAG",
+      issueType: "Story",
+      summary: `Tarefa ${n}`,
+      description: SECTIONS.map((label) => `## ${label}\nTexto.`).join("\n\n"),
+      status: { id: "10000", name: "A fazer" },
+      labels: ["issue-pilot"],
+      priority: null,
+      url: `https://acme.atlassian.net/browse/PAG-${n}`,
+      assignee: null,
+      updatedAt: new Date(),
+      ...overrides,
+    };
+    providers.fake!.state.seedIssue(t.siteId, issue);
+    return issue;
+  }
+
+  function deps() {
+    const recorder = syncRecorder();
+    const intakeDeps: IssueIntakeDeps = {
+      db,
+      providers,
+      vault: ctx.vault,
+      enqueueIssueSync: recorder.enqueue,
+      enqueueIssueComment: async () => undefined,
+    };
+    return {
+      recorder,
+      webhook: {
+        db,
+        enqueueIssueSync: recorder.enqueue,
+        intakeIssue: (data: IssueIntakeJobData, context: IntakeContext) =>
+          intakeIssueByKey(intakeDeps, data, context),
+      },
+    };
+  }
+
+  const run = async (
+    t: WorkflowTenant,
+    events: unknown[],
+    options?: { lastAttempt: boolean },
+    custom = deps(),
+  ) => {
+    const delivery = await received(t);
+    const outcome = await processWebhookEvents(
+      custom.webhook,
+      {
+        tenantId: t.tenantId,
+        deliveryRowId: delivery.rowId,
+        provider: "jira",
+        events: events as never,
+      },
+      options,
+    );
+    return { outcome, status: await deliveryStatus(t, delivery.deliveryId), ...custom };
+  };
+
+  const byKey = (t: WorkflowTenant, key: string) =>
+    db.withTenant(t.tenantId, (tx) => issuesRepo.findByKey(tx, key));
+
+  it("criada com a label: a tarefa entra, a entrega fica processed e a sincronização é pedida", async () => {
+    const t = await setup();
+    const issue = jira(t);
+    const { outcome, status, recorder } = await run(t, [
+      { type: "issue.created", externalId: issue.id, data: { key: issue.key } },
+    ]);
+    expect(outcome).toBe("processed");
+    expect(status).toBe("processed");
+    const row = (await byKey(t, issue.key))!;
+    expect(row.state).toBe("ready");
+    expect(recorder.jobs).toEqual([{ tenantId: t.tenantId, issueId: row.id }]);
+    const [imported] = await eventsOf(ctx, t, "issue.imported", row.id);
+    expect(imported).toMatchObject({ actorType: "webhook", payload: { trigger: "webhook" } });
+  });
+
+  it("criada sem a label, de tipo fora da tabela ou que sumiu do Jira: ignored", async () => {
+    const t = await setup();
+    const noLabel = jira(t, { labels: [] });
+    const epic = jira(t, { issueType: "Epic" });
+    for (const [key, id] of [
+      [noLabel.key, noLabel.id],
+      [epic.key, epic.id],
+      ["PAG-999998", "ext-nao-existe"],
+    ]) {
+      const { outcome, status } = await run(t, [
+        { type: "issue.created", externalId: id, data: { key } },
+      ]);
+      expect(outcome, key).toBe("ignored");
+      expect(status, key).toBe("ignored");
+      expect(await byKey(t, key!)).toBeNull();
+    }
+  });
+
+  it("label adicionada depois: o evento de labels da 009 e o da entrada na mesma entrega", async () => {
+    const t = await setup();
+    const issue = jira(t);
+    const { outcome, recorder } = await run(t, [
+      {
+        type: "issue.labels_changed",
+        externalId: issue.id,
+        data: { key: issue.key, statusId: "10000", labels: ["issue-pilot"], changed: ["labels"] },
+      },
+      {
+        type: "issue.updated",
+        externalId: issue.id,
+        data: { key: issue.key, changed: ["labels"], optInLabelAdded: true },
+      },
+    ]);
+    expect(outcome).toBe("processed");
+    const row = (await byKey(t, issue.key))!;
+    expect(row.state).toBe("ready");
+    // Uma sincronização só: a tarefa acabou de entrar com a sincronização pendente.
+    expect(recorder.jobs).toEqual([{ tenantId: t.tenantId, issueId: row.id }]);
+    expect(await eventsOf(ctx, t, "issue.external_change_detected", row.id)).toEqual([]);
+  });
+
+  it("editada na pipeline: revalida; label removida grava o evento", async () => {
+    const t = await setup();
+    const issue = jira(t, { description: "## Contexto\nSó isso." });
+    await run(t, [{ type: "issue.created", externalId: issue.id, data: { key: issue.key } }]);
+    expect((await byKey(t, issue.key))!.state).toBe("needs_info");
+    providers.fake!.state.seedIssue(t.siteId, {
+      ...issue,
+      labels: [],
+      description: SECTIONS.map((label) => `## ${label}\nTexto.`).join("\n\n"),
+    });
+    const { outcome } = await run(t, [
+      {
+        type: "issue.updated",
+        externalId: issue.id,
+        data: { key: issue.key, changed: ["description", "labels"], optInLabelRemoved: true },
+      },
+    ]);
+    expect(outcome).toBe("processed");
+    const row = (await byKey(t, issue.key))!;
+    expect(row.state).toBe("ready");
+    expect(await eventsOf(ctx, t, "issue.opt_in_label_removed", row.id)).toHaveLength(1);
+  });
+
+  it("status e descrição na mesma entrega: reaplica o mapeamento e atualiza o espelho", async () => {
+    const t = await setup();
+    await mapProjectState(ctx, t, [
+      { state: "implementing", statusId: "3", labels: ["ip:implementing"] },
+    ]);
+    const seeded = await seedWorkflowIssue(ctx, t, "implementing", {
+      issue: { externalSyncStatus: "synced" },
+    });
+    const tracked = providers.fake!.state.issues.get(`${t.siteId}/${seeded.externalKey}`)!;
+    providers.fake!.state.seedIssue(t.siteId, { ...tracked, summary: "Título editado" });
+    const { outcome, recorder } = await run(t, [
+      change(seeded.externalId, seeded.externalKey, "10003", ["ip:implementing"]),
+      {
+        type: "issue.updated",
+        externalId: seeded.externalId,
+        data: { key: seeded.externalKey, changed: ["summary"] },
+      },
+    ]);
+    expect(outcome).toBe("processed");
+    expect(await findIssue(ctx, t, seeded.id)).toMatchObject({
+      state: "implementing",
+      title: "Título editado",
+      externalSyncStatus: "pending",
+    });
+    expect(recorder.jobs).toEqual([{ tenantId: t.tenantId, issueId: seeded.id }]);
+  });
+
+  it("evento da entrada malformado é pulado; sem a entrada configurada, fica ignored", async () => {
+    const t = await setup();
+    const issue = jira(t);
+    for (const event of [
+      { type: "issue.created", externalId: issue.id, data: {} },
+      { type: "issue.created", externalId: issue.id, data: { key: "pag 1" } },
+      { type: "issue.updated", externalId: "", data: { key: issue.key } },
+    ]) {
+      expect((await run(t, [event])).outcome).toBe("ignored");
+    }
+    const recorder = syncRecorder();
+    const without = await run(
+      t,
+      [{ type: "issue.created", externalId: issue.id, data: { key: issue.key } }],
+      undefined,
+      { recorder, webhook: { db, enqueueIssueSync: recorder.enqueue } as never },
+    );
+    expect(without.outcome).toBe("ignored");
+    expect(await byKey(t, issue.key)).toBeNull();
+  });
+
+  it("Jira fora do ar: o job falha para tentar de novo; na última tentativa a entrega fica failed", async () => {
+    const t = await seedWorkflowTenant(ctx, "unavailable");
+    const event = { type: "issue.created", externalId: "ext-1", data: { key: "PAG-1" } };
+    const custom = deps();
+    const delivery = await received(t);
+    const data = {
+      tenantId: t.tenantId,
+      deliveryRowId: delivery.rowId,
+      provider: "jira" as const,
+      events: [event] as never,
+    };
+    await expect(processWebhookEvents(custom.webhook, data)).rejects.toThrow();
+    expect(await deliveryStatus(t, delivery.deliveryId)).toBe("received");
+    expect(await processWebhookEvents(custom.webhook, data, { lastAttempt: true })).toBe("failed");
+    expect(await deliveryStatus(t, delivery.deliveryId)).toBe("failed");
   });
 });

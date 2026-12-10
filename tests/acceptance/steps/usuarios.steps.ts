@@ -3,7 +3,16 @@ import { randomUUID } from "node:crypto";
 import { expect, type Page } from "@playwright/test";
 import { eventsRepo, identityRepo } from "@issue-pilot/db";
 import { CliSession } from "../../support/mcp-client.js";
-import { Given, pending, Then, When, type Person } from "./fixtures.js";
+import { loggedInToken, run } from "./cli.steps.js";
+import { Given, Then, When, type Person } from "./fixtures.js";
+import {
+  createTemplate,
+  descriptionWith,
+  intakeSetup,
+  OPT_IN_LABEL,
+  poCreates,
+  waitState,
+} from "./intake.shared.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -204,9 +213,36 @@ Then("os dois tokens são revogados e o próximo comando dela no CLI falha", asy
     expect(result.text).toContain("Sua sessão foi encerrada. Rode /issue-pilot:login.");
   }
 });
-Given("que o Jira não expôs o e-mail de Ana", pending("feature 010"));
-When("o Tenant Admin informa a conta Jira de Ana", pending("feature 010"));
+// Feature 010: a tarefa entra na pipeline pelo webhook, sem responsável vinculado (o Jira não mostra o e-mail).
+Given("que o Jira não expôs o e-mail de Ana", async ({ world }) => {
+  const { tenant } = await intakeSetup(world);
+  await createTemplate(world, "feature", ["Contexto"]);
+  const account = { accountId: `acc-ana-${world.runId}`, displayName: "Ana", email: null };
+  world.data.jiraAccountId = account.accountId;
+  await poCreates(world, "PAG-60", {
+    issueType: "Story",
+    labels: [OPT_IN_LABEL],
+    description: descriptionWith(["Contexto"]),
+    assignee: account,
+  });
+  await waitState(world, "PAG-60", ["ready"]);
+  expect((await world.issueByKey(tenant, "PAG-60"))!.assignee_user_id).toBeNull();
+  await loggedInToken(world);
+  expect(await run(world, "list_issues")).not.toContain("PAG-60");
+});
+
+When("o Tenant Admin informa a conta Jira de Ana", async ({ world }) => {
+  const { tenant, dev } = await intakeSetup(world);
+  const patched = await world.call("PATCH", `/users/${dev.id}`, {
+    token: tenant.people.admin!.token,
+    body: { issueTrackerAccountId: world.data.jiraAccountId as string },
+  });
+  expect(patched.status, JSON.stringify(patched.body)).toBe(200);
+});
+
 Then(
   /^as tarefas atribuídas a essa conta passam a aparecer no \/issue-pilot:list de Ana$/,
-  pending("feature 010"),
+  async ({ world }) => {
+    expect(await run(world, "list_issues")).toContain("PAG-60");
+  },
 );
