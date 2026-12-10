@@ -1,7 +1,7 @@
 # Feature 010 — Entrada na pipeline, Definition of Ready e comandos de consulta
 
 - **Requisitos do PRD:** RF-015, RF-016
-- **Status:** implementada em 2026-12-10, com o roteiro manual (Jira e Claude Code reais) feito no mesmo dia (T34, `roteiro-manual.md`)
+- **Status:** implementada em 2026-12-10, com o roteiro manual (Jira e Claude Code reais) feito no mesmo dia (T34; os passos estão na T34 de `tasks.md` e o resultado, no Registro)
 - **Aprovada por / em:** Luigi, 2026-12-10
 
 ## Objetivo
@@ -78,7 +78,7 @@ Funcionalidade: Entrada na pipeline e consulta de tarefas
   Cenário: Status e próximo passo
     Dado "PAG-42" em "spec_review"
     Quando rodo "/issue-pilot:status --id PAG-42"
-    Então vejo "Estado: spec_review (checkpoint 1). Próximo passo: revise a spec e rode /issue-pilot:approve --id PAG-42 ou /issue-pilot:feedback --id PAG-42 \"...\"."
+    Então vejo "Estado: spec_review (checkpoint 1). Próximo passo: Revise a spec e rode /issue-pilot:approve --id PAG-42 ou /issue-pilot:feedback --id PAG-42 \"...\"."
 
   Cenário: Tarefa editada depois da spec
     Dado "PAG-42" em "spec_review" com a v1
@@ -112,6 +112,7 @@ Funcionalidade: Entrada na pipeline e consulta de tarefas
 | Comentário tipo não suportado | O tipo {tipo} não é suportado pelo Issue-Pilot. Use Feature, Bug, Chore ou Spike. |
 | Linha do status | Estado: {estado} ({checkpoint}). Próximo passo: {texto} — "(checkpoint n)" só em `spec_review` (1), `impl_review` (2) e `pr_draft` (3) |
 | Sincronização pendente (spec 009) | O status no Jira ainda está sendo atualizado. |
+| Pendência bloqueante (spec 008) | Há pendências bloqueantes na configuração. Rode /issue-pilot:doc para ver como resolver. |
 | Alterada após spec | A tarefa foi alterada no Jira depois da spec v{n}. Considere regenerar com /issue-pilot:spec. |
 | Próximo passo — needs_info | Aguarde o PO completar a tarefa no Jira. Faltam os campos: {campos}. |
 | Próximo passo — needs_info sem template | Não há template configurado para {tipo}. Fale com o PO responsável pelos templates. |
@@ -160,12 +161,11 @@ Funcionalidade: Entrada na pipeline e consulta de tarefas
   - O `list` também revalida as tarefas do dev em `needs_info`/`ready` que não vieram na busca do Jira (a label saiu, por exemplo), até 50 por chamada.
   - O comentário de tipo não suportado é publicado direto pela entrada, uma vez (evento `issue.intake_skipped`); os da DoR usam o job `issue.comment` da 009 e gravam `issue.comment_requested` com `reason: dor`.
   - O vínculo por e-mail grava `user.issue_tracker_account_linked` (só o id do usuário). Dev sem conta vinculada não importa nada pelo `list`: a primeira tarefa dele entra pelo webhook (que traz o e-mail) ou depois que o Admin informa a conta.
-  - `IssueStatus` ganhou `key` e `notices`; `blockingHealthChecks` junta as pendências bloqueantes de todos os repositórios do projeto da tarefa (só informa).
+  - `IssueStatus` ganhou `key` e `notices`; `blockingHealthChecks` traz as pendências bloqueantes do projeto da tarefa, as mesmas de `GET /config-health?projectId=` (só informa): as do tenant e do projeto uma vez, e as de cada repositório com o `repositoryId` dele. Com alguma pendência, o `/issue-pilot:status` mostra o texto "Pendência bloqueante (spec 008)" da tabela acima.
   - Na revalidação (`dor-validation`), se a tarefa sumiu do Jira a resposta também é 503.
   - O próximo passo por estado e a linha do status ficam em `packages/contracts` (`issueNextStep`, `issueStatusLine`); o domínio guarda a decisão da entrada (`planIntake`), a tabela de tipos e os três textos de comentário.
   - Plugin 0.4.0, com `list_issues`, `get_issue`, `get_issue_status` e os comandos `list`, `show` e `status`.
   - O fake do Jira guarda tarefas e comentários numa pasta (`INTEGRATIONS_FAKE_DIR`, só em teste), para a API, o worker e o aceite verem o mesmo Jira.
-  - No aceite, "Status e próximo passo" usa "Revise" com maiúscula (tabela de textos); o cenário acima diz "revise".
   - **Textos fora da tabela original, aprovados por Luigi em 2026-12-10** (a linha da lista e as do `show` vistas no roteiro manual; os demais, na aprovação do fechamento):
     - `needs_info` sem lista de campos (mudança de escopo da 012): "Aguarde o PO completar a tarefa no Jira."
     - `pr_draft` e `in_code_review` antes de a 014 gravar o endereço do PR: "Confira o PR e rode /issue-pilot:approve --id {key}." e "Aguarde a revisão do PR."
@@ -173,6 +173,17 @@ Funcionalidade: Entrada na pipeline e consulta de tarefas
     - Revalidação que não terminou (503): "Não foi possível validar a tarefa agora. Tente de novo em instantes."
     - Linha da lista: "- {chave} | {título} | tipo: {tipo} | prioridade: {prioridade} | estado: {estado}", com "sem prioridade" quando a tarefa não tem.
     - `show`: "Título", "Tipo", "Prioridade", "Estado", "Responsável" ("sem responsável"), "Endereço", "Campos faltando", "Spec: ainda não gerada.", "Feedback: nenhum." e "Pull request: ainda não aberto."
+- Depois da revisão independente (P4e, 2026-12-10), pedido por Luigi:
+  - `blockingHealthChecks` deixou de repetir as checagens do tenant e do projeto (integrações) uma vez por repositório. Na segunda revisão, passou a ser a avaliação do projeto inteiro numa leitura só (abaixo).
+  - A linha do `/issue-pilot:status` sai num bloco de dados: em `needs_info`, o próximo passo traz os rótulos dos campos do template, que são conteúdo do tenant. Os avisos (sincronização pendente, pendência bloqueante) ficam fora do bloco.
+  - O job `issues.intake.assigned` é deduplicado por usuário enquanto espera ou roda: dois `list` seguidos do mesmo dev esperam o mesmo job e, com o worker parado, acumula no máximo um job por dev. Terminado o job, o próximo `list` cria outro.
+  - A label de opt-in adicionada ou removida também é reconhecida quando o changelog traz `fromString` ou `toString` nulo ou ausente (tarefa sem nenhuma label antes ou depois): vale como lista vazia.
+- Depois da segunda revisão independente (P4e, 2026-12-10), pedido por Luigi ("corrigir ressalvas"):
+  - A entrada trava a linha da tarefa (`SELECT … FOR UPDATE`) entre a leitura e a gravação. Duas entradas da mesma tarefa ao mesmo tempo (duas edições seguidas no Jira, ou um webhook junto com um `list`) rodam uma depois da outra: a segunda já vê o resultado da DoR gravado pela primeira e não repete o comentário nem o `issue.dor_validated`. Uma transição pedida durante a entrada espera o fim dela.
+  - `issue.opt_in_label_removed` é gravado uma vez por entrega do webhook (payload com `deliveryId`): a entrega processada de novo depois de uma falha não duplica o evento.
+  - `blockingHealthChecks` é a avaliação do projeto da tarefa com todos os repositórios dele, numa transação só (a mesma de `GET /config-health?projectId=`, só os itens bloqueantes pendentes): cada item de repositório vem com o `repositoryId` dele, e um repositório desvinculado no meio da consulta não faz o `status` responder 404. Sem repositório vinculado, a lista continua vazia.
+  - O adapter do Jira recusa montar uma tarefa sem o endereço do site (`siteUrl`): o endereço da tarefa nunca sai relativo.
+  - O comentário da DoR pedido pelo worker segue a regra da API: se o `issue.comment_requested` não for gravado depois de o job entrar na fila, o job é retirado.
 - Limites conhecidos (2026-12-10):
   - Tarefa em `needs_info` por falta de template não é revalidada quando o PO cria o template; só na próxima edição no Jira ou no próximo `list` do responsável.
   - Tarefa cujo responsável não tem usuário vinculado entra na pipeline, mas não aparece no `list` de ninguém.

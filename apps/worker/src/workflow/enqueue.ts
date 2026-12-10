@@ -49,3 +49,15 @@ export async function enqueueIssueComment(
     jobId: issueCommentJobId(job),
   });
 }
+
+/**
+ * Retira o comentário enfileirado cujo `issue.comment_requested` não foi gravado. Só enquanto ele espera os
+ * 5 s antes de rodar (como `WorkflowQueue.cancelComment` na API): job já ativo não é interrompido.
+ */
+export async function cancelIssueComment(
+  queue: Pick<Queue, "getJobState" | "remove">,
+  job: IssueCommentJobData,
+): Promise<void> {
+  const jobId = issueCommentJobId(job);
+  if ((await queue.getJobState(jobId)) === "delayed") await queue.remove(jobId);
+}

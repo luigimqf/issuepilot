@@ -217,6 +217,7 @@ export class JiraIssueTracker implements IssueTrackerProvider {
     user: { accountId: string },
     filters: IssueFilters = {},
   ): Promise<TrackerIssue[]> {
+    const siteUrl = this.requireSiteUrl();
     const jql = assignedIssuesJql(user.accountId, filters);
     const issues: TrackerIssue[] = [];
     let nextPageToken: string | undefined;
@@ -226,17 +227,26 @@ export class JiraIssueTracker implements IssueTrackerProvider {
         "/search/jql",
         { jql, fields: ISSUE_FIELDS, maxResults: SEARCH_PAGE_SIZE, nextPageToken },
       );
-      issues.push(...(page.issues ?? []).map((issue) => toIssue(issue, this.siteUrl)));
+      issues.push(...(page.issues ?? []).map((issue) => toIssue(issue, siteUrl)));
       nextPageToken = page.nextPageToken;
     } while (nextPageToken && issues.length < SEARCH_MAX_RESULTS);
     return issues.slice(0, SEARCH_MAX_RESULTS);
   }
 
   async getIssue(key: string): Promise<TrackerIssue> {
+    const siteUrl = this.requireSiteUrl();
     return toIssue(
       await this.call<JiraIssue>("GET", this.issuePath(key, `?fields=${ISSUE_FIELDS.join(",")}`)),
-      this.siteUrl,
+      siteUrl,
     );
+  }
+
+  /** Endereço do site para montar `TrackerIssue.url`; sem ele, erro de programação (nunca endereço relativo). */
+  private requireSiteUrl(): string {
+    if (!this.siteUrl) {
+      throw new Error("JiraIssueTracker: siteUrl é obrigatório para ler tarefas.");
+    }
+    return this.siteUrl;
   }
 
   async addComment(key: string, body: string): Promise<{ id: string }> {

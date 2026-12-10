@@ -659,4 +659,72 @@ describe("conta do tracker e tipo não suportado (feature 010)", () => {
     expect(await has(acme.tenantId, "10043")).toBe(false);
     expect(await has(globex.tenantId, "10042")).toBe(false);
   });
+
+  it("hasIssueEventForDelivery acha o evento da tarefa pela entrega, só no próprio tenant", async () => {
+    const [acme, globex] = [await createTenant(), await createTenant()];
+    const issue = await seedIssue(acme, "ready");
+    const [delivery, other] = [randomUUID(), randomUUID()];
+    const has = (
+      tenantId: string,
+      input: { issueId: string; deliveryId: string; eventType?: string },
+    ) =>
+      client.withTenant(tenantId, (tx) =>
+        eventsRepo.hasIssueEventForDelivery(tx, {
+          eventType: "issue.opt_in_label_removed",
+          ...input,
+        }),
+      );
+    expect(await has(acme.tenantId, { issueId: issue.id, deliveryId: delivery })).toBe(false);
+    await client.withTenant(acme.tenantId, (tx) =>
+      appendEvent(tx, {
+        tenantId: acme.tenantId,
+        eventType: "issue.opt_in_label_removed",
+        actorType: "webhook",
+        actorId: "jira",
+        projectId: acme.projectId,
+        issueId: issue.id,
+        payload: { state: "ready", deliveryId: delivery },
+      }),
+    );
+    expect(await has(acme.tenantId, { issueId: issue.id, deliveryId: delivery })).toBe(true);
+    expect(await has(acme.tenantId, { issueId: issue.id, deliveryId: other })).toBe(false);
+    expect(
+      await has(acme.tenantId, {
+        issueId: issue.id,
+        deliveryId: delivery,
+        eventType: "issue.dor_validated",
+      }),
+    ).toBe(false);
+    expect(await has(globex.tenantId, { issueId: issue.id, deliveryId: delivery })).toBe(false);
+  });
+
+  it("findByExternalId com lock: outra transação que muda a linha espera o commit", async () => {
+    const t = await createTenant();
+    const issue = await seedIssue(t, "ready");
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let locked!: () => void;
+    const isLocked = new Promise<void>((resolve) => {
+      locked = resolve;
+    });
+    const holder = client.withTenant(t.tenantId, async (tx) => {
+      await issuesRepo.findByExternalId(tx, "jira", issue.externalId, { lock: "update" });
+      locked();
+      await held;
+    });
+    await isLocked;
+    let updated = false;
+    const writer = client
+      .withTenant(t.tenantId, (tx) => issuesRepo.updateMirror(tx, issue.id, { title: "Outro" }))
+      .then(() => {
+        updated = true;
+      });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(updated).toBe(false);
+    release();
+    await Promise.all([holder, writer]);
+    expect(updated).toBe(true);
+  });
 });

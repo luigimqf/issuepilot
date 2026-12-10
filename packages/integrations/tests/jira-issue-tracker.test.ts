@@ -11,6 +11,7 @@ import {
   jiraWebhookUrl,
   textToAdf,
   type FetchLike,
+  type IssueTrackerConnection,
 } from "../src/index.js";
 
 const NOW = new Date("2026-12-04T12:00:00Z");
@@ -24,7 +25,14 @@ interface Call {
 }
 
 /** `fetch` falso: rota "MÉTODO caminho" → resposta gravada. */
-function jira(routes: Record<string, (body: unknown) => Response>) {
+function jira(
+  routes: Record<string, (body: unknown) => Response>,
+  connection: IssueTrackerConnection = {
+    siteId: "cloud-1",
+    accessToken: "at-1",
+    siteUrl: "https://acme.atlassian.net/",
+  },
+) {
   const calls: Call[] = [];
   const fetch: FetchLike = async (url, init = {}) => {
     const method = init.method ?? "GET";
@@ -37,10 +45,7 @@ function jira(routes: Record<string, (body: unknown) => Response>) {
   };
   return {
     calls,
-    tracker: new JiraIssueTracker(
-      { siteId: "cloud-1", accessToken: "at-1", siteUrl: "https://acme.atlassian.net/" },
-      { fetch, now: () => NOW },
-    ),
+    tracker: new JiraIssueTracker(connection, { fetch, now: () => NOW }),
   };
 }
 
@@ -258,6 +263,21 @@ describe("JiraIssueTracker", () => {
       missingSections: ["Contexto"],
     });
     expect(calls).toHaveLength(1);
+  });
+
+  it("sem o endereço do site, não lê tarefa nenhuma (o endereço da tarefa nunca sai relativo)", async () => {
+    const { tracker, calls } = jira(
+      {
+        "GET /issue/PAG-1?fields=summary,description,status,labels,assignee,project,issuetype,priority,updated":
+          () => json(200, jiraIssue),
+      },
+      { siteId: "cloud-1", accessToken: "at-1" },
+    );
+    await expect(tracker.getIssue("PAG-1")).rejects.toThrow(/siteUrl/);
+    await expect(
+      tracker.listAssignedIssues({ accountId: "acc-1" }, { projectKeys: ["PAG"], labels: [] }),
+    ).rejects.toThrow(/siteUrl/);
+    expect(calls).toEqual([]);
   });
 
   it("tarefa inexistente é not_found", async () => {
@@ -719,6 +739,25 @@ describe("JiraWebhookHandler.toDomainEvents (feature 009)", () => {
       { type: "issue.labels_changed" },
       { type: "issue.updated", data: { changed: ["labels"], optInLabelRemoved: true } },
     ]);
+  });
+
+  it("tarefa sem nenhuma label antes ou depois: lista nula, ausente ou vazia vale como vazia", () => {
+    const optIn = (item: Record<string, unknown>) =>
+      handler.toDomainEvents(updated([{ field: "labels", ...item }]))[1]?.data;
+    for (const before of [{ fromString: null }, {}, { fromString: "" }]) {
+      expect(optIn({ ...before, toString: "issue-pilot" }), JSON.stringify(before)).toMatchObject({
+        changed: ["labels"],
+        optInLabelAdded: true,
+      });
+    }
+    for (const after of [{ toString: null }, {}, { toString: "" }]) {
+      expect(optIn({ fromString: "issue-pilot", ...after }), JSON.stringify(after)).toMatchObject({
+        changed: ["labels"],
+        optInLabelRemoved: true,
+      });
+    }
+    // Sem a nossa label em nenhum dos lados, nada muda para a entrada.
+    expect(optIn({ fromString: null, toString: "urgente" })).toBeUndefined();
   });
 
   it("outras labels (as nossas `ip:*`, por exemplo) não disparam a entrada", () => {

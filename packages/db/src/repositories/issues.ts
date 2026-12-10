@@ -60,15 +60,21 @@ export async function findByKey(tx: Tx, externalKey: string): Promise<IssueRow |
   return row ?? null;
 }
 
+/**
+ * Tarefa pelo id no fornecedor. Com `lock: "update"` (a entrada na pipeline, feature 010), a linha fica
+ * travada até o fim da transação: outra entrada ou transição da mesma tarefa espera.
+ */
 export async function findByExternalId(
   tx: Tx,
   provider: IssueRow["externalProvider"],
   externalId: string,
+  options: { lock?: "update" } = {},
 ): Promise<IssueRow | null> {
-  const [row] = await tx
+  const query = tx
     .select()
     .from(issues)
     .where(and(eq(issues.externalProvider, provider), eq(issues.externalId, externalId)));
+  const [row] = options.lock ? await query.for(options.lock) : await query;
   return row ?? null;
 }
 

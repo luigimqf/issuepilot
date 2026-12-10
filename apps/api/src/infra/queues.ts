@@ -6,6 +6,7 @@ import { Logger } from "@nestjs/common";
 import {
   ASSIGNED_INTAKE_JOB,
   ASSIGNED_INTAKE_JOB_OPTIONS,
+  assignedIntakeDeduplicationId,
   CLAUDE_MD_CONSISTENCY_CHECK_JOB,
   CLAUDE_MD_CONSISTENCY_JOB_OPTIONS,
   claudeMdConsistencyJobId,
@@ -501,7 +502,8 @@ export class BullWorkflowQueue implements WorkflowQueue {
     return this.runIntake(
       ASSIGNED_INTAKE_JOB,
       job,
-      ASSIGNED_INTAKE_JOB_OPTIONS,
+      // Um job por usuário enquanto ele espera ou roda: o pedido seguinte espera o mesmo job.
+      { ...ASSIGNED_INTAKE_JOB_OPTIONS, deduplication: { id: assignedIntakeDeduplicationId(job) } },
       ASSIGNED_INTAKE_STATUSES,
       `a importação das tarefas do usuário ${job.userId}`,
     );

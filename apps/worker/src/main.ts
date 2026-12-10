@@ -29,7 +29,7 @@ import {
 import { createKnowledgeServices } from "@issue-pilot/knowledge";
 import { Redis } from "ioredis";
 import { log } from "./logger.js";
-import { enqueueIssueComment, enqueueIssueSync } from "./workflow/enqueue.js";
+import { cancelIssueComment, enqueueIssueComment, enqueueIssueSync } from "./workflow/enqueue.js";
 import { createQueues } from "./queues.js";
 import { schedulersEnabled, syncSchedulers } from "./schedulers.js";
 
@@ -132,6 +132,7 @@ const queues = createQueues({
   },
   enqueueIssueSync: (job, options) => enqueueIssueSync(workflowQueue, job, options),
   enqueueIssueComment: (job) => enqueueIssueComment(workflowQueue, job),
+  cancelIssueComment: (job) => cancelIssueComment(workflowQueue, job),
   issueSyncBackoffBaseMs,
   specGeneratingTimeoutMs,
 });

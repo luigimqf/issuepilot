@@ -408,6 +408,7 @@ describe("webhook.process: tarefa criada e editada (feature 010)", () => {
       vault: ctx.vault,
       enqueueIssueSync: recorder.enqueue,
       enqueueIssueComment: async () => undefined,
+      cancelIssueComment: async () => undefined,
     };
     return {
       recorder,
@@ -520,6 +521,49 @@ describe("webhook.process: tarefa criada e editada (feature 010)", () => {
     const row = (await byKey(t, issue.key))!;
     expect(row.state).toBe("ready");
     expect(await eventsOf(ctx, t, "issue.opt_in_label_removed", row.id)).toHaveLength(1);
+  });
+
+  it("entrega processada de novo depois de uma falha: o evento da label removida não se repete", async () => {
+    const t = await setup();
+    const issue = jira(t);
+    await run(t, [{ type: "issue.created", externalId: issue.id, data: { key: issue.key } }]);
+    providers.fake!.state.seedIssue(t.siteId, { ...issue, labels: [] });
+    const custom = deps();
+    // A segunda tarefa da entrega falha uma vez (Jira fora do ar): o job inteiro é refeito.
+    let failures = 1;
+    const webhook = {
+      ...custom.webhook,
+      intakeIssue: async (data: IssueIntakeJobData, context: IntakeContext) => {
+        if (data.issueKey === "PAG-999997" && failures-- > 0) {
+          return { status: "tracker_unavailable" as const };
+        }
+        return custom.webhook.intakeIssue(data, context);
+      },
+    };
+    const delivery = await received(t);
+    const job = {
+      tenantId: t.tenantId,
+      deliveryRowId: delivery.rowId,
+      provider: "jira" as const,
+      events: [
+        {
+          type: "issue.updated",
+          externalId: issue.id,
+          data: { key: issue.key, changed: ["labels"], optInLabelRemoved: true },
+        },
+        {
+          type: "issue.updated",
+          externalId: "ext-outra",
+          data: { key: "PAG-999997", changed: ["summary"] },
+        },
+      ] as never,
+    };
+    await expect(processWebhookEvents(webhook, job)).rejects.toThrow();
+    expect(await processWebhookEvents(webhook, job)).toBe("processed");
+    const row = (await byKey(t, issue.key))!;
+    const events = await eventsOf(ctx, t, "issue.opt_in_label_removed", row.id);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ payload: { deliveryId: delivery.rowId } });
   });
 
   it("status e descrição na mesma entrega: reaplica o mapeamento e atualiza o espelho", async () => {

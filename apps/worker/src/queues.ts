@@ -105,6 +105,8 @@ export interface WorkerDeps {
   enqueueIssueSync: (job: IssueSyncJobData, options?: IssueSyncEnqueueOptions) => Promise<void>;
   /** Enfileira `issue.comment` na fila `workflow` (comentário da DoR ao PO; feature 010). */
   enqueueIssueComment: (job: IssueCommentJobData) => Promise<void>;
+  /** Retira um `issue.comment` enfileirado cujo pedido não foi registrado. */
+  cancelIssueComment: (job: IssueCommentJobData) => Promise<void>;
   /** Base da espera entre tentativas da sincronização (`ISSUE_SYNC_BACKOFF_BASE_MS`; padrão 1 min). */
   issueSyncBackoffBaseMs?: number;
   /** Tempo em `spec_generating` até o timeout (`SPEC_GENERATING_TIMEOUT_MINUTES`; padrão 2 h). */

@@ -12,13 +12,16 @@ import {
   type IssueState,
 } from "@issue-pilot/contracts";
 import { issuesRepo } from "@issue-pilot/db";
+import { FAKE_GITHUB_REPOSITORIES } from "@issue-pilot/integrations";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   call,
   createTestApp,
   issueCliToken,
+  oauthCallback,
   seedIssue,
   seedTenant,
+  startOAuth,
   type SeededTenant,
   type TestApp,
 } from "./helpers.js";
@@ -390,6 +393,60 @@ describe("GET /issues/{issueKey}/status", () => {
     expect((await get(`/issues/${failed.externalKey}/status`, token)).body).toMatchObject({
       notices: [],
     });
+  });
+
+  it("pendências bloqueantes: as do projeto inteiro (as do tenant uma vez, as de cada repositório com o id dele)", async () => {
+    const acme = await newTenant();
+    const admin = acme.users.admin!.token;
+    // GitHub conectado (para vincular) e Jira não; sem perfil do projeto (falta o comando de testes).
+    const started = await startOAuth(t.baseUrl, admin, "github");
+    const back = await oauthCallback(
+      t.baseUrl,
+      "github",
+      Object.fromEntries(started.url.searchParams),
+      started.cookie,
+    );
+    expect(back.status).toBe(302);
+    // acme/legacy não tem CLAUDE.md; acme/web tem, sem a seção "Exemplos de referência".
+    const repositoryIds: Record<string, string> = {};
+    for (const fullName of ["acme/legacy", "acme/web"]) {
+      const externalId = FAKE_GITHUB_REPOSITORIES.find((repo) => repo.fullName === fullName)!.id;
+      const linked = await call<{ id: string }>(
+        t.baseUrl,
+        "POST",
+        `/projects/${acme.projects.Pagamentos}/repositories`,
+        { token: admin, body: { externalId } },
+      );
+      expect(linked.status, JSON.stringify(linked.body)).toBe(201);
+      repositoryIds[fullName] = linked.body.id;
+    }
+    const issue = await seedIssue(t.db, acme, "Pagamentos", "ready");
+    const res = await get(`/issues/${issue.externalKey}/status`, acme.users.dev!.token);
+    expect(res.status).toBe(200);
+    const checks = issueStatusSchema.parse(res.body).blockingHealthChecks ?? [];
+    const items = checks.map((check) => `${check.key}@${check.repositoryId ?? "-"}`);
+    const [legacy, web] = [repositoryIds["acme/legacy"], repositoryIds["acme/web"]];
+    expect(items).toEqual(
+      expect.arrayContaining([
+        "integrations.issue_tracker_connected@-",
+        `claude_md.present@${legacy}`,
+        `claude_md.sections@${web}`,
+        // O comando de testes falta nos dois: um item por repositório, cada um com o seu id.
+        `project_profile.test_command@${legacy}`,
+        `project_profile.test_command@${web}`,
+      ]),
+    );
+    expect(new Set(items).size).toBe(items.length);
+    expect(checks.every((check) => check.blocking && check.status !== "ok")).toBe(true);
+    const priorities = checks.map((check) => check.priority);
+    expect(priorities).toEqual([...priorities].sort((a, b) => a - b));
+    // Os mesmos itens bloqueantes pendentes da saúde do projeto (GET /config-health?projectId=).
+    const report = await get(`/config-health?projectId=${acme.projects.Pagamentos}`, admin);
+    expect(report.status).toBe(200);
+    const fromHealth = (report.body as { checks: typeof checks }).checks
+      .filter((check) => check.blocking && check.status !== "ok")
+      .map((check) => `${check.key}@${check.repositoryId ?? "-"}`);
+    expect([...items].sort()).toEqual([...fromHealth].sort());
   });
 
   it("mesma regra de acesso do detalhe: 404 fora do projeto e em outro tenant", async () => {

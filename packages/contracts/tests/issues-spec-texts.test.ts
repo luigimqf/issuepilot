@@ -2,7 +2,13 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ISSUE_INTAKE_MESSAGES, ISSUE_STATES, issueNextStep, issueStatusLine } from "../src/index.js";
+import {
+  CONFIG_HEALTH_MESSAGES,
+  ISSUE_INTAKE_MESSAGES,
+  ISSUE_STATES,
+  issueNextStep,
+  issueStatusLine,
+} from "../src/index.js";
 
 const SPEC = resolve(import.meta.dirname, "../../../specs/features/010-listagem-dor/spec.md");
 
@@ -52,6 +58,8 @@ describe("textos × tabela da spec 010", () => {
   it("avisos do status", () => {
     expect(M.syncPending).toBe(specText("Sincronização pendente (spec 009)"));
     expect(M.editedAfterSpec(1)).toBe(fill(specText("Alterada após spec"), { n: "1" }));
+    // Texto da spec 008, mostrado também pelo `/issue-pilot:status` quando há pendência bloqueante.
+    expect(CONFIG_HEALTH_MESSAGES.blocking).toBe(specText("Pendência bloqueante (spec 008)"));
   });
 
   const issue = { key: "PAG-42", type: "feature" as const, dorResult: "passed" as const, dorMissingFields: [] };

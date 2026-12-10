@@ -2,12 +2,14 @@
 // Puro: sem I/O e sem fornecedor. O worker lê a tarefa no issue tracker, pede a este módulo o que fazer e
 // grava o resultado numa transação (ADR-0013). O estado só muda pela máquina de estados.
 import type { IssueState } from "../integrations/status-mapping.js";
-import { ISSUE_TYPE_LABELS, type IssueType } from "../issue-templates/template.js";
+import {
+  ISSUE_TYPE_LABELS,
+  normalizeFieldLabel,
+  type IssueType,
+} from "../issue-templates/template.js";
 
 /** Label do tracker que faz uma tarefa de projeto mapeado entrar na pipeline (Q1). */
 export const OPT_IN_LABEL = "issue-pilot";
-
-const comparable = (text: string) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").trim().toLowerCase();
 
 /** Nomes de tipo do tracker aceitos, já sem maiúsculas nem acentos (P3). */
 const TYPE_BY_NAME: Readonly<Record<string, IssueType>> = {
@@ -25,7 +27,8 @@ const TYPE_BY_NAME: Readonly<Record<string, IssueType>> = {
 
 /** Tipo de tarefa para o nome do tipo no tracker; nulo quando o tipo não entra na pipeline. */
 export function mapTrackerIssueType(name: string): IssueType | null {
-  return TYPE_BY_NAME[comparable(name)] ?? null;
+  // Mesma comparação dos rótulos do template: sem as pontas, maiúsculas nem acentos.
+  return TYPE_BY_NAME[normalizeFieldLabel(name)] ?? null;
 }
 
 export const DOR_RESULTS = ["passed", "missing_fields", "no_template"] as const;

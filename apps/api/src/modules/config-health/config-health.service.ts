@@ -49,6 +49,21 @@ export class ConfigHealthService {
     });
   }
 
+  /**
+   * Itens bloqueantes pendentes do projeto com todos os repositórios dele (os mesmos de
+   * `GET /config-health?projectId=`), numa transação só: os do tenant e do projeto uma vez, os de cada
+   * repositório com o `repositoryId` dele. Sem repositório vinculado, nenhum (feature 010: o `status` só
+   * informa quando há onde rodar). Não confere permissão; projeto que não existe → lista vazia.
+   */
+  async blockingChecksForProject(tenantId: string, projectId: string): Promise<HealthCheck[]> {
+    return this.db.withTenant(tenantId, async (tx) => {
+      const project = await projectsRepo.findProject(tx, projectId);
+      if (!project || project.repositories.length === 0) return [];
+      const scope = { projectId: project.id, repositories: project.repositories };
+      return (await this.evaluate(tx, scope, undefined)).filter(isBlockingPending);
+    });
+  }
+
   /** Recusa com 422 CONFIG_INCOMPLETE se o repositório tem pendência bloqueante (`spec` e `dev`). */
   async assertNoBlocking(
     tenantId: string,

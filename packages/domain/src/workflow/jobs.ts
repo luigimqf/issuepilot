@@ -120,6 +120,15 @@ export const ISSUE_INTAKE_JOB_OPTIONS = {
 export const ASSIGNED_INTAKE_JOB_OPTIONS = ISSUE_INTAKE_JOB_OPTIONS;
 
 /**
+ * Deduplicação do `issues.intake.assigned` (opção `deduplication` do BullMQ): enquanto um job do usuário espera
+ * ou roda, o pedido novo recebe o id dele e espera o mesmo job; a chave sai quando o job termina. Com o worker
+ * parado, cada `list` acumulava um job, e todos liam o tracker quando ele voltava.
+ */
+export function assignedIntakeDeduplicationId(data: AssignedIntakeJobData): string {
+  return `issues-intake-assigned-${data.tenantId}-${data.userId}`;
+}
+
+/**
  * Um job por tarefa: transições seguidas viram um job só (ele lê o estado na hora de rodar). O BullMQ não
  * aceita ":" no id.
  */

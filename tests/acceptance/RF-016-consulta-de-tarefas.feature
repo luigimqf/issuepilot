@@ -6,7 +6,6 @@
 # Ana pelo e-mail; o "list" refaz a importação sob demanda. As dos cenários de "show" e "status" são gravadas
 # direto no banco, no estado pedido.
 # "Filtro inválido" traz a lista completa dos estados (a spec abrevia com "...").
-# "Status e próximo passo": o texto segue a tabela "Textos da interface" ("Revise", com maiúscula).
 # "Tarefa editada depois da spec" depende da tabela de specs (feature 011): fica pendente até lá.
 
 Funcionalidade: Consulta de tarefas no CLI

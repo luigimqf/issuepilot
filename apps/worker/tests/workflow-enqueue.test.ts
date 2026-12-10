@@ -4,6 +4,7 @@ import { ISSUE_COMMENT_JOB, ISSUE_SYNC_JOB } from "@issue-pilot/domain";
 import { uuidv7 } from "uuidv7";
 import { describe, expect, it } from "vitest";
 import {
+  cancelIssueComment,
   enqueueIssueComment,
   enqueueIssueSync,
   type IssueSyncQueue,
@@ -75,5 +76,21 @@ describe("enqueueIssueComment (worker, feature 010)", () => {
       data: job,
       opts: { jobId: `issue-comment-${job.commentId}`, attempts: 8, delay: 5000 },
     });
+  });
+});
+
+describe("cancelIssueComment (worker, feature 010)", () => {
+  const job = { tenantId: uuidv7(), issueId: uuidv7(), commentId: uuidv7(), body: "Faltam." };
+
+  it("retira o job do comentário pelo id enquanto ele espera os 5 s antes de rodar", async () => {
+    const { calls, queue } = fakeQueue("delayed");
+    await cancelIssueComment(queue, job);
+    expect(calls).toEqual([`remove issue-comment-${job.commentId}`]);
+  });
+
+  it.each(["active", "completed", "unknown"])("job %s: não retira", async (state) => {
+    const { calls, queue } = fakeQueue(state);
+    await cancelIssueComment(queue, job);
+    expect(calls).toEqual([]);
   });
 });

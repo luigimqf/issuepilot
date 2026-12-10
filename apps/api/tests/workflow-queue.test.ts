@@ -3,13 +3,14 @@
 import { Logger } from "@nestjs/common";
 import {
   ASSIGNED_INTAKE_JOB,
+  assignedIntakeDeduplicationId,
   ISSUE_COMMENT_JOB,
   ISSUE_INTAKE_JOB,
   ISSUE_SYNC_JOB,
   WEBHOOK_EVENTS_JOB,
   WORKFLOW_QUEUE,
 } from "@issue-pilot/domain";
-import { Worker } from "bullmq";
+import { Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { uuidv7 } from "uuidv7";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -326,6 +327,16 @@ describe("BullWorkflowQueue: entrada na pipeline com espera", () => {
     expect(runs[0]).toMatchObject({ name: ASSIGNED_INTAKE_JOB, data: job, waitMs: 150 });
     expect(runs[0]!.opts).toMatchObject({ attempts: 1 });
     expect(runs[0]!.opts).not.toHaveProperty("jobId");
+    // Um job por dev enquanto ele espera ou roda (deduplicação do BullMQ, não id fixo).
+    expect(runs[0]!.opts).toMatchObject({
+      deduplication: { id: assignedIntakeDeduplicationId(job) },
+    });
+    expect(assignedIntakeDeduplicationId(job)).not.toBe(
+      assignedIntakeDeduplicationId({ ...job, userId: uuidv7() }),
+    );
+    expect(assignedIntakeDeduplicationId(job)).not.toBe(
+      assignedIntakeDeduplicationId({ ...job, tenantId: uuidv7() }),
+    );
   });
 
   it.each(["account_not_linked", "tracker_unavailable"])("repassa %s", async (status) => {
@@ -439,5 +450,63 @@ describe("BullWorkflowQueue.forRedis: espera de verdade pelo worker (Redis local
       status: "timeout",
     });
     expect(Date.now() - started).toBeLessThan(4_000);
+  }, 20_000);
+});
+
+// Com o worker parado, cada `list` deixava um job a mais na fila; quando ele voltava, todos liam o Jira.
+describe("BullWorkflowQueue.forRedis: um job das tarefas do dev por vez (Redis local)", () => {
+  const prefix = `test-intake-dedup-${uuidv7()}`;
+  const redisUrl = process.env.REDIS_URL || "redis://localhost:6379";
+  let apiRedis: Redis;
+  let workerRedis: Redis;
+  let inspect: Queue;
+  let queue: BullWorkflowQueue;
+
+  beforeAll(async () => {
+    apiRedis = new Redis(redisUrl, { lazyConnect: true, maxRetriesPerRequest: 2 });
+    workerRedis = new Redis(redisUrl, { maxRetriesPerRequest: null });
+    inspect = new Queue(WORKFLOW_QUEUE, { connection: workerRedis, prefix });
+    queue = BullWorkflowQueue.forRedis(apiRedis, prefix, 1_000);
+  });
+
+  afterAll(async () => {
+    await queue.close();
+    await inspect.close();
+    const keys = await workerRedis.keys(`${prefix}:*`);
+    if (keys.length > 0) await workerRedis.del(...keys);
+    apiRedis.disconnect();
+    workerRedis.disconnect();
+  });
+
+  it("worker parado: pedidos seguidos do mesmo dev deixam um job só; terminado, o próximo cria outro", async () => {
+    vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    const tenantId = uuidv7();
+    const [ana, bia] = [uuidv7(), uuidv7()];
+    for (let i = 0; i < 3; i += 1) {
+      expect(await queue.runAssignedIntake({ tenantId, userId: ana })).toEqual({
+        status: "timeout",
+      });
+    }
+    expect(await queue.runAssignedIntake({ tenantId, userId: bia })).toEqual({ status: "timeout" });
+    expect(await inspect.getWaitingCount()).toBe(2);
+
+    const processed: string[] = [];
+    const worker = new Worker(
+      WORKFLOW_QUEUE,
+      async (job) => {
+        processed.push((job.data as { userId: string }).userId);
+        return { status: "ok" };
+      },
+      { connection: workerRedis.duplicate(), prefix },
+    );
+    try {
+      await expect.poll(() => processed.length, { timeout: 5_000 }).toBe(2);
+      expect(processed.sort()).toEqual([ana, bia].sort());
+      // O job terminou e a chave da deduplicação saiu: o pedido seguinte roda de novo.
+      expect(await queue.runAssignedIntake({ tenantId, userId: ana })).toEqual({ status: "ok" });
+      expect(processed.filter((id) => id === ana)).toHaveLength(2);
+    } finally {
+      await worker.close();
+    }
   }, 20_000);
 });

@@ -13,14 +13,7 @@ import {
   type IssueStatus,
   type ListIssuesQuery,
 } from "@issue-pilot/contracts";
-import {
-  identityRepo,
-  issuesRepo,
-  repositoriesRepo,
-  type DbClient,
-  type IssueRow,
-  type Tx,
-} from "@issue-pilot/db";
+import { identityRepo, issuesRepo, type DbClient, type IssueRow, type Tx } from "@issue-pilot/db";
 import { can, type EffectivePermission } from "@issue-pilot/domain";
 import { ApiError } from "../../common/errors/api-error.js";
 import type { UserAuth } from "../../common/guards/auth.types.js";
@@ -91,19 +84,12 @@ export class IssueQueryService {
 
   /** GET /issues/{issueKey}/status (getIssueStatus; `/issue-pilot:status`). */
   async status(auth: UserAuth, issueKey: string): Promise<IssueStatus> {
-    const { issue, repositoryIds } = await this.db.withTenant(auth.tenantId, async (tx) => {
-      const found = await this.findVisible(tx, auth, issueKey);
-      const repositories = await repositoriesRepo.listByProject(tx, found.projectId);
-      return { issue: found, repositoryIds: repositories.map((repository) => repository.id) };
-    });
-    // Só informa: quem recusa rodar com pendência bloqueante é o `spec` (011) e o `dev` (013).
-    const blocking = (
-      await Promise.all(
-        repositoryIds.map((repositoryId) =>
-          this.health.blockingChecks(auth.tenantId, repositoryId),
-        ),
-      )
-    ).flat();
+    const issue = await this.db.withTenant(auth.tenantId, (tx) =>
+      this.findVisible(tx, auth, issueKey),
+    );
+    // Só informa: quem recusa rodar com pendência bloqueante é o `spec` (011) e o `dev` (013). É a saúde do
+    // projeto inteiro: os itens do tenant e do projeto uma vez, os de cada repositório com o id dele.
+    const blocking = await this.health.blockingChecksForProject(auth.tenantId, issue.projectId);
     return {
       key: issue.externalKey,
       state: issue.state,

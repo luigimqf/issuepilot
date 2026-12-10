@@ -3,8 +3,10 @@
 // tarefa criada ou editada (`webhook.process`), o `/issue-pilot:list` (job `issues.intake.assigned`) e a
 // revalidação pedida pela API (job `issue.intake`).
 // A tarefa é lida fora da transação; a decisão (`planIntake`, do domínio) e a gravação ficam numa transação
-// só. O estado muda pela máquina de estados (`decideTransition` + `issuesRepo.applyTransition`). Depois do
-// commit, a sincronização e o comentário vão para a fila. O conteúdo da tarefa é dado: nunca vai para evento
+// só, com a linha da tarefa travada: duas entradas da mesma tarefa (duas edições seguidas, um webhook junto
+// com um `list`) rodam uma depois da outra, e a segunda decide sobre o que a primeira gravou. O estado muda
+// pela máquina de estados (`decideTransition` + `issuesRepo.applyTransition`). Depois do commit, a
+// sincronização e o comentário vão para a fila. O conteúdo da tarefa é dado: nunca vai para evento
 // nem para log.
 import {
   appendEvent,
@@ -52,9 +54,11 @@ export interface IssueIntakeDeps extends TrackerDeps {
   enqueueIssueSync: (job: IssueSyncJobData, options?: IssueSyncEnqueueOptions) => Promise<void>;
   /** Enfileira `issue.comment` (o texto só vive no job). */
   enqueueIssueComment: (job: IssueCommentJobData) => Promise<void>;
+  /** Retira o job do comentário (o `issue.comment_requested` não foi gravado). */
+  cancelIssueComment: (job: IssueCommentJobData) => Promise<void>;
   /** Falha ao enfileirar a sincronização ou o comentário, ou numa tarefa do lote; nunca recebe o conteúdo. */
   onError?: (what: "sync" | "comment" | "issue", error: unknown) => void;
-  /** Só para testes: roda entre a leitura da tarefa no banco e a gravação. */
+  /** Só para testes: roda entre a leitura da tarefa no banco (com a linha já travada) e a gravação. */
   beforeApply?: (issueId: string) => Promise<void>;
 }
 
@@ -64,6 +68,11 @@ export interface IntakeContext {
   edited: boolean;
   /** O webhook disse que a label de opt-in saiu nesta edição. */
   optInLabelRemoved?: boolean;
+  /**
+   * Entrega do webhook (`webhook_deliveries.id`): a entrega processada de novo depois de uma falha não grava
+   * outra vez o `issue.opt_in_label_removed`.
+   */
+  deliveryId?: string;
 }
 
 export type IntakeOutcome = "imported" | "updated" | "ignored" | "skipped_unmapped";
@@ -165,7 +174,10 @@ function apply(
 ): Promise<AfterCommit> {
   const provider = opened.integration.provider;
   return deps.db.withTenant(tenantId, async (tx) => {
-    const current = await issuesRepo.findByExternalId(tx, provider, trackerIssue.id);
+    // Travada até o commit: outra entrada ou transição da mesma tarefa espera esta terminar.
+    const current = await issuesRepo.findByExternalId(tx, provider, trackerIssue.id, {
+      lock: "update",
+    });
     const project = current
       ? null
       : await projectsRepo.findProjectByKey(tx, trackerIssue.projectKey);
@@ -262,14 +274,25 @@ function apply(
     // Tarefa que já está na pipeline.
     const issue = current!;
     await deps.beforeApply?.(issue.id);
-    if (context.optInLabelRemoved) {
+    const { deliveryId } = context;
+    if (
+      context.optInLabelRemoved &&
+      !(
+        deliveryId &&
+        (await eventsRepo.hasIssueEventForDelivery(tx, {
+          issueId: issue.id,
+          eventType: "issue.opt_in_label_removed",
+          deliveryId,
+        }))
+      )
+    ) {
       await appendEvent(tx, {
         ...event,
         issueId: issue.id,
         eventType: "issue.opt_in_label_removed",
         actorType: "webhook",
         actorId: provider,
-        payload: { state: issue.state },
+        payload: { state: issue.state, ...(deliveryId ? { deliveryId } : {}) },
       });
     }
     let dor = plan.readiness;
@@ -375,7 +398,11 @@ async function resolveAssignee(
   return linked.id;
 }
 
-/** Pede o comentário ao job `issue.comment` e registra o pedido, sem o texto. */
+/**
+ * Pede o comentário ao job `issue.comment` e registra o pedido, sem o texto. Como na API: se o evento não for
+ * gravado depois de o job entrar na fila, o job é retirado (ele espera 5 s antes de rodar), para nenhum
+ * comentário sair sem registro.
+ */
 async function requestComment(
   deps: IssueIntakeDeps,
   tenantId: string,
@@ -389,6 +416,12 @@ async function requestComment(
   };
   try {
     await deps.enqueueIssueComment(job);
+  } catch (error) {
+    // O estado e a DoR já estão gravados; o comentário volta a ser pedido quando a lista de campos mudar.
+    deps.onError?.("comment", error);
+    return;
+  }
+  try {
     await deps.db.withTenant(tenantId, (tx) =>
       appendEvent(tx, {
         tenantId,
@@ -400,8 +433,12 @@ async function requestComment(
       }),
     );
   } catch (error) {
-    // O estado e a DoR já estão gravados; o comentário volta a ser pedido quando a lista de campos mudar.
     deps.onError?.("comment", error);
+    try {
+      await deps.cancelIssueComment(job);
+    } catch (cancelError) {
+      deps.onError?.("comment", cancelError);
+    }
   }
 }
 

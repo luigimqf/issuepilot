@@ -51,6 +51,7 @@ const describeWith = (labels: string[]) => labels.map((l) => `## ${l}\n\nTexto.`
 function harness() {
   const sync = syncRecorder();
   const comments: IssueCommentJobData[] = [];
+  const cancelled: IssueCommentJobData[] = [];
   const deps: IssueIntakeDeps = {
     db,
     providers,
@@ -59,8 +60,11 @@ function harness() {
     enqueueIssueComment: async (job) => {
       comments.push(job);
     },
+    cancelIssueComment: async (job) => {
+      cancelled.push(job);
+    },
   };
-  return { deps, sync, comments };
+  return { deps, sync, comments, cancelled };
 }
 
 async function template(t: WorkflowTenant, issueType: IssueType, required: string[]) {
@@ -119,6 +123,25 @@ const byKey = (t: WorkflowTenant, key: string) =>
   db.withTenant(t.tenantId, (tx) => issuesRepo.findByKey(tx, key));
 
 const webhook = { trigger: "webhook" as const, edited: true };
+
+/**
+ * Terminou dentro da janela? Para provar que a outra transação está esperando a trava da linha: sem a trava,
+ * ela termina em poucos milissegundos; com a trava, só depois que a entrada faz o commit.
+ */
+async function settlesWithin(promise: Promise<unknown>, ms = 400): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const done = await Promise.race([
+    promise.then(
+      () => true,
+      () => true,
+    ),
+    new Promise<false>((resolve) => {
+      timer = setTimeout(() => resolve(false), ms);
+    }),
+  ]);
+  clearTimeout(timer);
+  return done;
+}
 
 describe("entrada de uma tarefa (intakeIssueByKey)", () => {
   it("sem a label: não entra, não comenta, não grava evento", async () => {
@@ -513,21 +536,23 @@ describe("entrada de uma tarefa (intakeIssueByKey)", () => {
     expect((await byKey(t, seeded.externalKey))!.state).toBe("ready");
   });
 
-  it("outra transição venceu a corrida: nada da DoR é gravado", async () => {
+  it("transição pedida durante a entrada espera a trava da linha e perde (o estado lido mudou)", async () => {
     const t = await seedWorkflowTenant(ctx);
     await template(t, "feature", SECTIONS);
     const issue = jira(t, { description: describeWith(SECTIONS.slice(0, 2)) });
     await intakeIssueByKey(harness().deps, { tenantId: t.tenantId, issueKey: issue.key }, webhook);
     edit(t, issue, { description: describeWith(SECTIONS) });
     const { deps, sync } = harness();
-    // Entre a leitura e a gravação, a tarefa sai de needs_info por outro caminho.
+    let competing: Promise<unknown> | undefined;
+    let finishedDuringIntake: boolean | undefined;
+    // Entre a leitura e a gravação, outra transação tenta tirar a tarefa de needs_info.
     await intakeIssueByKey(
       {
         ...deps,
         beforeApply: async (issueId) => {
-          await db.withTenant(t.tenantId, async (tx) => {
+          competing = db.withTenant(t.tenantId, async (tx) => {
             const current = (await issuesRepo.findById(tx, issueId))!;
-            await issuesRepo.applyTransition(tx, {
+            return issuesRepo.applyTransition(tx, {
               issue: current,
               to: "spec_review",
               effects: {},
@@ -535,15 +560,111 @@ describe("entrada de uma tarefa (intakeIssueByKey)", () => {
               payload: {},
             });
           });
+          finishedDuringIntake = await settlesWithin(competing);
         },
       },
       { tenantId: t.tenantId, issueKey: issue.key },
       webhook,
     );
+    expect(finishedDuringIntake).toBe(false);
+    // A outra leu needs_info antes do commit da entrada; depois dele, o UPDATE condicional não casa.
+    expect(await competing).toBeNull();
     const row = (await byKey(t, issue.key))!;
-    expect(row).toMatchObject({ state: "spec_review", dorResult: "missing_fields" });
-    expect(sync.jobs).toEqual([]);
-    expect(await eventsOf(ctx, t, "issue.dor_validated", row.id)).toHaveLength(1);
+    expect(row).toMatchObject({ state: "ready", dorResult: "passed" });
+    expect(sync.jobs).toEqual([{ tenantId: t.tenantId, issueId: row.id }]);
+    expect(sync.restarted).toEqual([row.id]);
+    expect(await eventsOf(ctx, t, "issue.dor_validated", row.id)).toHaveLength(2);
+    expect(await eventsOf(ctx, t, "issue.transitioned", row.id)).toHaveLength(1);
+  });
+
+  it("duas entradas da mesma tarefa ao mesmo tempo: uma espera a outra, e o comentário sai uma vez só", async () => {
+    const t = await seedWorkflowTenant(ctx);
+    await template(t, "feature", SECTIONS);
+    const issue = jira(t, { description: describeWith(SECTIONS.slice(0, 1)) });
+    await intakeIssueByKey(harness().deps, { tenantId: t.tenantId, issueKey: issue.key }, webhook);
+    // O PO completa uma seção e logo depois muda a prioridade: duas entregas, que releem o mesmo Jira.
+    edit(t, issue, { description: describeWith(SECTIONS.slice(0, 2)), priority: "Low" });
+    const { deps, comments } = harness();
+    const data = { tenantId: t.tenantId, issueKey: issue.key };
+    let second: Promise<unknown> | undefined;
+    let secondFinishedFirst: boolean | undefined;
+    await intakeIssueByKey(
+      {
+        ...deps,
+        beforeApply: async () => {
+          second = intakeIssueByKey(deps, data, webhook);
+          secondFinishedFirst = await settlesWithin(second);
+        },
+      },
+      data,
+      webhook,
+    );
+    await second;
+    expect(secondFinishedFirst).toBe(false);
+    expect(comments.map((c) => c.body)).toEqual([
+      "Esta tarefa ainda não pode entrar na pipeline. Faltam os campos: Critérios de aceite.",
+    ]);
+    const row = (await byKey(t, issue.key))!;
+    expect(row).toMatchObject({ state: "needs_info", priority: "Low" });
+    // A importação e a mudança da lista de campos; a segunda entrada não repete nenhum dos dois.
+    expect(await eventsOf(ctx, t, "issue.dor_validated", row.id)).toHaveLength(2);
+    expect(await eventsOf(ctx, t, "issue.comment_requested", row.id)).toHaveLength(2);
+  });
+
+  it("comentário enfileirado sem o issue.comment_requested gravado: o job é retirado", async () => {
+    const t = await seedWorkflowTenant(ctx);
+    await template(t, "feature", SECTIONS);
+    const issue = jira(t, { description: describeWith(SECTIONS.slice(0, 2)) });
+    const { deps, comments, cancelled } = harness();
+    const errors: string[] = [];
+    // O banco falha só depois que o job do comentário entrou na fila (a gravação do evento).
+    let enqueued = false;
+    const failingDb = Object.create(db) as typeof db;
+    failingDb.withTenant = ((tenantId: string, fn: never) =>
+      enqueued
+        ? Promise.reject(new Error("banco fora"))
+        : db.withTenant(tenantId, fn)) as typeof db.withTenant;
+    const result = await intakeIssueByKey(
+      {
+        ...deps,
+        db: failingDb,
+        enqueueIssueComment: async (job) => {
+          await deps.enqueueIssueComment(job);
+          enqueued = true;
+        },
+        onError: (what) => errors.push(what),
+      },
+      { tenantId: t.tenantId, issueKey: issue.key },
+      webhook,
+    );
+    expect(result).toEqual({ status: "ok", outcome: "imported" });
+    expect(comments).toHaveLength(1);
+    expect(cancelled).toEqual(comments);
+    expect(errors).toEqual(["comment"]);
+  });
+
+  it("label removida: um evento por entrega, mesmo com a entrega processada de novo", async () => {
+    const t = await seedWorkflowTenant(ctx);
+    await template(t, "feature", SECTIONS);
+    const issue = jira(t);
+    await intakeIssueByKey(harness().deps, { tenantId: t.tenantId, issueKey: issue.key }, webhook);
+    edit(t, issue, { labels: [] });
+    const data = { tenantId: t.tenantId, issueKey: issue.key };
+    const removed = (deliveryId: string) => ({
+      ...webhook,
+      optInLabelRemoved: true,
+      deliveryId,
+    });
+    const [first, other] = [uuidv7(), uuidv7()];
+    await intakeIssueByKey(harness().deps, data, removed(first));
+    await intakeIssueByKey(harness().deps, data, removed(first));
+    const row = (await byKey(t, issue.key))!;
+    const events = await eventsOf(ctx, t, "issue.opt_in_label_removed", row.id);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ payload: { state: "ready", deliveryId: first } });
+    // Outra entrega (a label voltou e saiu de novo) grava outro.
+    await intakeIssueByKey(harness().deps, data, removed(other));
+    expect(await eventsOf(ctx, t, "issue.opt_in_label_removed", row.id)).toHaveLength(2);
   });
 
   it("Jira fora do ar, credencial revogada ou sem integração: tracker_unavailable, sem gravar", async () => {

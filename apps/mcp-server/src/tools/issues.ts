@@ -141,7 +141,14 @@ export function registerIssueTools(server: McpServer, deps: ToolDeps): void {
         const status = await deps.api.request<IssueStatus>("GET", `/issues/${key}/status`, {
           token,
         });
-        const lines = [issueStatusLine(status.state, status.nextStep), ...(status.notices ?? [])];
+        // A linha vai num bloco de dados: em `needs_info`, o próximo passo traz os rótulos dos campos do
+        // template, que são conteúdo do tenant. Os avisos são textos fixos e ficam fora.
+        const lines = [
+          dataBlock("status", `Status da tarefa ${key}`, [
+            issueStatusLine(status.state, status.nextStep),
+          ]),
+          ...(status.notices ?? []),
+        ];
         if ((status.blockingHealthChecks ?? []).length > 0) {
           lines.push(CONFIG_HEALTH_MESSAGES.blocking);
         }

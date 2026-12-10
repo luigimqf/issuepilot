@@ -70,6 +70,7 @@ function intakeRequests(
 async function runIntake(
   deps: WebhookEventsDeps,
   tenantId: string,
+  deliveryRowId: string,
   events: readonly unknown[],
 ): Promise<number> {
   if (!deps.intakeIssue) return 0;
@@ -77,7 +78,13 @@ async function runIntake(
   for (const request of intakeRequests(events)) {
     const result = await deps.intakeIssue(
       { tenantId, issueKey: request.issueKey },
-      { trigger: "webhook", edited: true, optInLabelRemoved: request.optInLabelRemoved },
+      {
+        trigger: "webhook",
+        edited: true,
+        optInLabelRemoved: request.optInLabelRemoved,
+        // A entrega refeita depois de uma falha passa de novo por aqui: o evento da label sai uma vez.
+        deliveryId: deliveryRowId,
+      },
     );
     if (result.status === "tracker_unavailable") throw new Error("tracker_unavailable");
     if (result.status === "ok" && (result.outcome === "imported" || result.outcome === "updated")) {
@@ -127,7 +134,7 @@ export async function processWebhookEvents(
     const jiraEvents = provider === "jira" ? events : [];
     // A entrada vem antes: a tarefa que acabou de entrar já nasce com a sincronização pendente, e a
     // comparação com o mapeamento (abaixo) não pede outra.
-    const intakeKnown = await runIntake(deps, tenantId, jiraEvents);
+    const intakeKnown = await runIntake(deps, tenantId, deliveryRowId, jiraEvents);
     processed = await decide(deps.db, tenantId, deliveryRowId, jiraEvents, intakeKnown);
   } catch (error) {
     if (!options.lastAttempt) throw error;

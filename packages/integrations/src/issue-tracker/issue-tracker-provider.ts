@@ -6,7 +6,11 @@ export interface IssueTrackerConnection {
   /** Id do site no fornecedor (Jira: `cloudId`). */
   siteId: string;
   accessToken: string;
-  /** Endereço do site para quem usa o navegador (Jira: `https://acme.atlassian.net`); monta `TrackerIssue.url`. */
+  /**
+   * Endereço do site para quem usa o navegador (Jira: `https://acme.atlassian.net`); monta `TrackerIssue.url`.
+   * Obrigatório para ler tarefas (`getIssue`, `listAssignedIssues`): sem ele, o adapter recusa em vez de
+   * devolver um endereço relativo. Quem só mexe em webhooks ou status pode omitir.
+   */
   siteUrl?: string;
 }
 

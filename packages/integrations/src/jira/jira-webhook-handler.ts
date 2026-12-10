@@ -136,19 +136,28 @@ const INTAKE_FIELDS = ["summary", "description", "issuetype", "priority", "assig
 
 /**
  * A label de opt-in entrou ou saiu nesta edição? O changelog de `labels` traz as listas de antes e de depois
- * em `fromString`/`toString`, separadas por espaço. Sem as duas, não dá para saber (nulo).
+ * em `fromString`/`toString`, separadas por espaço. Tarefa sem nenhuma label antes (ou depois) pode vir com o
+ * lado nulo ou ausente: vale como lista vazia. Sem nenhum dos dois lados, não dá para saber (nulo).
  */
 function optInLabelChange(items: Array<Record<string, unknown>>): "added" | "removed" | null {
   for (const item of items) {
     if (item.field !== "labels") continue;
     // `toString` também é um método de todo objeto: só vale o campo que veio no corpo.
-    const to = Object.hasOwn(item, "toString") ? (item as { toString: unknown }).toString : null;
-    if (typeof item.fromString !== "string" || typeof to !== "string") continue;
-    const before = item.fromString.split(/\s+/).includes(TRACKER_OPT_IN_LABEL);
-    const after = to.split(/\s+/).includes(TRACKER_OPT_IN_LABEL);
+    const from = labelList(Object.hasOwn(item, "fromString") ? item.fromString : null);
+    const to = labelList(Object.hasOwn(item, "toString") ? item.toString : null);
+    if (from === undefined || to === undefined || (from === null && to === null)) continue;
+    const before = (from ?? []).includes(TRACKER_OPT_IN_LABEL);
+    const after = (to ?? []).includes(TRACKER_OPT_IN_LABEL);
     if (before !== after) return after ? "added" : "removed";
   }
   return null;
+}
+
+/** Lista de labels de um lado do changelog: nulo se o lado não veio; `undefined` se veio fora do formato. */
+function labelList(value: unknown): string[] | null | undefined {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "string") return undefined;
+  return value.split(/\s+/).filter((label) => label !== "");
 }
 
 function rejectionOf(error: unknown): WebhookRejection {
