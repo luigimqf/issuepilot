@@ -75,17 +75,6 @@ $$;--> statement-breakpoint
 REVOKE ALL ON FUNCTION issues_pending_sync(timestamptz) FROM PUBLIC;--> statement-breakpoint
 GRANT EXECUTE ON FUNCTION issues_pending_sync(timestamptz) TO app_user;--> statement-breakpoint
 
--- Webhook do Jira (ADR-0008): a rota traz o id da integração, e o tenant só é conhecido depois deste lookup.
--- A policy security_definer_lookup de integrations é da 0002_integrations.
-CREATE FUNCTION jira_integration_by_id(p_integration_id uuid)
-RETURNS TABLE (tenant_id uuid, integration_id uuid, external_account_id text, status text)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
-  SELECT i.tenant_id, i.id, i.external_account_id, i.status::text
-  FROM integrations i WHERE i.id = p_integration_id AND i.provider = 'jira'
-$$;--> statement-breakpoint
-REVOKE ALL ON FUNCTION jira_integration_by_id(uuid) FROM PUBLIC;--> statement-breakpoint
-GRANT EXECUTE ON FUNCTION jira_integration_by_id(uuid) TO app_user;--> statement-breakpoint
-
 -- Retenção de webhook_deliveries (30 dias): apaga as entregas recebidas antes de `before`, de todos os
 -- tenants, e devolve quantas apagou.
 CREATE POLICY security_definer_lookup ON "webhook_deliveries" FOR SELECT TO migrator USING (true);--> statement-breakpoint

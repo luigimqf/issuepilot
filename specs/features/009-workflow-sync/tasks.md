@@ -67,6 +67,11 @@
 - [x] T46 Ressalva 4: `needs_info → ready` por PO/Tech Lead registrado como da 012 (spec 009, nota da spec 012, comentário de `TRANSITIONS`). — **verificação:** diff revisado
 - [x] T47 Ressalva 5: `modelo-de-dados.md` › WebhookDelivery diz "não desconectada" (igual à função e ao OpenAPI). — **verificação:** diff revisado
 - [x] T48 Ressalva 6: a resposta da transição traz `assignee` (objeto `User` sem os papéis) quando a tarefa tem responsável; nota da spec 010 atualizada. — **verificação:** teste da API falha antes e passa depois
+- [x] T49 Terceira revisão, recomendação 1: testes da correção da 006 (`4ed854b`, `knowledgeRepo.findDocument`) em `packages/db/tests/knowledge-repo.test.ts`: indexação gravada em outra conexão entre a leitura do documento e a das versões (a leitura sai consistente) e documento que muda a cada leitura (desiste depois de 3). Os commits `4ed854b` e `825311a` ficam no PR, citados na descrição. — **verificação:** os dois testes falham com o `knowledge.ts` de antes do `4ed854b` e passam com o atual
+- [x] T50 Recomendação 2: `AGENTS.md` diz "seis ferramentas" em `tools/pending.ts`. — **verificação:** diff revisado
+- [x] T51 Recomendação 3: a 0014 não cria mais `jira_integration_by_id` (a 0015 só a remove com `IF EXISTS`, para bancos locais que aplicaram a versão anterior da 0014); o down da 0015 só remove `jira_integrations_by_webhook`. — **verificação:** banco temporário: migrar, reverter 0015 e 0014, migrar de novo; `database.test.ts`
+- [x] T52 Recomendação 4: nota na spec 010 sobre `issues_pending_sync` depender de `updated_at`. — **verificação:** diff revisado
+- [x] T53 Recomendação 5: o header de agente autodeclarado registrado nas notas da 009 nas specs 011 e 013; o reaproveitamento do JWT do Jira registrado como pergunta em aberto antes da produção em `specs/product.md`. — **verificação:** diff revisado
 
 ## Registro
 
