@@ -1029,3 +1029,7 @@ Todas as perguntas em aberto foram respondidas em 2026-12-01 (Luigi). Novas dúv
 | Q14 | Hospedagem | AWS sa-east-1, Terraform, Secrets Manager (ADR-0006) |
 
 Casos de borda decididos: PR fechado sem merge → `escalated`; mudanças após revisão passam de novo por gates, CP2 e CP3 reaproveitando o PR; revisor não precisa ser usuário; tarefa editada no Jira só é revalidada em `needs_info`/`ready`; status mudado à mão no Jira é reaplicado pelo worker.
+
+Perguntas em aberto:
+
+- [ ] **Modelo de precificação (registrada em 2026-12-10).** Billing está fora do MVP (`00-visao.md`), mas o preço precisa estar definido antes do lançamento. O que já está decidido (D9): a licença de Claude Code de cada dev é do cliente; a IA do servidor (Claude API e Voyage AI) entra no preço da plataforma. Falta decidir: (a) a unidade de cobrança (por dev ativo/mês, por tenant, por tarefa ou híbrido); (b) o valor, a partir do custo médio de IA por tarefa medido em `ai_usage_records` nos pilotos; (c) se há limite de uso justo de IA do servidor por tenant, já que o teto de APIs de US$ 150/mês (`requisitos-nao-funcionais.md`) não comporta vários clientes ativos; (d) como a exigência de Claude Code próprio aparece na proposta comercial, depois de conferir os termos comerciais da Anthropic.
