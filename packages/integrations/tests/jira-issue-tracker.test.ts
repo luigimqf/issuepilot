@@ -5,8 +5,10 @@ import {
   assignedIssuesJql,
   isIntegrationError,
   JiraIssueTracker,
+  jiraMatchedWebhookIds,
   jiraProjectFilter,
   JiraWebhookHandler,
+  jiraWebhookUrl,
   textToAdf,
   type FetchLike,
 } from "../src/index.js";
@@ -120,6 +122,86 @@ describe("JiraIssueTracker", () => {
     ]);
   });
 
+  it("status do site que pertence a um só projeto vem com o projeto; o do site, sem", async () => {
+    const { tracker, calls } = jira({
+      "GET /status": () =>
+        json(200, [
+          { id: "3", name: "Em andamento", statusCategory: { key: "indeterminate" } },
+          {
+            id: "10004",
+            name: "Concluído",
+            statusCategory: { key: "done" },
+            scope: { type: "PROJECT", project: { id: "10000" } },
+          },
+          {
+            id: "10005",
+            name: "Concluído",
+            statusCategory: { key: "done" },
+            scope: { type: "PROJECT", project: { id: "10001" } },
+          },
+          {
+            id: "10009",
+            name: "Órfão",
+            statusCategory: { key: "new" },
+            scope: { type: "PROJECT", project: { id: "999" } },
+          },
+        ]),
+      "GET /project/search?startAt=0&maxResults=50": () =>
+        json(200, {
+          isLast: true,
+          values: [
+            { id: "10000", key: "SAM1", name: "Billing" },
+            { id: "10001", key: "KAN", name: "IssuePilot" },
+          ],
+        }),
+    });
+    expect(await tracker.listStatuses()).toEqual([
+      { id: "3", name: "Em andamento", category: "in_progress" },
+      {
+        id: "10004",
+        name: "Concluído",
+        category: "done",
+        project: { key: "SAM1", name: "Billing" },
+      },
+      {
+        id: "10005",
+        name: "Concluído",
+        category: "done",
+        project: { key: "KAN", name: "IssuePilot" },
+      },
+      // Projeto que a conta não enxerga: o status segue na lista, sem o projeto.
+      { id: "10009", name: "Órfão", category: "todo" },
+    ]);
+    expect(calls.filter((c) => c.url.includes("/project/search"))).toHaveLength(1);
+  });
+
+  it("sem status de projeto não consulta os projetos; falha ao consultar não derruba a lista", async () => {
+    const plain = jira({
+      "GET /status": () =>
+        json(200, [{ id: "1", name: "A fazer", statusCategory: { key: "new" } }]),
+    });
+    expect(await plain.tracker.listStatuses()).toEqual([
+      { id: "1", name: "A fazer", category: "todo" },
+    ]);
+    expect(plain.calls.filter((c) => c.url.includes("/project/search"))).toEqual([]);
+
+    const broken = jira({
+      "GET /status": () =>
+        json(200, [
+          {
+            id: "10004",
+            name: "Concluído",
+            statusCategory: { key: "done" },
+            scope: { type: "PROJECT", project: { id: "10000" } },
+          },
+        ]),
+      "GET /project/search?startAt=0&maxResults=50": () => json(503),
+    });
+    expect(await broken.tracker.listStatuses()).toEqual([
+      { id: "10004", name: "Concluído", category: "done" },
+    ]);
+  });
+
   it("status do projeto: une os tipos de tarefa sem repetir", async () => {
     const { tracker } = jira({
       "GET /project/PAG/statuses": () =>
@@ -228,12 +310,12 @@ describe("JiraIssueTracker", () => {
       "POST /webhook": () => json(200, { webhookRegistrationResult: [{ createdWebhookId: 1000 }] }),
     });
     const result = await tracker.registerWebhook({
-      url: "https://exemplo.test/api/webhooks/jira/int-1",
+      url: "https://exemplo.test/api/webhooks/jira",
       filter: "project IN (PAG, CRM)",
     });
     expect(result).toEqual({ ids: ["1000"], expiresAt: new Date("2027-01-03T12:00:00Z") });
     expect(calls[0]!.body).toEqual({
-      url: "https://exemplo.test/api/webhooks/jira/int-1",
+      url: "https://exemplo.test/api/webhooks/jira",
       webhooks: [
         {
           events: ["jira:issue_created", "jira:issue_updated"],
@@ -253,6 +335,27 @@ describe("JiraIssueTracker", () => {
     expect(
       await errorCode(tracker.registerWebhook({ url: "https://x.test", filter: "labels = x" })),
     ).toBe("invalid_response");
+  });
+
+  it("webhook recusado porque a conta já registrou outra URL: código próprio", async () => {
+    const { tracker } = jira({
+      "POST /webhook": () =>
+        json(200, {
+          webhookRegistrationResult: [
+            {
+              errors: [
+                "Only a single URL per user is allowed to be registered via REST API. The currently used URL: https://other.test/api/webhooks/jira/x",
+              ],
+            },
+          ],
+        }),
+    });
+    const error = await tracker
+      .registerWebhook({ url: "https://x.test", filter: "project IN (PAG)" })
+      .catch((e: unknown) => e as Error & { code?: string });
+    expect((error as { code?: string }).code).toBe("webhook_url_conflict");
+    // A mensagem do erro nunca traz o corpo da resposta do fornecedor (a URL do outro registro).
+    expect((error as Error).message).not.toContain("other.test");
   });
 
   it("renova e apaga webhooks pelos ids", async () => {
@@ -432,5 +535,103 @@ describe("JiraWebhookHandler", () => {
       });
       expect(result.valid).toBe(false);
     }
+  });
+});
+
+describe("URL única e ids do webhook (ADR-0012)", () => {
+  it("a URL do webhook é a mesma para toda integração", () => {
+    expect(jiraWebhookUrl("https://exemplo.test/api/")).toBe(
+      "https://exemplo.test/api/webhooks/jira",
+    );
+  });
+
+  it("matchedWebhookIds vira texto; campo ausente ou fora do formato vira lista vazia", () => {
+    expect(jiraMatchedWebhookIds({ matchedWebhookIds: [3, 12] })).toEqual(["3", "12"]);
+    expect(jiraMatchedWebhookIds({ matchedWebhookIds: [3, "x", null, 1.5, -1] })).toEqual(["3"]);
+    for (const payload of [null, "x", {}, { matchedWebhookIds: "3" }, { matchedWebhookIds: {} }]) {
+      expect(jiraMatchedWebhookIds(payload)).toEqual([]);
+    }
+  });
+});
+
+describe("JiraWebhookHandler.toDomainEvents (feature 009)", () => {
+  const handler = new JiraWebhookHandler({ clientId: "client-id", clientSecret: "secret" });
+  // Corpo de uma entrega real (Registro da T27 da 002): webhookEvent, issue, changelog, user, timestamp.
+  const updated = (items: Array<Record<string, unknown>>) => ({
+    webhookEvent: "jira:issue_updated",
+    issue_event_type_name: "issue_generic",
+    timestamp: 1765200000000,
+    user: { accountId: "account-1", displayName: "Marina" },
+    issue: {
+      id: "10042",
+      key: "PAG-42",
+      fields: { status: { id: "10003", name: "Concluído" }, labels: ["issue-pilot", "ip:done"] },
+    },
+    changelog: { id: "1", items },
+  });
+
+  it("mudança de status: um evento com o id da tarefa, o status e as labels atuais", () => {
+    const events = handler.toDomainEvents(
+      updated([{ field: "status", fieldtype: "jira", from: "3", to: "10003" }]),
+    );
+    expect(events).toEqual([
+      {
+        type: "issue.status_changed",
+        externalId: "10042",
+        data: {
+          key: "PAG-42",
+          statusId: "10003",
+          labels: ["issue-pilot", "ip:done"],
+          changed: ["status"],
+          // Hora do evento no Jira (`timestamp` do corpo): o worker a compara com a última sincronização.
+          occurredAt: "2025-12-08T13:20:00.000Z",
+        },
+      },
+    ]);
+  });
+
+  it("sem timestamp válido no corpo, o evento sai sem a hora", () => {
+    for (const timestamp of [undefined, "ontem", -1, Number.NaN]) {
+      const [event] = handler.toDomainEvents({
+        ...updated([{ field: "status", from: "3", to: "10003" }]),
+        timestamp,
+      });
+      expect(event!.data).not.toHaveProperty("occurredAt");
+    }
+  });
+
+  it("mudança só de labels, e de status e labels juntas", () => {
+    const labels = handler.toDomainEvents(updated([{ field: "labels", from: null, to: null }]));
+    expect(labels).toMatchObject([{ type: "issue.labels_changed", data: { changed: ["labels"] } }]);
+    const both = handler.toDomainEvents(
+      updated([
+        { field: "labels", from: null, to: null },
+        { field: "status", from: "3", to: "10003" },
+      ]),
+    );
+    expect(both).toMatchObject([
+      { type: "issue.status_changed", data: { changed: ["status", "labels"] } },
+    ]);
+  });
+
+  it("o conteúdo da tarefa (título, descrição, autor) não entra no evento", () => {
+    const payload = updated([{ field: "status", from: "3", to: "10003" }]);
+    (payload.issue.fields as Record<string, unknown>).summary = "Segredo do cliente";
+    const [event] = handler.toDomainEvents(payload);
+    expect(JSON.stringify(event)).not.toContain("Segredo");
+    expect(JSON.stringify(event)).not.toContain("Marina");
+  });
+
+  it("outros campos, criação de tarefa e corpo fora do formato: nenhum evento", () => {
+    expect(handler.toDomainEvents(updated([{ field: "summary", from: "a", to: "b" }]))).toEqual([]);
+    expect(handler.toDomainEvents({ ...updated([]), webhookEvent: "jira:issue_created" })).toEqual(
+      [],
+    );
+    expect(handler.toDomainEvents({ webhookEvent: "jira:issue_updated" })).toEqual([]);
+    expect(handler.toDomainEvents("texto")).toEqual([]);
+    expect(handler.toDomainEvents(null)).toEqual([]);
+    const semStatus = updated([{ field: "status", from: "3", to: "10003" }]);
+    (semStatus.issue as Record<string, unknown>).fields = { labels: "não é lista" };
+    expect(handler.toDomainEvents(semStatus)).toEqual([]);
   });
 });

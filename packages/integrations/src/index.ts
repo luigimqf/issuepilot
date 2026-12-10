@@ -155,6 +155,7 @@ export {
   type RedisLockOptions,
 } from "./jira/jira-webhook-lock.js";
 export {
+  jiraMatchedWebhookIds,
   jiraWebhookUrl,
   syncJiraWebhook,
   type JiraWebhookIntegration,

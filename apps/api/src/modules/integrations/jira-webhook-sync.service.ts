@@ -27,8 +27,9 @@ export class JiraWebhookSyncService {
     private readonly credentials: IntegrationCredentialsService,
   ) {}
 
-  webhookUrl(integrationId: string): string {
-    return jiraWebhookUrl(this.config.webhookBaseUrl, integrationId);
+  /** URL única do app (ADR-0012). */
+  webhookUrl(): string {
+    return jiraWebhookUrl(this.config.webhookBaseUrl);
   }
 
   /**
@@ -52,7 +53,7 @@ export class JiraWebhookSyncService {
         store: integrationsRepo.jiraWebhookStore(this.db),
         redis: this.redis,
         issueTracker: (id, integration) => this.credentials.issueTracker(id, integration),
-        webhookUrl: (integrationId) => this.webhookUrl(integrationId),
+        webhookUrl: () => this.webhookUrl(),
         logger: this.logger,
       },
       tenantId,

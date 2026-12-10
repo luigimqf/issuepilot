@@ -48,7 +48,7 @@ function syncDeps(deps: JiraWebhookReconcileDeps): JiraWebhookSyncDeps {
           integration.id,
         ),
       }),
-    webhookUrl: (integrationId) => jiraWebhookUrl(deps.webhookBaseUrl, integrationId),
+    webhookUrl: () => jiraWebhookUrl(deps.webhookBaseUrl),
     logger: { warn: (message) => log("warn", message) },
   };
 }

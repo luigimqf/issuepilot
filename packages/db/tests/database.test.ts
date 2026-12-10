@@ -96,6 +96,64 @@ describe("migração 0013_config_health (feature 008)", () => {
   });
 });
 
+describe("migração 0014_issues (feature 009)", () => {
+  it("issues tem RLS forçado e o app_user não apaga tarefas", async () => {
+    const [table] = await migrator<
+      Array<{ relrowsecurity: boolean; relforcerowsecurity: boolean }>
+    >`
+      select relrowsecurity, relforcerowsecurity from pg_class where relname = 'issues'`;
+    expect(table).toEqual({ relrowsecurity: true, relforcerowsecurity: true });
+    const grants = await migrator<Array<{ privilege_type: string }>>`
+      select privilege_type from information_schema.role_table_grants
+      where table_name = 'issues' and grantee = 'app_user' order by privilege_type`;
+    expect(grants.map((g) => g.privilege_type)).toEqual(["INSERT", "SELECT", "UPDATE"]);
+  });
+
+  it("a policy do tenant usa nullif(current_setting(...))", async () => {
+    const [policy] = await migrator<Array<{ qual: string; with_check: string }>>`
+      select qual, with_check from pg_policies
+      where tablename = 'issues' and policyname = 'tenant_isolation'`;
+    expect(policy?.qual).toMatch(/NULLIF\(current_setting\('app\.tenant_id'/i);
+    expect(policy?.with_check).toMatch(/NULLIF\(current_setting\('app\.tenant_id'/i);
+  });
+
+  it("external_sync_status só aceita os três valores e nasce pending", async () => {
+    const [column] = await migrator<Array<{ column_default: string }>>`
+      select column_default from information_schema.columns
+      where table_name = 'issues' and column_name = 'external_sync_status'`;
+    expect(column?.column_default).toMatch(/pending/);
+    const [check] = await migrator<Array<{ def: string }>>`
+      select pg_get_constraintdef(oid) as def from pg_constraint
+      where conname = 'issues_external_sync_status_check'`;
+    expect(check?.def).toMatch(/synced/);
+    expect(check?.def).toMatch(/failed/);
+  });
+
+  it("ai_usage_records.issue_id tem FK composta para issues", async () => {
+    const [fk] = await migrator<Array<{ def: string }>>`
+      select pg_get_constraintdef(oid) as def from pg_constraint
+      where conname = 'ai_usage_records_issue_fk'`;
+    expect(fk?.def).toMatch(
+      /FOREIGN KEY \(tenant_id, issue_id\) REFERENCES issues\(tenant_id, id\)/,
+    );
+  });
+
+  it("as funções sem tenant existem e o app_user pode executá-las", async () => {
+    const functions = await migrator<Array<{ proname: string; prosecdef: boolean }>>`
+      select proname, prosecdef from pg_proc
+      where proname in ('issues_spec_generating_timed_out', 'issues_pending_sync',
+        'jira_integration_by_id', 'jira_integrations_by_webhook', 'purge_webhook_deliveries')
+      order by proname`;
+    expect(functions.map((f) => f.proname)).toEqual([
+      "issues_pending_sync",
+      "issues_spec_generating_timed_out",
+      "jira_integrations_by_webhook",
+      "purge_webhook_deliveries",
+    ]);
+    expect(functions.every((f) => f.prosecdef)).toBe(true);
+  });
+});
+
 describe("createDbClient", () => {
   it("executa consultas com o papel da aplicação", async () => {
     const client = createDbClient(requiredEnv("DATABASE_URL"), { max: 1 });

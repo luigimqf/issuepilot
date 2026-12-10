@@ -130,7 +130,9 @@ Cada item tem um título (mostrado também quando está ok), a mensagem quando e
 | `integrations.git_credentials` | Acesso ao GitHub | Não foi possível acessar o GitHub com a conexão atual. | Reconecte o GitHub em Integrações. |
 | `integrations.issue_tracker_scopes` | Permissões do Jira | A conexão com o Jira não tem todas as permissões necessárias: {escopos}. | Reconecte o Jira em Integrações e aceite todas as permissões. |
 | `integrations.git_scopes` | Permissões do GitHub | A instalação do GitHub não tem todas as permissões necessárias: {permissões}. | Revise as permissões do app no GitHub e teste a conexão em Integrações. |
+| `integrations.issue_tracker_webhook` (roteiro manual da 009; aprovado por Luigi em 2026-12-10) | Avisos do Jira | O Jira não está avisando sobre as mudanças nas tarefas. | Salve de novo a chave do Jira de um projeto em Projetos. Se o aviso continuar, reconecte o Jira em Integrações. |
 | `integrations.status_mapping` | Mapeamento de status | O mapeamento de status não cobre todos os estados da pipeline: {estados}. | Complete o mapeamento em Mapeamento de status. |
+| `integrations.status_sync` (feature 009, aprovado por Luigi em 2026-12-09) | Status do Jira em dia | Mapeamento de status desatualizado: o status "{status}" não existe mais no Jira. | Atualize o mapeamento em Mapeamento de status. |
 | `claude_md.present` | CLAUDE.md presente | O repositório {repositório} não tem CLAUDE.md na raiz do branch padrão. | Crie o CLAUDE.md (o /issue-pilot:doc gera um rascunho), faça o commit e o push no branch padrão. |
 | `claude_md.present` (ainda não verificado) | CLAUDE.md presente | O CLAUDE.md de {repositório} ainda não foi verificado. | Abra Projetos e use "Revalidar" no repositório. |
 | `claude_md.sections` | Seções do CLAUDE.md | CLAUDE.md incompleto em {repositório}: faltam {seções}. | Acrescente as seções que faltam e faça o push no branch padrão. |

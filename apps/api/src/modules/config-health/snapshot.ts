@@ -4,6 +4,7 @@ import {
   companyProfilesRepo,
   consistencyFindingsRepo,
   integrationsRepo,
+  issuesRepo,
   issueTemplatesRepo,
   knowledgeRepo,
   projectProfilesRepo,
@@ -33,6 +34,30 @@ export interface HealthScope {
 
 const blank = (value: string | null | undefined) => !value || value.trim() === "";
 
+/**
+ * Nomes dos status mapeados que não existem mais no Jira (feature 009): estados com tarefa do escopo cuja
+ * sincronização falhou por `status_not_found`, com o status do mapeamento efetivo do projeto da tarefa.
+ * Na ordem dos estados da pipeline, sem repetição.
+ */
+async function loadStaleMappedStatuses(tx: Tx, projectId: string | null): Promise<string[]> {
+  const stale = await issuesRepo.listStaleMappedStates(tx, projectId);
+  if (stale.length === 0) return [];
+  const mappings = await statusMappingsRepo.listAllStatusMappings(tx);
+  const names = stale
+    .map(({ projectId: issueProjectId, state }) => {
+      const row =
+        mappings.find((m) => m.projectId === issueProjectId && m.state === state) ??
+        mappings.find((m) => m.projectId === null && m.state === state);
+      return { state, name: row?.externalStatusName ?? row?.externalStatus ?? null };
+    })
+    .filter((entry): entry is { state: (typeof stale)[number]["state"]; name: string } =>
+      Boolean(entry.name),
+    )
+    .sort((a, b) => ISSUE_STATES.indexOf(a.state) - ISSUE_STATES.indexOf(b.state))
+    .map((entry) => entry.name);
+  return [...new Set(names)];
+}
+
 function integrationState(row: IntegrationRow | undefined): IntegrationHealthSnapshot | null {
   if (!row) return null;
   return {
@@ -50,6 +75,16 @@ export async function loadHealthSnapshot(
   const repositoryIds = repositories.map((repo) => repo.id);
 
   const integrations = await integrationsRepo.listIntegrations(tx);
+  const issueTracker = integrations.find((row) => row.kind === "issue_tracker");
+  // O webhook é do tenant (um por integração), então vale em qualquer escopo do relatório.
+  const webhookRegistered =
+    issueTracker !== undefined &&
+    issueTracker.webhookExternalIds.length > 0 &&
+    (issueTracker.webhookExpiresAt === null || issueTracker.webhookExpiresAt > new Date());
+  const issueTrackerWebhookMissing =
+    issueTracker?.status === "connected" &&
+    !webhookRegistered &&
+    (await integrationsRepo.listMappedIssueTrackerProjectKeys(tx)).length > 0;
   // Mapeamento efetivo: com projeto no escopo, a sobreposição dele conta junto com o padrão do tenant
   // (um estado está coberto se tem linha num dos dois); sem projeto, só o padrão.
   const mapped = new Set(
@@ -110,10 +145,12 @@ export async function loadHealthSnapshot(
     appUrl: options.appUrl,
     ...(options.plugin ? { plugin: options.plugin } : {}),
     integrations: {
-      issueTracker: integrationState(integrations.find((row) => row.kind === "issue_tracker")),
+      issueTracker: integrationState(issueTracker),
       git: integrationState(integrations.find((row) => row.kind === "git")),
     },
     statusMappingMissingStates: ISSUE_STATES.filter((state) => !mapped.has(state)),
+    staleMappedStatuses: await loadStaleMappedStatuses(tx, projectId),
+    issueTrackerWebhookMissing,
     rules: { activeCount: active.length, conflicts },
     failedDocuments: await knowledgeRepo.countFailedDocuments(tx, {
       ...(projectId ? { projectId } : {}),

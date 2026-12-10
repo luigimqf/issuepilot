@@ -86,7 +86,7 @@ async function seed(options: {
         await fake.issueTracker
           .create({ siteId: site.id, accessToken: "fake-access:ok:1" })
           .registerWebhook({
-            url: `${WEBHOOK_BASE_URL}/webhooks/jira/${integrationId}`,
+            url: `${WEBHOOK_BASE_URL}/webhooks/jira`,
             filter: options.webhook.jql ?? "project IN (X)",
           })
       ).ids
@@ -149,7 +149,7 @@ describe("jira.webhooks.reconcile", () => {
     expect(fixed.webhookJql).toBe("project IN (CHK)");
     expect(fixed.webhookExternalIds).toHaveLength(1);
     const hook = providers.fake!.state.webhooks.find((w) => w.id === fixed.webhookExternalIds[0]);
-    expect(hook?.url).toBe(`${WEBHOOK_BASE_URL}/webhooks/jira/${missing.integrationId}`);
+    expect(hook?.url).toBe(`${WEBHOOK_BASE_URL}/webhooks/jira`);
   });
 
   it("filtro igual não chama o Jira; integração com erro é ignorada", async () => {

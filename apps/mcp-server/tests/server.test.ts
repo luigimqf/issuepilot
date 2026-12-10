@@ -191,6 +191,156 @@ describe("registro das ferramentas", () => {
   });
 });
 
+describe("transition_issue e add_issue_comment (feature 009)", () => {
+  const issue = (state: string) => ({
+    id: "0190a000-0000-7000-8000-0000000000c1",
+    key: "PAG-42",
+    projectId: PROJECT,
+    title: "Título da tarefa",
+    type: "feature",
+    state,
+    externalUrl: "https://acme.atlassian.net/browse/PAG-42",
+    externalSyncStatus: "pending",
+  });
+  const transitions =
+    (respond: (seen: Seen) => Response): Route =>
+    (seen) =>
+      seen.path === "/issues/PAG-42/transitions" ? respond(seen) : undefined;
+  const comments =
+    (respond: (seen: Seen) => Response): Route =>
+    (seen) =>
+      seen.path === "/issues/PAG-42/comments" ? respond(seen) : undefined;
+  const sent = (h: Awaited<ReturnType<typeof harness>>, path: string) =>
+    h.calls.filter((call) => call.path === path);
+
+  it("transition_issue: chama a API e diz o estado novo, sem o texto de sincronização pendente", async () => {
+    const h = await harness({
+      routes: [session(), transitions(() => json(200, issue("spec_generating")))],
+    });
+    const result = await h.call("transition_issue", {
+      issueKey: "PAG-42",
+      to: "spec_generating",
+      reason: "Começando a spec.",
+    });
+    expect(result).toEqual({
+      text: "Tarefa PAG-42 agora está em spec_generating.",
+      isError: false,
+    });
+    const [call] = sent(h, "/issues/PAG-42/transitions");
+    expect(call).toMatchObject({
+      method: "POST",
+      body: { to: "spec_generating", reason: "Começando a spec." },
+    });
+    expect(call!.headers.authorization).toBe(`Bearer ${TOKEN}`);
+    expect(call!.headers["x-issue-pilot-agent"]).toBeUndefined();
+  });
+
+  it("transition_issue com agent: manda o header do agente", async () => {
+    const h = await harness({
+      routes: [session(), transitions(() => json(200, issue("spec_review")))],
+    });
+    await h.call("transition_issue", {
+      issueKey: "PAG-42",
+      to: "spec_review",
+      agent: "spec-writer",
+    });
+    expect(sent(h, "/issues/PAG-42/transitions")[0]!.headers["x-issue-pilot-agent"]).toBe(
+      "spec-writer",
+    );
+  });
+
+  it("transição inválida (409) e de outro ator (403): a mensagem é a da API", async () => {
+    const invalid = "Não é possível passar de ready para implementing.";
+    const h = await harness({
+      routes: [session(), transitions(() => apiError(409, "INVALID_TRANSITION", invalid))],
+    });
+    expect(await h.call("transition_issue", { issueKey: "PAG-42", to: "implementing" })).toEqual({
+      text: invalid,
+      isError: true,
+    });
+    const forbidden = "Você não pode fazer esta transição.";
+    const other = await harness({
+      routes: [session(), transitions(() => apiError(403, "FORBIDDEN", forbidden))],
+    });
+    expect(await other.call("transition_issue", { issueKey: "PAG-42", to: "done" })).toEqual({
+      text: forbidden,
+      isError: true,
+    });
+  });
+
+  it("403 sem a mensagem da transição: o papel não permite a pipeline", async () => {
+    const h = await harness({
+      routes: [session(), transitions(() => apiError(403, "FORBIDDEN", "Sem permissão."))],
+    });
+    expect(await h.call("transition_issue", { issueKey: "PAG-42", to: "spec_generating" })).toEqual(
+      {
+        text: TEXT.noPipeline,
+        isError: true,
+      },
+    );
+  });
+
+  it("entrada inválida não chega à API", async () => {
+    const h = await harness({ routes: [session()] });
+    for (const args of [
+      { issueKey: "PAG-42", to: "inexistente" },
+      { issueKey: "pag 42", to: "ready" },
+      { to: "ready" },
+    ]) {
+      expect((await h.call("transition_issue", args)).isError).toBe(true);
+    }
+    expect(sent(h, "/issues/PAG-42/transitions")).toEqual([]);
+  });
+
+  it("add_issue_comment: enfileira o comentário pela API", async () => {
+    const h = await harness({
+      routes: [session(), comments(() => new Response(null, { status: 202 }))],
+    });
+    const result = await h.call("add_issue_comment", {
+      issueKey: "PAG-42",
+      body: "Plano aprovado.",
+      agent: "pr-writer",
+    });
+    expect(result).toEqual({
+      text: "Comentário enviado para a tarefa PAG-42. Ele aparece no Jira em instantes.",
+      isError: false,
+    });
+    const [call] = sent(h, "/issues/PAG-42/comments");
+    expect(call).toMatchObject({ method: "POST", body: { body: "Plano aprovado." } });
+    expect(call!.headers["x-issue-pilot-agent"]).toBe("pr-writer");
+  });
+
+  it("add_issue_comment: fila fora (503) mostra a mensagem da API; comentário vazio não sai", async () => {
+    const message = "Não foi possível enfileirar o comentário agora. Tente de novo em instantes.";
+    const h = await harness({
+      routes: [session(), comments(() => apiError(503, "SERVICE_UNAVAILABLE", message))],
+    });
+    expect(await h.call("add_issue_comment", { issueKey: "PAG-42", body: "Olá" })).toEqual({
+      text: message,
+      isError: true,
+    });
+    const calls = sent(h, "/issues/PAG-42/comments").length;
+    expect((await h.call("add_issue_comment", { issueKey: "PAG-42", body: "" })).isError).toBe(
+      true,
+    );
+    expect(sent(h, "/issues/PAG-42/comments")).toHaveLength(calls);
+  });
+
+  it("as duas são ferramentas de pipeline: Auditor e repositório não vinculado são barrados antes da API", async () => {
+    const auditor = await harness({ routes: [session(AUDITOR)] });
+    expect(
+      await auditor.call("transition_issue", { issueKey: "PAG-42", to: "spec_generating" }),
+    ).toEqual({ text: TEXT.noPipeline, isError: true });
+    const unlinked = await harness({ routes: [session(DEVELOPER, false)] });
+    expect(await unlinked.call("add_issue_comment", { issueKey: "PAG-42", body: "Olá" })).toEqual({
+      text: TEXT.notLinked,
+      isError: true,
+    });
+    expect(sent(auditor, "/issues/PAG-42/transitions")).toEqual([]);
+    expect(sent(unlinked, "/issues/PAG-42/comments")).toEqual([]);
+  });
+});
+
 describe("verificação comum a toda ferramenta", () => {
   it("sem token: pede o login e não chama a API", async () => {
     const h = await harness({ token: null });
@@ -245,8 +395,6 @@ describe("verificação comum a toda ferramenta", () => {
       "get_issue_context",
       "check_rule_conflict",
       "save_spec",
-      "add_issue_comment",
-      "transition_issue",
       "open_pull_request",
       "record_gate_result",
     ]) {
@@ -325,7 +473,7 @@ describe("login por device flow", () => {
     expect(h.calls[0]).toMatchObject({
       method: "POST",
       path: "/cli/device-authorizations",
-      body: { clientLabel: "notebook-ana", pluginVersion: "0.2.0" },
+      body: { clientLabel: "notebook-ana", pluginVersion: "0.3.0" },
     });
     expect(h.calls[0]!.headers).not.toHaveProperty("authorization");
   });

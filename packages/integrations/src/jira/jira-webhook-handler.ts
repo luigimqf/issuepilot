@@ -54,9 +54,46 @@ export class JiraWebhookHandler implements WebhookHandler {
     };
   }
 
-  /** A conversão em eventos de domínio chega na feature 009. */
-  toDomainEvents(_payload: unknown): WebhookEvent[] {
-    return [];
+  /**
+   * Feature 009: `jira:issue_updated` com `status` ou `labels` no changelog vira um evento com o id e a chave
+   * da tarefa, o status e as labels atuais. O resto (criação, outros campos) fica para a 010. O conteúdo da
+   * tarefa é dado e não entra no evento. `occurredAt` é a hora do evento no Jira (`timestamp` do corpo): o
+   * status e as labels são o retrato daquele instante, que pode chegar depois de uma mudança mais nova.
+   */
+  toDomainEvents(payload: unknown): WebhookEvent[] {
+    const body = record(payload);
+    if (body?.webhookEvent !== "jira:issue_updated") return [];
+    const issue = record(body.issue);
+    const fields = record(issue?.fields);
+    const status = record(fields?.status);
+    const items = record(body.changelog)?.items;
+    if (!issue || !fields || !status || !Array.isArray(items)) return [];
+    const { id, key } = issue;
+    const labels = fields.labels;
+    if (typeof id !== "string" || typeof key !== "string" || typeof status.id !== "string")
+      return [];
+    if (!Array.isArray(labels) || labels.some((label) => typeof label !== "string")) return [];
+    const timestamp = body.timestamp;
+    const occurredAt =
+      typeof timestamp === "number" && Number.isFinite(timestamp) && timestamp > 0
+        ? new Date(timestamp).toISOString()
+        : null;
+    const fieldsChanged = new Set(items.map((item) => record(item)?.field));
+    const changed = (["status", "labels"] as const).filter((field) => fieldsChanged.has(field));
+    if (changed.length === 0) return [];
+    return [
+      {
+        type: changed.includes("status") ? "issue.status_changed" : "issue.labels_changed",
+        externalId: id,
+        data: {
+          key,
+          statusId: status.id,
+          labels: [...(labels as string[])],
+          changed,
+          ...(occurredAt ? { occurredAt } : {}),
+        },
+      },
+    ];
   }
 }
 
@@ -65,6 +102,12 @@ function rejectionOf(error: unknown): WebhookRejection {
   if (error instanceof joseErrors.JWTExpired) return "expired";
   if (error instanceof joseErrors.JWTClaimValidationFailed) return "invalid_claims";
   return "bad_signature";
+}
+
+function record(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
 }
 
 /** `context.cloudId` como string não vazia; qualquer outra forma é nula. */

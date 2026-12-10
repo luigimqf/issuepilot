@@ -92,6 +92,52 @@ describe("Status do issue tracker", () => {
     expect(project.status).toBe(200);
   });
 
+  it("status que pertence a um só projeto do Jira vem com projectKey e projectName", async () => {
+    const tenant = await newTenant();
+    await connectJira(tenant);
+    const site = t.integrations.state.siteStatuses;
+    const scoped = [
+      {
+        id: "19004",
+        name: "Concluído",
+        category: "done" as const,
+        project: { key: "SAM1", name: "Billing" },
+      },
+      {
+        id: "19005",
+        name: "Concluído",
+        category: "done" as const,
+        project: { key: "KAN", name: "IssuePilot" },
+      },
+    ];
+    site.push(...scoped);
+    try {
+      const res = await call<{ data: Array<Record<string, string>> }>(
+        t.baseUrl,
+        "GET",
+        "/integrations/issue-tracker/statuses",
+        { token: tenant.users.admin!.token },
+      );
+      expect(res.status).toBe(200);
+      expect(res.body.data).toContainEqual({
+        id: "19004",
+        name: "Concluído",
+        projectKey: "SAM1",
+        projectName: "Billing",
+      });
+      expect(res.body.data).toContainEqual({
+        id: "19005",
+        name: "Concluído",
+        projectKey: "KAN",
+        projectName: "IssuePilot",
+      });
+      // Status do site continua só com id e nome.
+      expect(res.body.data).toContainEqual({ id: "10001", name: "Em análise" });
+    } finally {
+      site.splice(site.length - scoped.length, scoped.length);
+    }
+  });
+
   it("sem Jira conectado ou com token revogado → 424; developer → 403", async () => {
     const tenant = await newTenant();
     const path = "/integrations/issue-tracker/statuses";

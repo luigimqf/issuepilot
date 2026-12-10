@@ -64,6 +64,16 @@ export interface HealthSnapshot {
   };
   /** Estados da pipeline sem linha no mapeamento padrão do tenant. */
   statusMappingMissingStates: readonly IssueState[];
+  /**
+   * Nomes dos status mapeados que não existem mais no issue tracker, na ordem dos estados da pipeline: há
+   * tarefa do escopo com a sincronização `failed` por `status_not_found` (feature 009).
+   */
+  staleMappedStatuses: readonly string[];
+  /**
+   * O Jira está conectado e há projeto ativo com chave do Jira, mas a integração não tem webhook registrado
+   * (ou ele venceu): as mudanças feitas no Jira não chegam.
+   */
+  issueTrackerWebhookMissing: boolean;
   rules: {
     /** Regras ativas que valem no escopo. */
     activeCount: number;
@@ -181,11 +191,26 @@ export function evaluateConfigHealth(snapshot: HealthSnapshot): HealthCheckResul
     credentials: "integrations.git_credentials",
     scopes: "integrations.git_scopes",
   });
+  // Só com o Jira conectado e saudável: sem conexão ou sem acesso, os itens acima já dizem o que fazer.
+  if (snapshot.integrations.issueTracker?.status === "connected") {
+    add(
+      "integrations.issue_tracker_webhook",
+      snapshot.issueTrackerWebhookMissing
+        ? "O Jira não está avisando sobre as mudanças nas tarefas."
+        : null,
+    );
+  }
   add(
     "integrations.status_mapping",
     snapshot.statusMappingMissingStates.length === 0
       ? null
       : `O mapeamento de status não cobre todos os estados da pipeline: ${snapshot.statusMappingMissingStates.map((state) => ISSUE_STATE_LABELS[state]).join(", ")}.`,
+  );
+  add(
+    "integrations.status_sync",
+    snapshot.staleMappedStatuses.length === 0
+      ? null
+      : `Mapeamento de status desatualizado: o status "${snapshot.staleMappedStatuses[0]}" não existe mais no Jira.`,
   );
 
   // ── Por repositório: CLAUDE.md e perfil efetivo ──

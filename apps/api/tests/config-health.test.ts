@@ -602,3 +602,52 @@ describe("pendências bloqueantes (CONFIG_INCOMPLETE)", () => {
     });
   });
 });
+
+describe("GET /config-health: webhook do Jira", () => {
+  const webhookCheck = async (tenant: SeededTenant) => {
+    const report = healthReportSchema.parse(
+      await ok(call(t.baseUrl, "GET", "/config-health", { token: admin(tenant) })),
+    );
+    return report.checks.find((c) => c.key === "integrations.issue_tracker_webhook");
+  };
+
+  it("sem o Jira conectado, o item não aparece", async () => {
+    const acme = await newTenant();
+    expect(await webhookCheck(acme)).toBeUndefined();
+  });
+
+  it("ok sem projeto mapeado e com o webhook registrado; aviso quando falta o registro", async () => {
+    const acme = await newTenant();
+    await connect(acme, "jira");
+    // Sem projeto com chave do Jira não há webhook, e não há o que avisar.
+    expect(await webhookCheck(acme)).toMatchObject({ status: "ok", title: "Avisos do Jira" });
+
+    await ok(
+      call(t.baseUrl, "PATCH", `/projects/${acme.projects.Pagamentos}`, {
+        token: admin(acme),
+        body: { name: "Pagamentos", issueTrackerProjectKey: "PAG" },
+      }),
+    );
+    expect(await webhookCheck(acme)).toMatchObject({ status: "ok" });
+
+    // O registro falhou (ou o Jira recusou): a integração segue conectada, sem webhook.
+    await t.db.withTenant(acme.id, async (tx) => {
+      const jira = (await integrationsRepo.findIntegrationByProvider(tx, "jira"))!;
+      expect(jira.webhookExternalIds).toHaveLength(1);
+      await integrationsRepo.updateIntegration(tx, jira.id, {
+        webhookExternalIds: [],
+        webhookJql: null,
+        webhookExpiresAt: null,
+      });
+    });
+    const check = await webhookCheck(acme);
+    expect(check).toMatchObject({
+      status: "warning",
+      blocking: false,
+      message: "O Jira não está avisando sobre as mudanças nas tarefas.",
+      nextStep:
+        "Salve de novo a chave do Jira de um projeto em Projetos. Se o aviso continuar, reconecte o Jira em Integrações.",
+    });
+    expect(check!.resolveUrl).toMatch(/\/projetos$/);
+  });
+});

@@ -1,8 +1,11 @@
-import type { Processor } from "bullmq";
+import type { BackoffStrategy, Job, Processor } from "bullmq";
 import type { ClaudeMdRuleJudge, RuleConsistencyJudge, RuleSuggester } from "@issue-pilot/ai";
 import type { DbClient } from "@issue-pilot/db";
 import {
   CLAUDE_MD_CONSISTENCY_CHECK_JOB,
+  ISSUE_COMMENT_JOB,
+  ISSUE_SYNC_JOB,
+  ISSUE_SYNC_SWEEP_JOB,
   KNOWLEDGE_INGEST_JOB,
   KNOWLEDGE_INGESTION_SWEEP_JOB,
   KNOWLEDGE_QUEUE,
@@ -10,7 +13,13 @@ import {
   RULE_CONSISTENCY_CHECK_JOB,
   RULE_CONSISTENCY_SWEEP_JOB,
   RULES_QUEUE,
+  SPEC_GENERATING_TIMEOUT_JOB,
+  syncBackoffMs,
+  WEBHOOK_DELIVERIES_PURGE_JOB,
+  WEBHOOK_EVENTS_JOB,
+  WORKFLOW_QUEUE,
   type ClaudeMdRuleJobData,
+  type IssueSyncJobData,
   type KnowledgeIngestJobData,
   type KnowledgeRulesSuggestJobData,
   type RuleConsistencyJobData,
@@ -31,6 +40,13 @@ import {
 import { log } from "./logger.js";
 import { processClaudeMdConsistencyCheck } from "./rules/claude-md-consistency.js";
 import { processRuleConsistencyCheck, sweepPendingRuleConsistency } from "./rules/consistency.js";
+import { purgeWebhookDeliveries } from "./workflow/deliveries-purge.js";
+import { processIssueComment } from "./workflow/issue-comment.js";
+import { processIssueSync, requeueIfPendingAfterSync } from "./workflow/issue-sync.js";
+import { timeOutSpecGenerating } from "./workflow/spec-timeout.js";
+import { sweepPendingIssueSync } from "./workflow/sync-sweep.js";
+import { processWebhookEvents } from "./workflow/webhook-events.js";
+import type { IssueSyncEnqueueOptions } from "./workflow/enqueue.js";
 
 export interface QueueDefinition {
   name: string;
@@ -38,6 +54,13 @@ export interface QueueDefinition {
   concurrency?: number;
   /** Jobs repetíveis da fila (`upsertJobScheduler`: idempotente a cada subida do worker). */
   schedulers?: Array<{ id: string; pattern: string; jobName: string }>;
+  /** Espera entre tentativas dos jobs com `backoff: { type: "custom" }` (o exponencial do BullMQ não tem teto). */
+  backoffStrategy?: BackoffStrategy;
+  /**
+   * Chamado no evento `completed` do `Worker`, quando o job já saiu do Redis. Uma falha aqui só é logada por
+   * quem liga o evento (`main.ts`).
+   */
+  onCompleted?: (job: Job) => Promise<void>;
 }
 
 export interface WorkerDeps {
@@ -66,6 +89,15 @@ export interface WorkerDeps {
   enqueueKnowledgeIngest: (job: KnowledgeIngestJobData) => Promise<void>;
   /** Enfileira `knowledge.rules.suggest` na fila `knowledge`. */
   enqueueKnowledgeRulesSuggest: (job: KnowledgeRulesSuggestJobData) => Promise<void>;
+  /**
+   * Enfileira `issue.sync` na fila `workflow` (webhook com divergência, timeout e varredura; feature 009).
+   * `restart` (transição): recomeça o job que espera nova tentativa.
+   */
+  enqueueIssueSync: (job: IssueSyncJobData, options?: IssueSyncEnqueueOptions) => Promise<void>;
+  /** Base da espera entre tentativas da sincronização (`ISSUE_SYNC_BACKOFF_BASE_MS`; padrão 1 min). */
+  issueSyncBackoffBaseMs?: number;
+  /** Tempo em `spec_generating` até o timeout (`SPEC_GENERATING_TIMEOUT_MINUTES`; padrão 2 h). */
+  specGeneratingTimeoutMs?: number;
 }
 
 export const INTEGRATIONS_QUEUE = "integrations";
@@ -76,8 +108,9 @@ export const JIRA_WEBHOOKS_RECONCILE_JOB = "jira.webhooks.reconcile";
 const errorName = (error: unknown) => (error instanceof Error ? error.name : "erro");
 
 /**
- * Filas atendidas por este worker. Sincronização com o issue tracker e webhooks chegam com as features 009
- * e 014. A fila `rules` confere a consistência regra × regra (feature 005) e `CLAUDE.md` × regra (feature
+ * Filas atendidas por este worker. A fila `workflow` (feature 009) sincroniza as tarefas com o issue tracker,
+ * publica comentários, processa os eventos de webhook e roda o timeout de `spec_generating`, a varredura das
+ * sincronizações pendentes e a retenção das entregas. A fila `rules` confere a consistência regra × regra (feature 005) e `CLAUDE.md` × regra (feature
  * 008); a fila `knowledge` (feature 006)
  * indexa os documentos da base de conhecimento e pede as regras sugeridas.
  */
@@ -190,6 +223,96 @@ export function createQueues(deps: WorkerDeps): QueueDefinition[] {
           return summary;
         }
         log("warn", "job desconhecido na fila", { queue: KNOWLEDGE_QUEUE, job: job.name });
+      },
+    },
+    {
+      name: WORKFLOW_QUEUE,
+      // Cada job fala com o Jira de uma tarefa; algumas em paralelo não disputam a mesma linha.
+      concurrency: 4,
+      // 8 tentativas: 1, 2, 4, 8, 16, 32 e 60 min de espera (RF-014: exponencial até 1 h).
+      backoffStrategy: (attemptsMade) => syncBackoffMs(attemptsMade, deps.issueSyncBackoffBaseMs),
+      schedulers: [
+        // A cada 10 minutos: `spec_generating` há mais de 2 h volta ao estado anterior.
+        {
+          id: SPEC_GENERATING_TIMEOUT_JOB,
+          pattern: "*/10 * * * *",
+          jobName: SPEC_GENERATING_TIMEOUT_JOB,
+        },
+        // A cada 10 minutos: sincronizações `pending` cujo job não entrou na fila.
+        { id: ISSUE_SYNC_SWEEP_JOB, pattern: "5-59/10 * * * *", jobName: ISSUE_SYNC_SWEEP_JOB },
+        // Diário, às 05:00 UTC (02:00 em São Paulo): retenção de 30 dias das entregas de webhook.
+        {
+          id: WEBHOOK_DELIVERIES_PURGE_JOB,
+          pattern: "0 5 * * *",
+          jobName: WEBHOOK_DELIVERIES_PURGE_JOB,
+        },
+      ],
+      // A transição gravada depois de o job marcar `synced` não conseguiu enfileirar (o job ainda estava
+      // ativo, com o mesmo id): ao terminar, a tarefa que voltou a `pending` ganha outro job.
+      onCompleted: async (job) => {
+        if (job.name !== ISSUE_SYNC_JOB) return;
+        await requeueIfPendingAfterSync(
+          { db: deps.db, enqueueIssueSync: (data) => deps.enqueueIssueSync(data) },
+          job.data,
+        );
+      },
+      processor: async (job) => {
+        // `attemptsMade` conta as tentativas anteriores: na última, a falha passageira vira `failed`.
+        const lastAttempt = job.attemptsMade + 1 >= (job.opts?.attempts ?? 1);
+        if (job.name === ISSUE_SYNC_JOB) {
+          return processIssueSync(deps, job.data, { lastAttempt });
+        }
+        if (job.name === ISSUE_COMMENT_JOB) {
+          return processIssueComment(deps, job.data, { lastAttempt });
+        }
+        if (job.name === WEBHOOK_EVENTS_JOB) {
+          return processWebhookEvents(
+            {
+              db: deps.db,
+              enqueueIssueSync: deps.enqueueIssueSync,
+              onEnqueueError: (issueId, error) =>
+                log("error", "falha ao enfileirar a sincronização da tarefa", {
+                  issueId,
+                  error: errorName(error),
+                }),
+              onProcessingError: (error) =>
+                log("error", "entrega de webhook não processada; marcada como failed", {
+                  deliveryRowId: (job.data as { deliveryRowId?: unknown })?.deliveryRowId,
+                  error: errorName(error),
+                }),
+            },
+            job.data,
+            { lastAttempt },
+          );
+        }
+        if (job.name === SPEC_GENERATING_TIMEOUT_JOB) {
+          const summary = await timeOutSpecGenerating(
+            {
+              db: deps.db,
+              enqueueIssueSync: deps.enqueueIssueSync,
+              timeoutMs: deps.specGeneratingTimeoutMs,
+              onError: (ref, error) =>
+                log("error", "falha no timeout de spec_generating", {
+                  issueId: ref.issueId,
+                  error: errorName(error),
+                }),
+            },
+            job.data ?? {},
+          );
+          log("info", "timeout de spec_generating", { ...summary });
+          return summary;
+        }
+        if (job.name === ISSUE_SYNC_SWEEP_JOB) {
+          const summary = await sweepPendingIssueSync(deps);
+          log("info", "varredura das sincronizações pendentes", { ...summary });
+          return summary;
+        }
+        if (job.name === WEBHOOK_DELIVERIES_PURGE_JOB) {
+          const summary = await purgeWebhookDeliveries(deps);
+          log("info", "retenção das entregas de webhook", { ...summary });
+          return summary;
+        }
+        log("warn", "job desconhecido na fila", { queue: WORKFLOW_QUEUE, job: job.name });
       },
     },
   ];

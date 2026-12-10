@@ -120,7 +120,7 @@ function describeIssueTrackerContract(
     it("registra, renova e apaga webhooks", async () => {
       const { provider } = setup();
       const registered = await provider.registerWebhook({
-        url: "https://exemplo.test/api/webhooks/jira/abc",
+        url: "https://exemplo.test/api/webhooks/jira",
         filter: "project IN (PAG, CRM)",
       });
       expect(registered.ids.length).toBeGreaterThan(0);
@@ -545,5 +545,38 @@ describe("fake do GitHub em outro processo (worker do e2e, feature 008)", () => 
     expect(await on.git.create({ installationId: "902" }).listRepositories()).toHaveLength(
       FAKE_GITHUB_REPOSITORIES.length,
     );
+  });
+});
+
+describe("fake do Jira em outro processo (worker do e2e, feature 009)", () => {
+  const connection = { siteId: "cloud-acme", accessToken: "fake-access:ok:1" };
+  const fakeWith = (remoteInstallations: boolean) =>
+    new FakeIntegrations({
+      jiraRedirectUri: JIRA_CALLBACK,
+      githubRedirectUri: GITHUB_CALLBACK,
+      remoteInstallations,
+    });
+
+  it("por padrão, tarefa que este processo não conhece não existe", async () => {
+    const tracker = fakeWith(false).issueTracker.create(connection);
+    await expect(tracker.getIssue("PAG-42")).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("em modo remoto, a tarefa nasce sob demanda e guarda o que foi aplicado", async () => {
+    const fake = fakeWith(true);
+    const tracker = fake.issueTracker.create(connection);
+    const issue = await tracker.getIssue("PAG-42");
+    expect(issue).toMatchObject({ key: "PAG-42", projectKey: "PAG", labels: [] });
+    await tracker.transition("PAG-42", "10004");
+    await tracker.setLabels("PAG-42", ["ip:spec-approved"]);
+    expect(await tracker.getIssue("PAG-42")).toMatchObject({
+      status: { id: "10004", name: "Aprovado" },
+      labels: ["ip:spec-approved"],
+    });
+  });
+
+  it('o fake tem o status "Aprovado" dos cenários de RF-014', async () => {
+    const statuses = await fakeWith(false).issueTracker.create(connection).listStatuses("PAG");
+    expect(statuses.map((s) => s.name)).toContain("Aprovado");
   });
 });

@@ -22,6 +22,10 @@ export const MESSAGES = {
   apiUnavailable: "Não foi possível falar com o Issue-Pilot. Confira a conexão e tente de novo.",
   unexpected: "Erro inesperado no plugin. Tente de novo.",
   noRules: "Nenhuma regra ativa.",
+  // Feature 009 (ferramentas `transition_issue` e `add_issue_comment`).
+  transitioned: (issueKey: string, state: string) => `Tarefa ${issueKey} agora está em ${state}.`,
+  commentQueued: (issueKey: string) =>
+    `Comentário enviado para a tarefa ${issueKey}. Ele aparece no Jira em instantes.`,
   noChunks: "Nenhum trecho encontrado.",
 } as const;
 

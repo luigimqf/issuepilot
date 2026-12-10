@@ -38,7 +38,7 @@ Sem cofre disponível, o token vai para `credentials.json` na mesma pasta, com p
 
 - `/issue-pilot:login`.
 - `/issue-pilot:doc`: mostra a saúde da configuração do repositório atual (o que está ok, o que falta e o próximo passo, em ordem de prioridade) e, se o repositório não tem `CLAUDE.md`, oferece gerar um rascunho a partir de `templates/CLAUDE.md.template`. O rascunho é gravado na raiz, sem commit, para o Tech Lead revisar.
-- Ferramentas MCP: `login_start`, `login_wait`, `search_knowledge`, `get_rules`, `get_config_health` e `create_claude_md_draft`. As outras oito do documento (`list_issues`, `get_issue_context`, `check_rule_conflict`, `save_spec`, `add_issue_comment`, `transition_issue`, `open_pull_request`, `record_gate_result`) estão registradas e passam pela verificação comum (login, tenant ativo, permissão), mas só são implementadas nas features 010 a 014.
+- Ferramentas MCP: `login_start`, `login_wait`, `search_knowledge`, `get_rules`, `get_config_health`, `create_claude_md_draft`, `transition_issue` e `add_issue_comment` (as duas últimas desde a 0.3.0, feature 009: a transição é validada pela máquina de estados do servidor e o comentário é publicado no Jira pelo worker). As outras seis do documento (`list_issues`, `get_issue_context`, `check_rule_conflict`, `save_spec`, `open_pull_request`, `record_gate_result`) estão registradas e passam pela verificação comum (login, tenant ativo, permissão), mas só são implementadas nas features 010 a 014.
 
 ## O que o `/issue-pilot:doc` faz na sua máquina
 

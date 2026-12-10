@@ -9,3 +9,4 @@ export * from "./issue-templates.js";
 export * from "./rules.js";
 export * from "./knowledge.js";
 export * from "./config-health.js";
+export * from "./issues.js";

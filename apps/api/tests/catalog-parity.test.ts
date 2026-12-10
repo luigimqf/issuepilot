@@ -100,3 +100,20 @@ describe("catálogo da saúde da configuração: domínio = contrato (feature 00
     expect([...domain.ONBOARDING_WIZARD_STEPS, "done"]).toEqual([...contracts.ONBOARDING_STEPS]);
   });
 });
+
+describe("textos das transições: domínio = contrato (feature 009)", () => {
+  it("409 INVALID_TRANSITION e 403 de outro ator", () => {
+    // A API responde com os textos do domínio; o MCP server compara com os de contracts.
+    for (const [from, to] of [
+      ["ready", "implementing"],
+      ["in_code_review", "done"],
+    ] as const) {
+      expect(domain.invalidTransitionMessage(from, to)).toBe(
+        contracts.WORKFLOW_MESSAGES.invalidTransition(from, to),
+      );
+    }
+    expect(domain.TRANSITION_ACTOR_NOT_ALLOWED_MESSAGE).toBe(
+      contracts.WORKFLOW_MESSAGES.actorNotAllowed,
+    );
+  });
+});

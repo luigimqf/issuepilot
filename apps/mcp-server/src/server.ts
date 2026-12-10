@@ -10,6 +10,7 @@ import { registerKnowledgeTool } from "./tools/knowledge.js";
 import { registerLoginTools } from "./tools/login.js";
 import { registerPendingTools } from "./tools/pending.js";
 import { registerRulesTool } from "./tools/rules.js";
+import { registerWorkflowTools } from "./tools/workflow.js";
 import type { ToolDeps } from "./tools/shared.js";
 import { PLUGIN_VERSION } from "./version.js";
 
@@ -54,6 +55,7 @@ export function createServer(overrides: Partial<ServerDeps> = {}): McpServer {
   registerKnowledgeTool(server, deps);
   registerRulesTool(server, deps);
   registerHealthTools(server, deps);
+  registerWorkflowTools(server, deps);
   registerPendingTools(server, deps);
   return server;
 }

@@ -305,8 +305,9 @@ describe("Troca de site do Jira (terceira revisão, achado A)", () => {
           ? { state, externalStatus: "10001", labels: [] }
           : { state, externalStatus: null, labels: [`ip:${state}`] },
     );
-  const webhooksOf = (integrationId: string) =>
-    t.integrations.state.webhooks.filter((w) => w.url.endsWith(`/webhooks/jira/${integrationId}`));
+  // A URL é uma só para o app (ADR-0012): os webhooks da integração são os dos ids gravados nela.
+  const webhooksOf = (ids: readonly string[]) =>
+    t.integrations.state.webhooks.filter((w) => ids.includes(w.id));
 
   for (const [label, code] of [
     ["conectado", "fake-ok"],
@@ -319,7 +320,7 @@ describe("Troca de site do Jira (terceira revisão, achado A)", () => {
       const before = (await jiraRow(tenant))!;
       // Com escopos faltando (sem manage:jira-webhook), o webhook não é registrado.
       expect(before.webhookExternalIds).toHaveLength(code === "fake-ok" ? 1 : 0);
-      const hooksBefore = webhooksOf(before.id).map((w) => ({ ...w }));
+      const hooksBefore = webhooksOf(before.webhookExternalIds).map((w) => ({ ...w }));
       const connectedBefore = await eventsOf(t.db, tenant.id, "integration.connected");
 
       const back = await connectWith(tenant, "fake-other-site");
@@ -334,7 +335,7 @@ describe("Troca de site do Jira (terceira revisão, achado A)", () => {
           externalAccount: "https://acme.atlassian.net",
         }),
       ]);
-      expect(webhooksOf(before.id)).toEqual(hooksBefore);
+      expect(webhooksOf(before.webhookExternalIds)).toEqual(hooksBefore);
       expect(await eventsOf(t.db, tenant.id, "integration.connected")).toHaveLength(
         connectedBefore.length,
       );

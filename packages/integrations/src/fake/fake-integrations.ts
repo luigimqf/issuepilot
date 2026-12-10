@@ -143,6 +143,7 @@ export const FAKE_JIRA_STATUSES: TrackerStatus[] = [
   { id: "10002", name: "Revisão técnica", category: "in_progress" },
   { id: "3", name: "Em andamento", category: "in_progress" },
   { id: "10003", name: "Concluído", category: "done" },
+  { id: "10004", name: "Aprovado", category: "in_progress" },
 ];
 
 export interface FakeWebhook {
@@ -162,7 +163,9 @@ export interface FakeIntegrationsOptions {
   /**
    * Instalação do GitHub que este processo não conectou conta como instalada por outro processo, com os
    * repositórios fixos (`INTEGRATIONS_FAKE_REMOTE_INSTALLATIONS=on`). É o caso do worker do e2e: a conexão é
-   * feita na API, e o estado do fake não é compartilhado entre os processos.
+   * feita na API, e o estado do fake não é compartilhado entre os processos. Vale também para as tarefas do
+   * Jira (feature 009): a tarefa que este processo não conhece nasce sob demanda, no primeiro status do site e
+   * sem labels, e guarda o que a sincronização aplicar.
    */
   remoteInstallations?: boolean;
 }
@@ -321,6 +324,7 @@ export class FakeIssueTracker implements IssueTrackerProvider {
   constructor(
     private readonly state: FakeIntegrationsState,
     private readonly connection: IssueTrackerConnection,
+    private readonly remoteIssues = false,
   ) {}
 
   private guard(): void {
@@ -343,8 +347,24 @@ export class FakeIssueTracker implements IssueTrackerProvider {
 
   private issue(key: string): TrackerIssue {
     const issue = this.state.issues.get(this.issueKey(key));
-    if (!issue) throw new IntegrationError("not_found", "Tarefa não encontrada.");
-    return issue;
+    if (issue) return issue;
+    if (!this.remoteIssues) throw new IntegrationError("not_found", "Tarefa não encontrada.");
+    // Criada por outro processo (a API ou o teste): nasce aqui como uma tarefa nova do site.
+    const first = this.state.siteStatuses[0]!;
+    const created: TrackerIssue = {
+      id: key,
+      key,
+      projectKey: key.split("-")[0]!,
+      issueType: "Story",
+      summary: key,
+      description: "",
+      status: { id: first.id, name: first.name },
+      labels: [],
+      assignee: null,
+      updatedAt: this.state.now(),
+    };
+    this.state.issues.set(this.issueKey(key), created);
+    return created;
   }
 
   async testConnection(): Promise<TrackerUser> {
@@ -618,7 +638,10 @@ export class FakeIntegrations {
     this.state = new FakeIntegrationsState(options.now);
     this.issueTrackerAuth = new FakeIssueTrackerAuthProvider(this.state, options.jiraRedirectUri);
     this.gitAuth = new FakeGitAuthProvider(this.state, options.githubRedirectUri);
-    this.issueTracker = { create: (connection) => new FakeIssueTracker(this.state, connection) };
+    this.issueTracker = {
+      create: (connection) =>
+        new FakeIssueTracker(this.state, connection, options.remoteInstallations ?? false),
+    };
     this.git = {
       create: (connection) =>
         new FakeGitProvider(this.state, connection, options.remoteInstallations ?? false),

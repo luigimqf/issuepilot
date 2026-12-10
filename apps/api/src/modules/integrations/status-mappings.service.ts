@@ -10,6 +10,7 @@ import {
 import {
   appendEvent,
   integrationsRepo,
+  issuesRepo,
   statusMappingsRepo,
   type DbClient,
   type StatusMappingRow,
@@ -25,7 +26,8 @@ import { isIntegrationError, type TrackerStatus } from "@issue-pilot/integration
 import { uuidv7 } from "uuidv7";
 import { ApiError } from "../../common/errors/api-error.js";
 import type { UserAuth } from "../../common/guards/auth.types.js";
-import { DB_CLIENT } from "../../infra/tokens.js";
+import type { WorkflowQueue } from "../../infra/queues.js";
+import { DB_CLIENT, WORKFLOW_QUEUE } from "../../infra/tokens.js";
 import { IntegrationCredentialsService } from "./integration-credentials.service.js";
 import { integrationUnavailable, providerFailure } from "./provider-messages.js";
 
@@ -51,6 +53,7 @@ export class StatusMappingsService {
 
   constructor(
     @Inject(DB_CLIENT) private readonly db: DbClient,
+    @Inject(WORKFLOW_QUEUE) private readonly queue: WorkflowQueue,
     private readonly credentials: IntegrationCredentialsService,
   ) {}
 
@@ -148,7 +151,7 @@ export class StatusMappingsService {
       }
     }
 
-    return this.db.withTenant(auth.tenantId, async (tx) => {
+    const { mappings, requeued } = await this.db.withTenant(auth.tenantId, async (tx) => {
       await statusMappingsRepo.replaceStatusMappings(
         tx,
         { tenantId: auth.tenantId, projectId },
@@ -165,7 +168,20 @@ export class StatusMappingsService {
           states: entries.map((e) => e.state),
         },
       });
-      return this.effective(await statusMappingsRepo.listStatusMappings(tx, projectId), projectId);
+      return {
+        mappings: this.effective(
+          await statusMappingsRepo.listStatusMappings(tx, projectId),
+          projectId,
+        ),
+        // Feature 009: as sincronizações que falharam no escopo ganham nova chance com o mapeamento salvo
+        // (o padrão do tenant vale para todos os projetos).
+        requeued: await issuesRepo.requeueFailedSync(tx, projectId),
+      };
     });
+    // Depois do commit; falha ao enfileirar só loga (a varredura do worker cobre as tarefas `pending`).
+    for (const issueId of requeued) {
+      await this.queue.enqueueSync({ tenantId: auth.tenantId, issueId });
+    }
+    return mappings;
   }
 }

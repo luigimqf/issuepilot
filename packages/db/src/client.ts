@@ -39,6 +39,17 @@ export interface IntegrationRef {
   integrationId: string;
 }
 
+/** Integração do Jira dona de um webhook (feature 009, ADR-0012): o mínimo para rotear a entrega. */
+export interface JiraIntegrationLookup {
+  tenantId: string;
+  integrationId: string;
+}
+
+export interface IssueRef {
+  tenantId: string;
+  issueId: string;
+}
+
 export interface KnowledgeSweepOptions {
   /** Versões `pending` paradas desde antes deste instante. */
   pendingBefore: Date;
@@ -92,6 +103,20 @@ export interface DbClient {
    * SECURITY DEFINER, devolve só os ids).
    */
   listKnowledgeVersionsToSweep(options: KnowledgeSweepOptions): Promise<KnowledgeSweepEntry[]>;
+  /**
+   * Webhook do Jira (URL única): integrações não desconectadas do site `cloudId` que registraram algum dos
+   * webhooks, antes de conhecer o tenant (função SECURITY DEFINER). Sem ids, nenhuma.
+   */
+  findJiraIntegrationsByWebhook(
+    cloudId: string,
+    webhookIds: readonly string[],
+  ): Promise<JiraIntegrationLookup[]>;
+  /** Worker: tarefas em `spec_generating` desde antes de `before` (função SECURITY DEFINER, só ids). */
+  listTimedOutSpecGenerating(before: Date): Promise<IssueRef[]>;
+  /** Worker: tarefas com a sincronização `pending` sem mudança desde antes de `before` (só ids). */
+  listIssuesPendingSync(before: Date): Promise<IssueRef[]>;
+  /** Worker: apaga as entregas de webhook recebidas antes de `before`, de todos os tenants. */
+  purgeWebhookDeliveries(before: Date): Promise<number>;
   close(): Promise<void>;
 }
 
@@ -195,6 +220,30 @@ export function createDbClient(url: string, options: { max?: number } = {}): DbC
       const rows = await client<{ tenant_id: string }[]>`
         select tenant_id::text from tenants_with_pending_rule_consistency(${maxFailures}::int)`;
       return rows.map((r) => r.tenant_id);
+    },
+    findJiraIntegrationsByWebhook: async (cloudId, webhookIds) => {
+      if (cloudId === "" || webhookIds.length === 0) return [];
+      const rows = await client<{ tenant_id: string; integration_id: string }[]>`
+        select tenant_id::text, integration_id::text
+        from jira_integrations_by_webhook(${cloudId}, ${[...webhookIds]}::text[])`;
+      return rows.map((r) => ({ tenantId: r.tenant_id, integrationId: r.integration_id }));
+    },
+    listTimedOutSpecGenerating: async (before) => {
+      const rows = await client<{ tenant_id: string; issue_id: string }[]>`
+        select tenant_id::text, issue_id::text
+        from issues_spec_generating_timed_out(${before.toISOString()}::timestamptz)`;
+      return rows.map((r) => ({ tenantId: r.tenant_id, issueId: r.issue_id }));
+    },
+    listIssuesPendingSync: async (before) => {
+      const rows = await client<{ tenant_id: string; issue_id: string }[]>`
+        select tenant_id::text, issue_id::text
+        from issues_pending_sync(${before.toISOString()}::timestamptz)`;
+      return rows.map((r) => ({ tenantId: r.tenant_id, issueId: r.issue_id }));
+    },
+    purgeWebhookDeliveries: async (before) => {
+      const [row] = await client<{ deleted: number }[]>`
+        select purge_webhook_deliveries(${before.toISOString()}::timestamptz) as deleted`;
+      return row?.deleted ?? 0;
     },
     listKnowledgeVersionsToSweep: async (options) => {
       const rows = await client<

@@ -1,4 +1,4 @@
-// Webhook do Jira filtrado pelos projetos mapeados (ADR-0008; spec 002): `project IN (<chaves>)`. Um webhook
+// Webhook do Jira filtrado pelos projetos mapeados (ADR-0008 e ADR-0012; spec 002): `project IN (<chaves>)`. Um webhook
 // dinâmico não se edita: mudar o filtro é apagar e registrar de novo. Sem projeto mapeado, não há webhook.
 // Comum à API (criar, mudar a chave, arquivar e desarquivar projeto; conectar) e ao worker (reconciliação diária,
 // feature 003). A persistência entra pela interface `JiraWebhookStore` (adaptador em @issue-pilot/db).
@@ -44,8 +44,8 @@ export interface JiraWebhookSyncDeps {
     tenantId: string,
     integration: JiraWebhookIntegration,
   ): Promise<IssueTrackerProvider>;
-  /** URL pública do webhook da integração. */
-  webhookUrl(integrationId: string): string;
+  /** URL pública do webhook do Jira: uma só para o app (ADR-0012). */
+  webhookUrl(): string;
   logger?: { warn(message: string): void };
 }
 
@@ -54,9 +54,25 @@ export interface JiraWebhookSyncResult {
   filter: string | null;
 }
 
-/** URL pública do webhook de uma integração do Jira (a mesma na API e no worker). */
-export const jiraWebhookUrl = (webhookBaseUrl: string, integrationId: string) =>
-  `${webhookBaseUrl.replace(/\/+$/, "")}/webhooks/jira/${integrationId}`;
+/**
+ * URL pública do webhook do Jira (a mesma na API e no worker, e para toda integração): o Jira aceita uma
+ * URL por conta e app (ADR-0012). O tenant da entrega sai do site e de `matchedWebhookIds`.
+ */
+export const jiraWebhookUrl = (webhookBaseUrl: string) =>
+  `${webhookBaseUrl.replace(/\/+$/, "")}/webhooks/jira`;
+
+/**
+ * Ids dos webhooks que casaram com a entrega (`matchedWebhookIds` do corpo), como texto, do jeito que ficam
+ * em `integrations.webhook_external_ids`. Campo ausente ou fora do formato: lista vazia.
+ */
+export function jiraMatchedWebhookIds(payload: unknown): string[] {
+  if (typeof payload !== "object" || payload === null) return [];
+  const ids = (payload as { matchedWebhookIds?: unknown }).matchedWebhookIds;
+  if (!Array.isArray(ids)) return [];
+  return ids
+    .filter((id): id is number => typeof id === "number" && Number.isInteger(id) && id >= 0)
+    .map(String);
+}
 
 const SKIPPED: JiraWebhookSyncResult = { action: "skipped", filter: null };
 
@@ -99,7 +115,7 @@ export async function syncJiraWebhook(
       }
     }
     const created = filter
-      ? await tracker.registerWebhook({ url: deps.webhookUrl(row.id), filter })
+      ? await tracker.registerWebhook({ url: deps.webhookUrl(), filter })
       : null;
     const saved = await deps.store.saveWebhook(tenantId, row.id, {
       webhookExternalIds: created?.ids ?? [],

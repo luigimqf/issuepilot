@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { ToastProvider, useToast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
 import { saveStatusMappingsAction } from "./actions";
+import { statusOptions } from "./status-options";
 
 // Textos da spec (specs/features/002-integracoes/spec.md › Textos da interface) e do mockup aprovado
 // (design/telas/mapeamento-de-status.html).
@@ -295,13 +296,7 @@ function MappingRow({
   const label = ISSUE_STATE_LABELS[row.state];
   const errorId = `erro-${row.state}`;
 
-  // O status salvo continua visível mesmo se o Jira não o listar (ou estiver fora).
-  const options = statuses
-    .filter((s): s is { id: string; name: string } => Boolean(s.id && s.name))
-    .map((s) => ({ id: s.id, name: s.name }));
-  if (row.externalStatus && !options.some((o) => o.id === row.externalStatus)) {
-    options.push({ id: row.externalStatus, name: row.externalStatusName ?? row.externalStatus });
-  }
+  const options = statusOptions(statuses, row);
 
   const addLabel = () => {
     const value = draft.trim();
@@ -363,7 +358,7 @@ function MappingRow({
           <option value="">Nenhum (só labels)</option>
           {options.map((o) => (
             <option key={o.id} value={o.id}>
-              {o.name}
+              {o.label}
             </option>
           ))}
         </select>

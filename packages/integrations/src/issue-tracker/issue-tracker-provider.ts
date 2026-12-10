@@ -14,6 +14,11 @@ export interface TrackerStatus {
   id: string;
   name: string;
   category: TrackerStatusCategory;
+  /**
+   * Projeto dono do status, quando ele pertence a um só projeto (no Jira, projetos gerenciados pela equipe
+   * têm status próprios, e o site pode ter mais de um com o mesmo nome). Ausente em status do site.
+   */
+  project?: { key: string; name: string };
 }
 
 export interface TrackerUser {

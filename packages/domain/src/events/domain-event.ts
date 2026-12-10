@@ -7,6 +7,7 @@ import type { KnowledgeEventType } from "../knowledge/events.js";
 import type { ProfileEventType, RepositoryProfileEventType } from "../profiles/profile.js";
 import type { ProjectEventType } from "../projects/project.js";
 import type { RuleEventType } from "../rules/events.js";
+import type { WorkflowEventType } from "../workflow/events.js";
 
 export type ActorType = "user" | "agent" | "system" | "webhook";
 
@@ -43,6 +44,7 @@ export interface NewDomainEvent {
     | RuleEventType
     | KnowledgeEventType
     | CliTokenEventType
+    | WorkflowEventType
     | (string & {});
   actorType: ActorType;
   /** `users.id`, nome do agente ou do provedor; nulo para o Platform Admin/sistema. */

@@ -28,8 +28,15 @@ export class GithubWebhookHandler implements WebhookHandler {
     return { valid: true, deliveryId, eventType: request.headers["x-github-event"] ?? "unknown" };
   }
 
-  /** A conversão em eventos de domínio chega nas features 009 e 014. */
-  toDomainEvents(_payload: unknown): WebhookEvent[] {
-    return [];
+  /**
+   * Feature 009: `installation` com a ação `deleted` (o app foi desinstalado). Os eventos de PR chegam na 014;
+   * o push é tratado direto pela API (feature 003).
+   */
+  toDomainEvents(payload: unknown, eventType?: string): WebhookEvent[] {
+    if (eventType !== "installation" || typeof payload !== "object" || payload === null) return [];
+    const { action, installation } = payload as { action?: unknown; installation?: unknown };
+    const id = (installation as { id?: unknown } | null | undefined)?.id;
+    if (action !== "deleted" || (typeof id !== "number" && typeof id !== "string")) return [];
+    return [{ type: "installation.deleted", externalId: String(id), data: {} }];
   }
 }

@@ -22,9 +22,11 @@ import {
   BullClaudeMdConsistencyQueue,
   BullKnowledgeIngestionQueue,
   BullRuleConsistencyQueue,
+  BullWorkflowQueue,
   type ClaudeMdConsistencyQueue,
   type KnowledgeIngestionQueue,
   type RuleConsistencyQueue,
+  type WorkflowQueue,
 } from "./queues.js";
 import {
   APP_CONFIG,
@@ -37,6 +39,7 @@ import {
   KNOWLEDGE_SERVICES,
   REDIS,
   RULE_CONSISTENCY_QUEUE,
+  WORKFLOW_QUEUE,
 } from "./tokens.js";
 
 /** Dependências substituíveis (testes injetam os fakes, o próprio DbClient e o Redis). */
@@ -51,6 +54,7 @@ export interface InfraOverrides {
   knowledge?: KnowledgeServices;
   knowledgeIngestionQueue?: KnowledgeIngestionQueue;
   claudeMdConsistencyQueue?: ClaudeMdConsistencyQueue;
+  workflowQueue?: WorkflowQueue;
 }
 
 class InfraLifecycle implements OnApplicationShutdown {
@@ -61,6 +65,7 @@ class InfraLifecycle implements OnApplicationShutdown {
     private readonly queue: RuleConsistencyQueue,
     private readonly knowledgeQueue: KnowledgeIngestionQueue,
     private readonly claudeMdQueue: ClaudeMdConsistencyQueue,
+    private readonly workflowQueue: WorkflowQueue,
   ) {}
 
   async onApplicationShutdown(): Promise<void> {
@@ -69,6 +74,7 @@ class InfraLifecycle implements OnApplicationShutdown {
       await this.knowledgeQueue.close();
     if (this.claudeMdQueue instanceof BullClaudeMdConsistencyQueue)
       await this.claudeMdQueue.close();
+    if (this.workflowQueue instanceof BullWorkflowQueue) await this.workflowQueue.close();
     if (this.owned.db) await this.db.close();
     if (this.owned.redis) this.redis.disconnect();
   }
@@ -161,6 +167,13 @@ export class InfraModule {
             ),
         },
         {
+          // Sincronização, comentários e webhooks (feature 009). Só conecta no primeiro enfileiramento.
+          provide: WORKFLOW_QUEUE,
+          inject: [APP_CONFIG, REDIS],
+          useFactory: (config: AppConfig, redis: Redis): WorkflowQueue =>
+            overrides.workflowQueue ?? BullWorkflowQueue.forRedis(redis, config.queuePrefix),
+        },
+        {
           provide: InfraLifecycle,
           inject: [
             DB_CLIENT,
@@ -168,6 +181,7 @@ export class InfraModule {
             RULE_CONSISTENCY_QUEUE,
             KNOWLEDGE_INGESTION_QUEUE,
             CLAUDE_MD_CONSISTENCY_QUEUE,
+            WORKFLOW_QUEUE,
           ],
           useFactory: (
             db: DbClient,
@@ -175,6 +189,7 @@ export class InfraModule {
             queue: RuleConsistencyQueue,
             knowledgeQueue: KnowledgeIngestionQueue,
             claudeMdQueue: ClaudeMdConsistencyQueue,
+            workflowQueue: WorkflowQueue,
           ) =>
             new InfraLifecycle(
               db,
@@ -183,6 +198,7 @@ export class InfraModule {
               queue,
               knowledgeQueue,
               claudeMdQueue,
+              workflowQueue,
             ),
         },
       ],
@@ -198,6 +214,7 @@ export class InfraModule {
         KNOWLEDGE_SERVICES,
         KNOWLEDGE_INGESTION_QUEUE,
         CLAUDE_MD_CONSISTENCY_QUEUE,
+        WORKFLOW_QUEUE,
       ],
     };
   }

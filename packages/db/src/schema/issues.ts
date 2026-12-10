@@ -1,0 +1,87 @@
+// Tarefas da pipeline (feature 009; a importação do issue tracker chega na 010).
+// Fonte: contracts/modelo-de-dados.md › Issue. `state` só muda pela máquina de estados de packages/domain,
+// na mesma transação do DomainEvent (`issuesRepo.applyTransition`).
+// RLS, grants, a FK de ai_usage_records e as funções SECURITY DEFINER ficam na parte manual de
+// migrations/0014_issues.sql.
+import { sql } from "drizzle-orm";
+import {
+  check,
+  foreignKey,
+  index,
+  integer,
+  pgTable,
+  text,
+  timestamp,
+  unique,
+  uuid,
+} from "drizzle-orm/pg-core";
+import { issueStateEnum } from "./events.js";
+import { projects, tenants, users } from "./identity.js";
+import { integrationProviderEnum } from "./integrations.js";
+import { issueTypeEnum } from "./issue-templates.js";
+
+export const issues = pgTable(
+  "issues",
+  {
+    id: uuid("id").primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    projectId: uuid("project_id").notNull(),
+    externalProvider: integrationProviderEnum("external_provider").notNull(),
+    externalId: text("external_id").notNull(),
+    /** Chave no tracker (ex. `PAG-42`), a mesma de `--id`. */
+    externalKey: text("external_key").notNull(),
+    externalUrl: text("external_url").notNull(),
+    title: text("title").notNull(),
+    issueType: issueTypeEnum("issue_type").notNull(),
+    priority: text("priority"),
+    assigneeUserId: uuid("assignee_user_id"),
+    state: issueStateEnum("state").notNull(),
+    stateChangedAt: timestamp("state_changed_at", { withTimezone: true }).notNull(),
+    dorMissingFields: text("dor_missing_fields")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    /** Estado antes de `spec_generating` (timeout de 2 h). */
+    previousState: issueStateEnum("previous_state"),
+    externalUpdatedAt: timestamp("external_updated_at", { withTimezone: true }),
+    branchName: text("branch_name"),
+    gateIteration: integer("gate_iteration").notNull().default(0),
+    /** `synced` / `pending` / `failed`. */
+    externalSyncStatus: text("external_sync_status").notNull().default("pending"),
+    /** Código da última falha de sincronização; nulo em `synced` e `pending`. */
+    externalSyncError: text("external_sync_error"),
+    lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique("issues_tenant_id_id_key").on(t.tenantId, t.id),
+    unique("issues_tenant_id_external_provider_external_id_key").on(
+      t.tenantId,
+      t.externalProvider,
+      t.externalId,
+    ),
+    unique("issues_tenant_id_external_key_key").on(t.tenantId, t.externalKey),
+    index("issues_tenant_id_assignee_user_id_state_idx").on(t.tenantId, t.assigneeUserId, t.state),
+    index("issues_state_state_changed_at_idx").on(t.state, t.stateChangedAt),
+    index("issues_failed_sync_idx")
+      .on(t.tenantId, t.projectId)
+      .where(sql`${t.externalSyncStatus} = 'failed'`),
+    foreignKey({
+      name: "issues_project_fk",
+      columns: [t.tenantId, t.projectId],
+      foreignColumns: [projects.tenantId, projects.id],
+    }),
+    foreignKey({
+      name: "issues_assignee_fk",
+      columns: [t.tenantId, t.assigneeUserId],
+      foreignColumns: [users.tenantId, users.id],
+    }),
+    check(
+      "issues_external_sync_status_check",
+      sql`${t.externalSyncStatus} in ('synced', 'pending', 'failed')`,
+    ),
+  ],
+);

@@ -33,6 +33,8 @@ function healthy(overrides: Partial<HealthSnapshot> = {}): HealthSnapshot {
       git: { status: "connected", missingScopes: [] },
     },
     statusMappingMissingStates: [],
+    staleMappedStatuses: [],
+    issueTrackerWebhookMissing: false,
     rules: { activeCount: 2, conflicts: [] },
     failedDocuments: 0,
     templates: { missingTypes: [], hasRequiredField: true },
@@ -219,6 +221,63 @@ describe("avisos", () => {
         "O mapeamento de status não cobre todos os estados da pipeline: Concluída, Escalada.",
       resolveUrl: "https://app.test/mapeamento-de-status",
     });
+  });
+
+  it("status mapeado que não existe mais no Jira: aviso que cita o primeiro status", () => {
+    expect(one(evaluateConfigHealth(healthy()), "integrations.status_sync")).toMatchObject({
+      status: "ok",
+      title: "Status do Jira em dia",
+      message: "Status do Jira em dia",
+      blocking: false,
+      nextStep: null,
+    });
+    const checks = evaluateConfigHealth(
+      healthy({ staleMappedStatuses: ["Aprovado", "Em homologação"] }),
+    );
+    expect(one(checks, "integrations.status_sync")).toMatchObject({
+      status: "warning",
+      blocking: false,
+      message: 'Mapeamento de status desatualizado: o status "Aprovado" não existe mais no Jira.',
+      nextStep: "Atualize o mapeamento em Mapeamento de status.",
+      resolveUrl: "https://app.test/mapeamento-de-status",
+    });
+    const keys = checks.map((c) => c.key);
+    expect(keys.indexOf("integrations.status_sync")).toBe(
+      keys.indexOf("integrations.status_mapping") + 1,
+    );
+  });
+
+  it("Jira conectado sem webhook registrado: aviso logo depois das permissões", () => {
+    expect(
+      one(evaluateConfigHealth(healthy()), "integrations.issue_tracker_webhook"),
+    ).toMatchObject({
+      status: "ok",
+      title: "Avisos do Jira",
+      message: "Avisos do Jira",
+      blocking: false,
+      nextStep: null,
+    });
+    const checks = evaluateConfigHealth(healthy({ issueTrackerWebhookMissing: true }));
+    expect(one(checks, "integrations.issue_tracker_webhook")).toMatchObject({
+      status: "warning",
+      blocking: false,
+      message: "O Jira não está avisando sobre as mudanças nas tarefas.",
+      nextStep:
+        "Salve de novo a chave do Jira de um projeto em Projetos. Se o aviso continuar, reconecte o Jira em Integrações.",
+      resolveUrl: "https://app.test/projetos",
+    });
+    const keys = checks.map((c) => c.key);
+    expect(keys.indexOf("integrations.issue_tracker_webhook")).toBe(
+      keys.indexOf("integrations.git_scopes") + 1,
+    );
+    // Sem o Jira conectado, o item não aparece (como credenciais e permissões).
+    const disconnected = evaluateConfigHealth(
+      healthy({
+        issueTrackerWebhookMissing: true,
+        integrations: { issueTracker: null, git: { status: "connected", missingScopes: [] } },
+      }),
+    );
+    expect(byKey(disconnected, "integrations.issue_tracker_webhook")).toEqual([]);
   });
 
   it("CLAUDE.md em conflito com regra: um item por achado, citando regra e versão", () => {

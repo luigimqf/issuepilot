@@ -138,6 +138,38 @@ export class IntegrationAdminService {
     });
   }
 
+  /**
+   * O GitHub App foi desinstalado direto no GitHub (webhook `installation` com a ação `deleted`; feature
+   * 009): a integração fica desconectada, como no desconectar do console, sem chamar o GitHub (o app já não
+   * existe lá). Devolve `false` se a integração não existe ou já estava desconectada.
+   */
+  async disconnectByWebhook(tenantId: string, integrationId: string): Promise<boolean> {
+    return this.db.withTenant(tenantId, async (tx) => {
+      const row = await integrationsRepo.lockIntegration(tx, integrationId);
+      if (!row || row.provider !== "github" || row.status === "disconnected") return false;
+      await integrationsRepo.updateIntegration(tx, row.id, {
+        status: "disconnected",
+        encryptedCredentials: null,
+        webhookExternalIds: [],
+        webhookJql: null,
+        webhookExpiresAt: null,
+      });
+      await appendEvent(tx, {
+        tenantId,
+        eventType: "integration.disconnected",
+        actorType: "webhook",
+        actorId: "github",
+        payload: {
+          integrationId: row.id,
+          provider: row.provider,
+          externalAccount: row.externalAccount,
+          reason: "installation_deleted",
+        },
+      });
+      return true;
+    });
+  }
+
   private async markDisconnected(auth: UserAuth, row: IntegrationRow): Promise<void> {
     await this.db.withTenant(auth.tenantId, async (tx) => {
       await integrationsRepo.updateIntegration(tx, row.id, {

@@ -37,7 +37,9 @@ export const HEALTH_CHECK_ORDER = [
   "integrations.git_credentials",
   "integrations.issue_tracker_scopes",
   "integrations.git_scopes",
+  "integrations.issue_tracker_webhook",
   "integrations.status_mapping",
+  "integrations.status_sync",
   "claude_md.present",
   "claude_md.sections",
   "claude_md.rule_conflicts",
@@ -162,11 +164,31 @@ export const HEALTH_CHECK_CATALOG: readonly HealthCheckDefinition[] = [
     resolve: "integrations",
   },
   {
+    // Jira conectado e projeto com chave, mas sem webhook registrado (o registro falhou ou o Jira recusou):
+    // mudanças feitas direto no Jira não chegam.
+    key: "integrations.issue_tracker_webhook",
+    group: "integrations",
+    title: "Avisos do Jira",
+    blocking: false,
+    nextStep:
+      "Salve de novo a chave do Jira de um projeto em Projetos. Se o aviso continuar, reconecte o Jira em Integrações.",
+    resolve: "projects",
+  },
+  {
     key: "integrations.status_mapping",
     group: "integrations",
     title: "Mapeamento de status",
     blocking: false,
     nextStep: "Complete o mapeamento em Mapeamento de status.",
+    resolve: "status_mappings",
+  },
+  {
+    // Feature 009: status mapeado que o Jira não tem mais (a sincronização de alguma tarefa falhou por isso).
+    key: "integrations.status_sync",
+    group: "integrations",
+    title: "Status do Jira em dia",
+    blocking: false,
+    nextStep: "Atualize o mapeamento em Mapeamento de status.",
     resolve: "status_mappings",
   },
   {

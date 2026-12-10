@@ -61,6 +61,7 @@ Funcionalidade: Isolamento multi-tenant
       | knowledge_document_versions |
       | knowledge_chunks |
       | cli_tokens       |
+      | issues           |
       | domain_events    |
 
   Cenário: Evento de auditoria é imutável

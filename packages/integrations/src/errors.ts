@@ -14,6 +14,11 @@ export const INTEGRATION_ERROR_CODES = [
   "rate_limited",
   /** Fornecedor fora do ar, timeout ou erro 5xx. */
   "unavailable",
+  /**
+   * O Jira recusou o webhook porque a mesma conta já tem um registrado com outra URL (o Jira aceita uma URL
+   * por conta e app): outro tenant, ou uma conexão antiga, conectou o mesmo site com a mesma conta.
+   */
+  "webhook_url_conflict",
   /** Resposta em formato inesperado. */
   "invalid_response",
 ] as const;

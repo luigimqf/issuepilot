@@ -235,13 +235,82 @@ describe("POST /webhooks/github", () => {
       "branch apagado (after zerado)",
       (s: Setup) => ({ payload: pushPayload(s, { after: "0".repeat(40) }), event: "push" }),
     ],
-  ])("%s → 200 sem gravar nada", async (_name, build) => {
+  ])("%s → 200, nada é processado", async (name, build) => {
     const s = await setup();
     const { payload, event } = build(s);
     const res = await deliver(payload, { event });
     expect(res.status).toBe(200);
-    expect(await delivery(s, res.deliveryId)).toBeNull();
+    // Feature 009: entrega não tratada de instalação conhecida fica gravada como `ignored`; sem
+    // integração ativa não há tenant onde gravar.
+    const row = await delivery(s, res.deliveryId);
+    if (name === "instalação desconhecida") expect(row).toBeNull();
+    else expect(row).toMatchObject({ status: "ignored", eventType: event });
     expect((await repoState(s)).claudeMd.status).toBe("missing");
+    // A reentrega de uma entrega ignorada continua ignorada, sem linha nova.
+    expect((await deliver(payload, { event, deliveryId: res.deliveryId })).status).toBe(200);
+  });
+
+  describe("ciclo de vida da instalação (feature 009)", () => {
+    const integrationOf = async (s: Setup) => {
+      const res = await call<{ data: Array<{ provider: string; status: string }> }>(
+        t.baseUrl,
+        "GET",
+        "/integrations",
+        { token: s.tenant.users.admin!.token },
+      );
+      return res.body.data.find((i) => i.provider === "github");
+    };
+
+    it("installation deleted → 202: integração desconectada, evento de ator webhook", async () => {
+      const s = await setup();
+      const payload = { action: "deleted", installation: { id: Number(s.installationId) } };
+      const res = await deliver(payload, { event: "installation" });
+      expect(res.status).toBe(202);
+      expect(await delivery(s, res.deliveryId)).toMatchObject({
+        status: "processed",
+        eventType: "installation",
+      });
+      expect((await integrationOf(s))?.status).toBe("disconnected");
+      const events = await eventsOf(t.db, s.tenant.id, "integration.disconnected");
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        actorType: "webhook",
+        actorId: "github",
+        payload: { provider: "github", reason: "installation_deleted" },
+      });
+      // Depois de desconectada, a instalação não roteia mais para o tenant: nada é gravado.
+      const again = await deliver(payload, { event: "installation" });
+      expect(again.status).toBe(200);
+      expect(await delivery(s, again.deliveryId)).toBeNull();
+      expect(await eventsOf(t.db, s.tenant.id, "integration.disconnected")).toHaveLength(1);
+    });
+
+    it.each([
+      ["installation", { action: "suspend" }],
+      ["installation", { action: "new_permissions_accepted" }],
+      ["installation_repositories", { action: "removed" }],
+      ["installation_repositories", { action: "deleted" }],
+    ])("%s %o → 200, gravada como ignored, integração intacta", async (event, extra) => {
+      const s = await setup();
+      const res = await deliver(
+        { ...extra, installation: { id: Number(s.installationId) } },
+        { event },
+      );
+      expect(res.status).toBe(200);
+      expect(await delivery(s, res.deliveryId)).toMatchObject({ status: "ignored" });
+      expect((await integrationOf(s))?.status).toBe("connected");
+      expect(await eventsOf(t.db, s.tenant.id, "integration.disconnected")).toEqual([]);
+    });
+
+    it("installation deleted com assinatura errada → 401, integração intacta", async () => {
+      const s = await setup();
+      const res = await deliver(
+        { action: "deleted", installation: { id: Number(s.installationId) } },
+        { event: "installation", secret: "errado" },
+      );
+      expect(res.status).toBe(401);
+      expect((await integrationOf(s))?.status).toBe("connected");
+    });
   });
 
   it("GitHub fora → entrega failed, status igual", async () => {
