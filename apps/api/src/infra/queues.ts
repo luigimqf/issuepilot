@@ -4,11 +4,16 @@
 // agendada do worker cobre o job que não entrou.
 import { Logger } from "@nestjs/common";
 import {
+  ASSIGNED_INTAKE_JOB,
+  ASSIGNED_INTAKE_JOB_OPTIONS,
+  assignedIntakeDeduplicationId,
   CLAUDE_MD_CONSISTENCY_CHECK_JOB,
   CLAUDE_MD_CONSISTENCY_JOB_OPTIONS,
   claudeMdConsistencyJobId,
   ISSUE_COMMENT_JOB,
   ISSUE_COMMENT_JOB_OPTIONS,
+  ISSUE_INTAKE_JOB,
+  ISSUE_INTAKE_JOB_OPTIONS,
   ISSUE_SYNC_JOB,
   ISSUE_SYNC_JOB_OPTIONS,
   issueCommentJobId,
@@ -25,14 +30,18 @@ import {
   WEBHOOK_EVENTS_JOB_OPTIONS,
   webhookEventsJobId,
   WORKFLOW_QUEUE,
+  type AssignedIntakeJobData,
+  type AssignedIntakeJobResult,
   type ClaudeMdRepositoryJobData,
   type IssueCommentJobData,
+  type IssueIntakeJobData,
+  type IssueIntakeJobResult,
   type IssueSyncJobData,
   type KnowledgeIngestJobData,
   type RuleConsistencyJobData,
   type WebhookEventsJobData,
 } from "@issue-pilot/domain";
-import { Queue, type JobsOptions } from "bullmq";
+import { Queue, QueueEvents, type JobsOptions } from "bullmq";
 import type { Redis } from "ioredis";
 import { describeForLog } from "../common/errors/error.filter.js";
 
@@ -70,7 +79,79 @@ export interface WorkflowQueue {
    * fila). Nunca rejeita: devolve `false` e loga, sem o texto, se não conseguiu retirar.
    */
   cancelComment(job: IssueCommentJobData): Promise<boolean>;
+  /**
+   * Entrada na pipeline (feature 010, ADR-0013): pede ao worker que releia uma tarefa no issue tracker e
+   * valide a Definition of Ready, e espera o resultado por um prazo curto. Nunca rejeita: fila fora, job que
+   * falhou ou prazo estourado viram `timeout`.
+   */
+  runIssueIntake(job: IssueIntakeJobData): Promise<IntakeRun<IssueIntakeJobResult>>;
+  /** O mesmo para as tarefas atribuídas a um usuário (`GET /issues?assignee=me`). */
+  runAssignedIntake(job: AssignedIntakeJobData): Promise<IntakeRun<AssignedIntakeJobResult>>;
 }
+
+/** Resultado do job, ou `timeout` quando ele não chegou a tempo. */
+export type IntakeRun<T> = T | { status: "timeout" };
+
+/** Prazo padrão da espera pela entrada na pipeline (`ISSUE_INTAKE_WAIT_MS`). */
+export const ISSUE_INTAKE_DEFAULT_WAIT_MS = 8_000;
+
+/** Enfileira um job e espera o valor que o worker devolveu (os testes passam um simulado). */
+export interface JobRunner {
+  /** Rejeita se o job falhar, se a fila não aceitar ou se passar de `waitMs`. */
+  run(name: string, data: unknown, opts: JobsOptions, waitMs: number): Promise<unknown>;
+  close?(): Promise<void>;
+}
+
+/**
+ * `JobRunner` do BullMQ: a fila e o `QueueEvents` só nascem no primeiro pedido. O `QueueEvents` fica
+ * bloqueado lendo o Redis, e o BullMQ recusa para isso uma conexão com `maxRetriesPerRequest` (a da API tem,
+ * para a requisição do usuário não ficar presa): ele ganha uma conexão própria, com as mesmas opções da API
+ * e sem esse limite.
+ */
+class BullJobRunner implements JobRunner {
+  private queue: Queue | null = null;
+  private events: QueueEvents | null = null;
+  private eventsRedis: Redis | null = null;
+
+  constructor(
+    private readonly redis: Redis,
+    private readonly prefix: string,
+  ) {}
+
+  async run(name: string, data: unknown, opts: JobsOptions, waitMs: number): Promise<unknown> {
+    try {
+      this.queue ??= new Queue(WORKFLOW_QUEUE, { connection: this.redis, prefix: this.prefix });
+      if (!this.events) {
+        this.eventsRedis = this.redis.duplicate({ maxRetriesPerRequest: null });
+        this.events = new QueueEvents(WORKFLOW_QUEUE, {
+          connection: this.eventsRedis,
+          prefix: this.prefix,
+        });
+      }
+      // Sem isto, o job poderia terminar antes de o `QueueEvents` começar a ouvir.
+      await this.events.waitUntilReady();
+      const job = await this.queue.add(name, data, opts);
+      return await job.waitUntilFinished(this.events, waitMs);
+    } catch (error) {
+      // A conexão do BullMQ não se recupera de uma inicialização que falhou: sem Redis, recria no próximo
+      // pedido. (Prazo estourado com o Redis no ar não é motivo para recriar.)
+      if (this.redis.status !== "ready") await this.close();
+      throw error;
+    }
+  }
+
+  async close(): Promise<void> {
+    const [queue, events, eventsRedis] = [this.queue, this.events, this.eventsRedis];
+    this.queue = null;
+    this.events = null;
+    this.eventsRedis = null;
+    await Promise.allSettled([queue?.close(), events?.close()]);
+    eventsRedis?.disconnect();
+  }
+}
+
+const ISSUE_INTAKE_STATUSES = ["ok", "not_found", "tracker_unavailable"] as const;
+const ASSIGNED_INTAKE_STATUSES = ["ok", "account_not_linked", "tracker_unavailable"] as const;
 
 /** O que a implementação usa da fila do BullMQ (os testes passam uma simulada). */
 export interface JobQueue<T = RuleConsistencyJobData> {
@@ -326,13 +407,35 @@ export class BullClaudeMdConsistencyQueue implements ClaudeMdConsistencyQueue {
   }
 }
 
+export interface WorkflowQueueOptions {
+  /** Espera máxima ao enfileirar (sincronização, comentário, webhook). */
+  timeoutMs?: number;
+  /** Espera máxima pelo resultado da entrada na pipeline (`ISSUE_INTAKE_WAIT_MS`). */
+  intakeWaitMs?: number;
+  /** Quem enfileira e espera a entrada; sem ele, toda entrada devolve `timeout`. */
+  runner?: () => JobRunner;
+}
+
 export class BullWorkflowQueue implements WorkflowQueue {
   private readonly sync: BullEnqueuer<IssueSyncJobData>;
   private readonly comments: BullEnqueuer<IssueCommentJobData>;
   private readonly webhooks: BullEnqueuer<WebhookEventsJobData>;
+  private readonly logger = new Logger("WorkflowQueue");
+  private readonly intakeWaitMs: number;
+  private readonly createRunner: (() => JobRunner) | null;
+  private runner: JobRunner | null = null;
 
-  constructor(createQueue: () => JobQueue<unknown>, timeoutMs: number = ENQUEUE_TIMEOUT_MS) {
-    const logger = new Logger("WorkflowQueue");
+  constructor(
+    createQueue: () => JobQueue<unknown>,
+    /** Um número é a espera máxima ao enfileirar (`timeoutMs`). */
+    optionsOrTimeout: WorkflowQueueOptions | number = {},
+  ) {
+    const options =
+      typeof optionsOrTimeout === "number" ? { timeoutMs: optionsOrTimeout } : optionsOrTimeout;
+    const logger = this.logger;
+    const timeoutMs = options.timeoutMs ?? ENQUEUE_TIMEOUT_MS;
+    this.intakeWaitMs = options.intakeWaitMs ?? ISSUE_INTAKE_DEFAULT_WAIT_MS;
+    this.createRunner = options.runner ?? null;
     this.sync = new BullEnqueuer<IssueSyncJobData>(
       logger,
       {
@@ -378,8 +481,65 @@ export class BullWorkflowQueue implements WorkflowQueue {
   }
 
   /** Fila `workflow` no Redis da API, com o prefixo do ambiente (`QUEUE_PREFIX`), o mesmo do worker. */
-  static forRedis(redis: Redis, prefix: string): BullWorkflowQueue {
-    return new BullWorkflowQueue(() => new Queue(WORKFLOW_QUEUE, { connection: redis, prefix }));
+  static forRedis(redis: Redis, prefix: string, intakeWaitMs?: number): BullWorkflowQueue {
+    return new BullWorkflowQueue(() => new Queue(WORKFLOW_QUEUE, { connection: redis, prefix }), {
+      intakeWaitMs,
+      runner: () => new BullJobRunner(redis, prefix),
+    });
+  }
+
+  runIssueIntake(job: IssueIntakeJobData): Promise<IntakeRun<IssueIntakeJobResult>> {
+    return this.runIntake(
+      ISSUE_INTAKE_JOB,
+      job,
+      ISSUE_INTAKE_JOB_OPTIONS,
+      ISSUE_INTAKE_STATUSES,
+      `a entrada da tarefa ${job.issueKey}`,
+    );
+  }
+
+  runAssignedIntake(job: AssignedIntakeJobData): Promise<IntakeRun<AssignedIntakeJobResult>> {
+    return this.runIntake(
+      ASSIGNED_INTAKE_JOB,
+      job,
+      // Um job por usuário enquanto ele espera ou roda: o pedido seguinte espera o mesmo job.
+      { ...ASSIGNED_INTAKE_JOB_OPTIONS, deduplication: { id: assignedIntakeDeduplicationId(job) } },
+      ASSIGNED_INTAKE_STATUSES,
+      `a importação das tarefas do usuário ${job.userId}`,
+    );
+  }
+
+  /** Enfileira, espera o worker e confere o formato da resposta. Qualquer falha vira `timeout`. */
+  private async runIntake<S extends string>(
+    name: string,
+    data: unknown,
+    options: JobsOptions,
+    statuses: readonly S[],
+    what: string,
+  ): Promise<{ status: S } | { status: "timeout" }> {
+    if (!this.createRunner) return { status: "timeout" };
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      this.runner ??= this.createRunner();
+      // O prazo cobre o enfileiramento e a espera: a requisição do usuário nunca fica presa à fila.
+      const result = await Promise.race([
+        this.runner.run(name, data, { ...options }, this.intakeWaitMs),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new EnqueueTimeoutError()), this.intakeWaitMs);
+        }),
+      ]);
+      const status = (result as { status?: unknown } | null)?.status;
+      if (typeof status === "string" && (statuses as readonly string[]).includes(status)) {
+        return { status: status as S };
+      }
+      this.logger.error(`Resposta fora do formato para ${what}.`);
+    } catch (error) {
+      // Só o tipo do erro: a mensagem do cliente Redis pode trazer a URL com a senha.
+      this.logger.error(`Não foi possível concluir ${what}: ${describeForLog(error)}`);
+    } finally {
+      clearTimeout(timer);
+    }
+    return { status: "timeout" };
   }
 
   enqueueSync(job: IssueSyncJobData): Promise<void> {
@@ -399,6 +559,11 @@ export class BullWorkflowQueue implements WorkflowQueue {
   }
 
   async close(): Promise<void> {
-    await Promise.all([this.sync.close(), this.comments.close(), this.webhooks.close()]);
+    await Promise.all([
+      this.sync.close(),
+      this.comments.close(),
+      this.webhooks.close(),
+      this.runner?.close?.(),
+    ]);
   }
 }

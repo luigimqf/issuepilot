@@ -34,6 +34,7 @@ const ISSUE_FIELDS = [
   "assignee",
   "project",
   "issuetype",
+  "priority",
   "updated",
 ];
 const SEARCH_PAGE_SIZE = 100;
@@ -67,6 +68,7 @@ interface JiraIssue {
     assignee?: JiraUser | null;
     project?: { key?: string };
     issuetype?: { name?: string };
+    priority?: { name?: string } | null;
     updated?: string;
   };
 }
@@ -95,7 +97,7 @@ const toUser = (user: JiraUser | null | undefined): TrackerUser | null =>
       }
     : null;
 
-function toIssue(issue: JiraIssue): TrackerIssue {
+function toIssue(issue: JiraIssue, siteUrl: string): TrackerIssue {
   const fields = issue.fields;
   if (!issue.id || !issue.key || !fields?.status?.id || !fields.project?.key) {
     throw new IntegrationError("invalid_response", "Jira devolveu uma tarefa incompleta.");
@@ -109,6 +111,8 @@ function toIssue(issue: JiraIssue): TrackerIssue {
     description: adfToText(fields.description),
     status: { id: fields.status.id, name: fields.status.name ?? fields.status.id },
     labels: fields.labels ?? [],
+    priority: fields.priority?.name ?? null,
+    url: `${siteUrl}/browse/${issue.key}`,
     assignee: toUser(fields.assignee),
     updatedAt: new Date(fields.updated ?? 0),
   };
@@ -122,6 +126,8 @@ export class JiraIssueTracker implements IssueTrackerProvider {
   private readonly http: HttpClient;
   private readonly base: string;
   private readonly now: () => Date;
+  /** Endereço do site no navegador, sem a barra final. */
+  private readonly siteUrl: string;
 
   constructor(
     private readonly connection: IssueTrackerConnection,
@@ -130,6 +136,7 @@ export class JiraIssueTracker implements IssueTrackerProvider {
     this.http = new HttpClient("Jira", options);
     this.base = `${ATLASSIAN_API_URL}/ex/jira/${encodeURIComponent(connection.siteId)}/rest/api/3`;
     this.now = options.now ?? (() => new Date());
+    this.siteUrl = (connection.siteUrl ?? "").replace(/\/+$/, "");
   }
 
   private call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -210,6 +217,7 @@ export class JiraIssueTracker implements IssueTrackerProvider {
     user: { accountId: string },
     filters: IssueFilters = {},
   ): Promise<TrackerIssue[]> {
+    const siteUrl = this.requireSiteUrl();
     const jql = assignedIssuesJql(user.accountId, filters);
     const issues: TrackerIssue[] = [];
     let nextPageToken: string | undefined;
@@ -219,16 +227,26 @@ export class JiraIssueTracker implements IssueTrackerProvider {
         "/search/jql",
         { jql, fields: ISSUE_FIELDS, maxResults: SEARCH_PAGE_SIZE, nextPageToken },
       );
-      issues.push(...(page.issues ?? []).map(toIssue));
+      issues.push(...(page.issues ?? []).map((issue) => toIssue(issue, siteUrl)));
       nextPageToken = page.nextPageToken;
     } while (nextPageToken && issues.length < SEARCH_MAX_RESULTS);
     return issues.slice(0, SEARCH_MAX_RESULTS);
   }
 
   async getIssue(key: string): Promise<TrackerIssue> {
+    const siteUrl = this.requireSiteUrl();
     return toIssue(
       await this.call<JiraIssue>("GET", this.issuePath(key, `?fields=${ISSUE_FIELDS.join(",")}`)),
+      siteUrl,
     );
+  }
+
+  /** Endereço do site para montar `TrackerIssue.url`; sem ele, erro de programação (nunca endereço relativo). */
+  private requireSiteUrl(): string {
+    if (!this.siteUrl) {
+      throw new Error("JiraIssueTracker: siteUrl é obrigatório para ler tarefas.");
+    }
+    return this.siteUrl;
   }
 
   async addComment(key: string, body: string): Promise<{ id: string }> {

@@ -171,7 +171,8 @@ export class InfraModule {
           provide: WORKFLOW_QUEUE,
           inject: [APP_CONFIG, REDIS],
           useFactory: (config: AppConfig, redis: Redis): WorkflowQueue =>
-            overrides.workflowQueue ?? BullWorkflowQueue.forRedis(redis, config.queuePrefix),
+            overrides.workflowQueue ??
+            BullWorkflowQueue.forRedis(redis, config.queuePrefix, config.issueIntakeWaitMs),
         },
         {
           provide: InfraLifecycle,

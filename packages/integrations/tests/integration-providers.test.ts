@@ -34,6 +34,8 @@ const issue = (overrides: Partial<TrackerIssue> = {}): TrackerIssue => ({
   description: "## Critérios de aceite\nPaga.",
   status: { id: "10000", name: "A fazer" },
   labels: ["issue-pilot"],
+  priority: null,
+  url: "https://acme.atlassian.net/browse/PAG-1",
   assignee: { accountId: "acc-1", displayName: "Dev", email: null },
   updatedAt: new Date("2026-12-01T00:00:00Z"),
   ...overrides,
@@ -399,6 +401,17 @@ describe("missingMarkdownSections", () => {
   });
 
   // Feature 004: a ajuda e o exemplo do "Copiar modelo" vão como comentário e não contam como conteúdo.
+  it("título sem diferenciar acentos: quem digita o título à mão não precisa acertar a acentuação (feature 010)", () => {
+    const description = "## Criterios de aceite\nPaga.\n\n## REGRAS DE NEGÓCIO\nSó Pix.";
+    expect(
+      missingMarkdownSections(description, [
+        "Critérios de aceite",
+        "Regras de negocio",
+        "Contexto",
+      ]),
+    ).toEqual(["Contexto"]);
+  });
+
   it("seção só com comentário conta como ausente (numa linha e em várias)", () => {
     const text = [
       "## Passos para reproduzir",

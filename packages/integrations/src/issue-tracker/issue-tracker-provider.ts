@@ -6,6 +6,12 @@ export interface IssueTrackerConnection {
   /** Id do site no fornecedor (Jira: `cloudId`). */
   siteId: string;
   accessToken: string;
+  /**
+   * Endereço do site para quem usa o navegador (Jira: `https://acme.atlassian.net`); monta `TrackerIssue.url`.
+   * Obrigatório para ler tarefas (`getIssue`, `listAssignedIssues`): sem ele, o adapter recusa em vez de
+   * devolver um endereço relativo. Quem só mexe em webhooks ou status pode omitir.
+   */
+  siteUrl?: string;
 }
 
 export type TrackerStatusCategory = "todo" | "in_progress" | "done" | "unknown";
@@ -37,6 +43,10 @@ export interface TrackerIssue {
   description: string;
   status: { id: string; name: string };
   labels: string[];
+  /** Nome da prioridade no fornecedor; nulo quando a tarefa não tem. */
+  priority: string | null;
+  /** Endereço da tarefa no navegador. */
+  url: string;
   assignee: TrackerUser | null;
   updatedAt: Date;
 }

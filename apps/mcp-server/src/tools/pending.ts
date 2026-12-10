@@ -1,6 +1,7 @@
-// Ferramentas das próximas features (010 a 014): registradas com a verificação comum (login, tenant ativo,
+// Ferramentas das próximas features (011 a 014): registradas com a verificação comum (login, tenant ativo,
 // permissão); a implementação de cada uma chega com a feature que a usa. `transition_issue` e
-// `add_issue_comment` saíram daqui na feature 009 (tools/workflow.ts).
+// `add_issue_comment` saíram daqui na feature 009 (tools/workflow.ts) e `list_issues`, na 010
+// (tools/issues.ts).
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { MESSAGES, type ToolKind } from "../messages.js";
@@ -18,12 +19,6 @@ const PENDING_TOOLS: ReadonlyArray<{
   feature: string;
   description: string;
 }> = [
-  {
-    name: "list_issues",
-    kind: "read",
-    feature: "010",
-    description: "Lista as tarefas da pipeline acessíveis ao dev.",
-  },
   {
     name: "get_issue_context",
     kind: "read",

@@ -4,7 +4,7 @@
 import { expect, type Page } from "@playwright/test";
 import { appUrl } from "../../e2e/urls.js";
 import { CliSession } from "../../support/mcp-client.js";
-import { Given, pending, PLATFORM_TOKEN, Then, When, type Person, type World } from "./fixtures.js";
+import { Given, PLATFORM_TOKEN, Then, When, type Person, type World } from "./fixtures.js";
 
 const USER_CODE = /[A-Z0-9]{4}-[A-Z0-9]{4}/;
 const PENDING_TEXT = "Aguardando a confirmação no console.";
@@ -99,8 +99,18 @@ When(/^rodo "(\/issue-pilot:[^"]*)"$/, async ({ world }, command: string) => {
     // Feature 008: o dev já fez login antes de rodar o doc.
     if (!world.data.cliToken) await loggedInToken(world);
     await run(world, "get_config_health");
-  } else if (command === "/issue-pilot:list") {
-    await run(world, "list_issues");
+  } else if (/^\/issue-pilot:(list|show|status)( |$)/.test(command)) {
+    // Feature 010: `--status a,b` e `--type a,b` viram listas, como o comando faz. O login é do cenário
+    // ("que estou logado no CLI"): sem ele, vale o texto de quem não está conectado.
+    const flag = (name: string) => command.match(new RegExp(`--${name} (\\S+)`))?.[1];
+    if (command.startsWith("/issue-pilot:list")) {
+      const status = flag("status")?.split(",");
+      const type = flag("type")?.split(",");
+      await run(world, "list_issues", { ...(status ? { status } : {}), ...(type ? { type } : {}) });
+    } else {
+      const tool = command.startsWith("/issue-pilot:show") ? "get_issue" : "get_issue_status";
+      await run(world, tool, { issueKey: flag("id") });
+    }
   } else if (command.startsWith("/issue-pilot:spec")) {
     const issueKey = command.match(/--id (\S+)/)?.[1] ?? "PAG-42";
     await run(world, "save_spec", { issueKey, markdown: "# Spec" });
@@ -249,8 +259,31 @@ Given("um token de {string}", async ({ world }, tenantName: string) => {
   await loggedInToken(world);
 });
 
-When("a ferramenta {string} é chamada", pending("feature 010", 1));
-Then("só tarefas de {string} são retornadas", pending("feature 010", 1));
+// Uma tarefa atribuída ao dev em cada tenant, gravada direto no banco (a importação é testada em RF-015/016).
+When("a ferramenta {string} é chamada", async ({ world }, tool: string) => {
+  const mine = world.meTenant!;
+  const other = await world.createTenant("Globex");
+  const stranger = await world.addPerson(other, "gil", "developer");
+  for (const [tenant, key, assignee] of [
+    [mine, "PAG-42", world.me!],
+    [other, "GLX-7", stranger],
+  ] as const) {
+    const project = await world.call<{ id: string }>("POST", "/projects", {
+      token: tenant.people.admin!.token,
+      body: { name: "Pagamentos" },
+    });
+    expect(project.status, JSON.stringify(project.body)).toBe(201);
+    await world.seedIssue(tenant, project.body.id, key, "ready", { assigneeUserId: assignee.id });
+  }
+  await run(world, tool);
+});
+
+Then("só tarefas de {string} são retornadas", async ({ world }, tenantName: string) => {
+  expect(world.meTenant!.name).toBe(tenantName);
+  const output = world.data.cliOutput as string;
+  expect(output).toContain("PAG-42");
+  expect(output).not.toContain("GLX-7");
+});
 
 Given("uma regra e um documento indexado em {string}", async ({ world }, tenantName: string) => {
   const mine = world.meTenant!;

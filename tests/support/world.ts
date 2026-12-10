@@ -1,7 +1,7 @@
 // Helpers compartilhados pelo aceite (playwright-bdd) e pelo e2e: tenants e pessoas são criados pelos
 // fluxos reais — POST /platform/tenants → convite → primeiro login (sessão do adapter fake de identidade).
 // Só projetos (API na feature 003) são semeados no banco.
-import { createHmac, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { APIRequestContext, Page } from "@playwright/test";
@@ -11,13 +11,18 @@ import type { RoleKey } from "@issue-pilot/domain";
 import {
   encodeFakeSessionToken,
   FAKE_JIRA_CLIENT_ID,
+  FAKE_JIRA_SITE,
   FAKE_WEBHOOK_SECRETS,
+  FakeJiraSharedStore,
   fakeOrganizationId,
+  type FakeJiraComment,
+  type TrackerIssue,
 } from "@issue-pilot/integrations";
 import { Queue } from "bullmq";
 import { Redis } from "ioredis";
 import type postgres from "postgres";
 import { apiUrl, appUrl } from "../e2e/urls.js";
+import { E2E_FAKE_JIRA_DIR } from "./e2e-storage.js";
 
 export const PLATFORM_TOKEN = process.env.PLATFORM_ADMIN_TOKEN ?? "e2e-only-platform-token";
 /** Cookie que o console lê no modo IDENTITY_PROVIDER=fake (no lugar da sessão do AuthKit). */
@@ -69,6 +74,8 @@ export interface TenantFixture {
   orgId: string;
   projects: Record<string, string>;
   people: Record<string, Person>;
+  /** Espaço das tarefas deste tenant no fake do Jira (`World.connectJira`, feature 010). */
+  jiraSpace?: string;
 }
 
 /**
@@ -309,10 +316,11 @@ export class World {
         throw new Error(`${what} falhou (${result.status}): ${JSON.stringify(result.body)}`);
       }
     };
-    for (const provider of ["jira", "github"] as const) {
-      const { resultado } = await this.connectIntegration(tenant, provider);
-      if (resultado !== "conectado") throw new Error(`Conexão ${provider}: ${resultado}`);
-    }
+    // O Jira é conectado com um espaço próprio no fake: as tarefas deste tenant ficam separadas das dos
+    // outros cenários, que usam as mesmas chaves (PAG-42) no mesmo site.
+    await this.connectJira(tenant);
+    const { resultado } = await this.connectIntegration(tenant, "github");
+    if (resultado !== "conectado") throw new Error(`Conexão github: ${resultado}`);
     const name = options.project ?? "Pagamentos";
     const created = await this.call<{ id: string }>("POST", "/projects", {
       token: admin,
@@ -607,6 +615,8 @@ export class World {
       minutesInState?: number;
       /** Resultado da sincronização com o Jira (padrão: `synced`). */
       sync?: { status: "pending" | "failed"; error?: string };
+      /** Responsável (feature 010); sem ele, a tarefa não tem responsável. */
+      assigneeUserId?: string;
     } = {},
   ): Promise<string> {
     const id = randomUUID();
@@ -614,11 +624,12 @@ export class World {
     await this.asTenant(tenant.id, async (tx) => {
       await tx`insert into issues (id, tenant_id, project_id, external_provider, external_id, external_key,
           external_url, title, issue_type, state, state_changed_at, previous_state, external_sync_status,
-          external_sync_error)
+          external_sync_error, assignee_user_id)
         values (${id}, ${tenant.id}, ${projectId}, 'jira', ${id}, ${key},
           ${`https://acme.atlassian.net/browse/${key}`}, ${`Tarefa ${key}`}, 'feature', ${state}::issue_state,
           now() - make_interval(mins => ${minutes}), ${options.previousState ?? null}::issue_state,
-          ${options.sync?.status ?? "synced"}, ${options.sync?.error ?? null})`;
+          ${options.sync?.status ?? "synced"}, ${options.sync?.error ?? null},
+          ${options.assigneeUserId ?? null})`;
     });
     return id;
   }
@@ -713,6 +724,124 @@ export class World {
         where delivery_id = ${deliveryId}`,
     );
     return rows.map((row) => row.status);
+  }
+
+  /**
+   * Conecta o Jira (fake) com um espaço próprio do tenant na pasta compartilhada do fake. `scenario` troca o
+   * cenário do fornecedor (ex. `unavailable`), mantendo o espaço.
+   */
+  async connectJira(tenant: TenantFixture, scenario = "ok"): Promise<void> {
+    tenant.jiraSpace ??= randomBytes(6).toString("hex");
+    const { resultado } = await this.connectIntegration(tenant, "jira", {
+      code: `fake-${scenario}.${tenant.jiraSpace}`,
+    });
+    if (resultado !== "conectado") throw new Error(`Conexão jira: ${resultado}`);
+  }
+
+  private jiraStore(tenant: TenantFixture): FakeJiraSharedStore {
+    if (!tenant.jiraSpace) throw new Error("O Jira do tenant não foi conectado por connectJira.");
+    return new FakeJiraSharedStore(E2E_FAKE_JIRA_DIR, FAKE_JIRA_SITE.id, tenant.jiraSpace);
+  }
+
+  /**
+   * Cria ou edita uma tarefa no Jira (fake), como o PO faria. Sem os campos, a tarefa nasce como Story, sem
+   * labels, sem responsável e com a descrição vazia; numa tarefa que já existe, só os campos passados mudam.
+   */
+  jiraIssue(
+    tenant: TenantFixture,
+    key: string,
+    fields: Partial<Omit<TrackerIssue, "id" | "key" | "projectKey" | "url">> = {},
+  ): TrackerIssue {
+    const store = this.jiraStore(tenant);
+    const current = store.readIssue(key);
+    const issue: TrackerIssue = {
+      id: current?.id ?? String(100000 + Math.floor(Math.random() * 900000)),
+      key,
+      projectKey: key.split("-")[0]!,
+      issueType: "Story",
+      summary: `Tarefa ${key}`,
+      description: "",
+      status: { id: "10000", name: "A fazer" },
+      labels: [],
+      priority: null,
+      url: `${FAKE_JIRA_SITE.url}/browse/${key}`,
+      assignee: null,
+      ...current,
+      ...fields,
+      updatedAt: fields.updatedAt ?? new Date(),
+    };
+    store.writeIssue(issue);
+    return issue;
+  }
+
+  jiraComments(tenant: TenantFixture, key: string): FakeJiraComment[] {
+    return this.jiraStore(tenant).comments(key);
+  }
+
+  /**
+   * Entrega de tarefa criada ou editada (feature 010), como o Jira a manda: a tarefa com o status e as
+   * labels do momento e, na edição, o `changelog` com os campos alterados (`labels` leva as listas de antes
+   * e de depois, separadas por espaço).
+   */
+  async sendJiraIssueWebhook(
+    tenant: TenantFixture,
+    issue: TrackerIssue,
+    event: { kind: "created" } | { kind: "updated"; changed: string[]; labelsBefore?: string[] },
+  ): Promise<{ status: number; deliveryId: string }> {
+    const jira = await this.jiraIntegration(tenant);
+    const items =
+      event.kind === "updated"
+        ? event.changed.map((field) =>
+            field === "labels"
+              ? {
+                  field,
+                  fromString: (event.labelsBefore ?? []).join(" "),
+                  toString: issue.labels.join(" "),
+                }
+              : { field },
+          )
+        : undefined;
+    return this.sendJiraWebhook(
+      jira,
+      {
+        webhookEvent: event.kind === "created" ? "jira:issue_created" : "jira:issue_updated",
+        timestamp: Date.now(),
+        issue: {
+          id: issue.id,
+          key: issue.key,
+          fields: { status: { id: issue.status.id }, labels: issue.labels },
+        },
+        ...(items ? { changelog: { items } } : {}),
+      },
+      { cloudId: jira.cloudId },
+    );
+  }
+
+  /** Tarefa da pipeline pela chave (nula se não entrou). */
+  async issueByKey(
+    tenant: TenantFixture,
+    key: string,
+  ): Promise<{
+    id: string;
+    state: string;
+    dor_result: string | null;
+    dor_missing_fields: string[];
+    assignee_user_id: string | null;
+  } | null> {
+    const rows = await this.asTenant(
+      tenant.id,
+      (tx) => tx<
+        Array<{
+          id: string;
+          state: string;
+          dor_result: string | null;
+          dor_missing_fields: string[];
+          assignee_user_id: string | null;
+        }>
+      >`select id, state, dor_result, dor_missing_fields, assignee_user_id
+        from issues where external_key = ${key}`,
+    );
+    return rows[0] ?? null;
   }
 
   /**

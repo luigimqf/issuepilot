@@ -1,7 +1,7 @@
 // Tarefas da pipeline (feature 009). Toda função recebe a transação de `withTenant`.
 // `state` só muda por `applyTransition`, depois de a máquina de estados de packages/domain decidir: o UPDATE
 // é condicional ao estado lido e o `issue.transitioned` é gravado na mesma transação.
-import { and, asc, eq, lt, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, lt, sql, type SQL } from "drizzle-orm";
 import type { Tx } from "../client.js";
 import { appendEvent, type AppendEventInput } from "../events.js";
 import { issues } from "../schema/issues.js";
@@ -34,6 +34,9 @@ export type IssueInsert = Pick<
       | "externalSyncError"
       | "lastSyncedAt"
       | "branchName"
+      | "dorResult"
+      | "dorMissingFields"
+      | "externalUpdatedAt"
     >
   > & { externalSyncStatus?: ExternalSyncStatusValue };
 
@@ -57,15 +60,21 @@ export async function findByKey(tx: Tx, externalKey: string): Promise<IssueRow |
   return row ?? null;
 }
 
+/**
+ * Tarefa pelo id no fornecedor. Com `lock: "update"` (a entrada na pipeline, feature 010), a linha fica
+ * travada até o fim da transação: outra entrada ou transição da mesma tarefa espera.
+ */
 export async function findByExternalId(
   tx: Tx,
   provider: IssueRow["externalProvider"],
   externalId: string,
+  options: { lock?: "update" } = {},
 ): Promise<IssueRow | null> {
-  const [row] = await tx
+  const query = tx
     .select()
     .from(issues)
     .where(and(eq(issues.externalProvider, provider), eq(issues.externalId, externalId)));
+  const [row] = options.lock ? await query.for(options.lock) : await query;
   return row ?? null;
 }
 
@@ -101,6 +110,7 @@ export async function applyTransition(
       stateChangedAt: sql`now()`,
       externalSyncStatus: "pending",
       externalSyncError: null,
+      externalSyncRequestedAt: sql`now()`,
       updatedAt: sql`now()`,
       ...("previousState" in effects ? { previousState: effects.previousState ?? null } : {}),
       ...(effects.resetGateIteration ? { gateIteration: 0 } : {}),
@@ -160,7 +170,12 @@ export async function markSyncResult(
 export async function markSyncPending(tx: Tx, issueId: string): Promise<void> {
   await tx
     .update(issues)
-    .set({ externalSyncStatus: "pending", externalSyncError: null, updatedAt: sql`now()` })
+    .set({
+      externalSyncStatus: "pending",
+      externalSyncError: null,
+      externalSyncRequestedAt: sql`now()`,
+      updatedAt: sql`now()`,
+    })
     .where(eq(issues.id, issueId));
 }
 
@@ -176,7 +191,12 @@ const failedIn = (projectId: string | null) =>
 export async function requeueFailedSync(tx: Tx, projectId: string | null): Promise<string[]> {
   const rows = await tx
     .update(issues)
-    .set({ externalSyncStatus: "pending", externalSyncError: null, updatedAt: sql`now()` })
+    .set({
+      externalSyncStatus: "pending",
+      externalSyncError: null,
+      externalSyncRequestedAt: sql`now()`,
+      updatedAt: sql`now()`,
+    })
     .where(failedIn(projectId))
     .returning({ id: issues.id });
   return rows.map((row) => row.id);
@@ -204,4 +224,85 @@ export async function listSpecGeneratingSince(tx: Tx, before: Date): Promise<str
     .where(and(eq(issues.state, "spec_generating"), lt(issues.stateChangedAt, before)))
     .orderBy(asc(issues.stateChangedAt));
   return rows.map((row) => row.id);
+}
+
+// ── Feature 010: entrada na pipeline e consulta ──
+
+/** O que a entrada atualiza a partir do tracker (e o resultado da DoR). Chave ausente = fica como está. */
+export type IssueMirrorPatch = Partial<
+  Pick<
+    IssueRow,
+    | "title"
+    | "issueType"
+    | "priority"
+    | "assigneeUserId"
+    | "externalUrl"
+    | "externalUpdatedAt"
+    | "dorResult"
+    | "dorMissingFields"
+  >
+>;
+
+/**
+ * Atualiza o espelho da tarefa. Não muda o estado (isso é de `applyTransition`) nem o pedido de
+ * sincronização: `updated_at` muda, e é por isso que a varredura compara `external_sync_requested_at`.
+ */
+export async function updateMirror(
+  tx: Tx,
+  issueId: string,
+  patch: IssueMirrorPatch,
+): Promise<IssueRow | null> {
+  const [row] = await tx
+    .update(issues)
+    .set({ ...patch, updatedAt: sql`now()` })
+    .where(eq(issues.id, issueId))
+    .returning();
+  return row ?? null;
+}
+
+export interface ListIssuesFilter {
+  /** Projetos que o usuário enxerga; `null` = todos os do tenant (papel no tenant inteiro). */
+  projectIds: readonly string[] | null;
+  /** Filtro pedido na consulta, além do limite acima. */
+  projectId?: string;
+  assigneeUserId?: string;
+  states?: readonly IssueStateValue[];
+  types?: ReadonlyArray<IssueRow["issueType"]>;
+  page: number;
+  pageSize: number;
+}
+
+/** Tarefas do tenant, da que mudou de estado há menos tempo para a mais antiga. */
+export async function listIssues(
+  tx: Tx,
+  filter: ListIssuesFilter,
+): Promise<{ rows: IssueRow[]; total: number }> {
+  if (filter.projectIds?.length === 0) return { rows: [], total: 0 };
+  const conditions: SQL[] = [];
+  if (filter.projectIds) conditions.push(inArray(issues.projectId, [...filter.projectIds]));
+  if (filter.projectId) conditions.push(eq(issues.projectId, filter.projectId));
+  if (filter.assigneeUserId) conditions.push(eq(issues.assigneeUserId, filter.assigneeUserId));
+  if (filter.states?.length) conditions.push(inArray(issues.state, [...filter.states]));
+  if (filter.types?.length) conditions.push(inArray(issues.issueType, [...filter.types]));
+  const where = conditions.length > 0 ? and(...conditions) : undefined;
+  const rows = await tx
+    .select()
+    .from(issues)
+    .where(where)
+    .orderBy(desc(issues.stateChangedAt), asc(issues.id))
+    .limit(filter.pageSize)
+    .offset((filter.page - 1) * filter.pageSize);
+  const [{ total } = { total: 0 }] = await tx.select({ total: count() }).from(issues).where(where);
+  return { rows, total };
+}
+
+/** Tarefa pela chave, só se estiver num projeto que o usuário enxerga (`null` = todos). */
+export async function findVisibleByKey(
+  tx: Tx,
+  externalKey: string,
+  projectIds: readonly string[] | null,
+): Promise<IssueRow | null> {
+  const row = await findByKey(tx, externalKey);
+  if (!row) return null;
+  return projectIds === null || projectIds.includes(row.projectId) ? row : null;
 }

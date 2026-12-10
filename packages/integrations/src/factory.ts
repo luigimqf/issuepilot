@@ -30,6 +30,7 @@ export type IntegrationsEnv = Partial<
   Record<
     | "INTEGRATIONS_PROVIDER"
     | "INTEGRATIONS_FAKE_REMOTE_INSTALLATIONS"
+    | "INTEGRATIONS_FAKE_DIR"
     | "NODE_ENV"
     | "API_URL"
     | "JIRA_OAUTH_CLIENT_ID"
@@ -81,6 +82,9 @@ export function createIntegrationProviders(
   env: IntegrationsEnv = process.env,
 ): IntegrationProviders {
   const kind = env.INTEGRATIONS_PROVIDER || "real";
+  if (env.INTEGRATIONS_FAKE_DIR && kind !== "fake") {
+    throw new Error("INTEGRATIONS_FAKE_DIR só vale com INTEGRATIONS_PROVIDER=fake.");
+  }
   if (kind === "fake") {
     if (env.NODE_ENV !== "test")
       throw new Error("INTEGRATIONS_PROVIDER=fake só é permitido com NODE_ENV=test.");
@@ -89,6 +93,7 @@ export function createIntegrationProviders(
       jiraRedirectUri: env.JIRA_OAUTH_REDIRECT_URI || `${apiUrl}/integrations/jira/oauth/callback`,
       githubRedirectUri: githubCallbackUrl(apiUrl),
       remoteInstallations: env.INTEGRATIONS_FAKE_REMOTE_INSTALLATIONS === "on",
+      sharedDir: env.INTEGRATIONS_FAKE_DIR || undefined,
     });
     return {
       issueTrackerAuth: fake.issueTrackerAuth,

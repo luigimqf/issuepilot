@@ -1,4 +1,4 @@
-// Recebimento do webhook do Jira (URL única do app, ADR-0012; feature 009). A API acha o tenant pelo site
+// Recebimento do webhook do Jira (URL única do app, ADR-0012; features 009 e 010). A API acha o tenant pelo site
 // e pelo webhook que casou, grava a entrega (idempotência por `X-Atlassian-Webhook-Identifier`) e enfileira
 // os eventos já normalizados pelo `WebhookHandler`; quem decide o que fazer (reaplicar o mapeamento) é o
 // worker.
@@ -65,7 +65,7 @@ export class JiraWebhooksService {
 
     const deliveryRowId = await this.db.withTenant(tenantId, async (tx) => {
       if (events.length === 0) {
-        // Criação e edição de tarefa são da feature 010: a entrega fica registrada como ignorada.
+        // Nada que a pipeline trate (outro campo, outro evento): a entrega fica registrada como ignorada.
         await webhookDeliveriesRepo.insertDelivery(tx, {
           id: uuidv7(),
           ...base,

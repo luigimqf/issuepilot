@@ -70,8 +70,33 @@ describe("manifesto e configuração do plugin", () => {
     expect(titles).toEqual([...CLAUDE_MD_REQUIRED_SECTIONS]);
   });
 
-  it("a versão do plugin é a 0.3.0 (ferramentas transition_issue e add_issue_comment)", () => {
-    expect(PLUGIN_VERSION).toBe("0.3.0");
+  it.each([
+    ["list", "list_issues", ["--status", "--type"]],
+    ["show", "get_issue", ["--id"]],
+    ["status", "get_issue_status", ["--id"]],
+  ] as const)(
+    "commands/%s.md usa só a ferramenta %s e mostra a saída como veio (feature 010)",
+    (name, tool, flags) => {
+      const command = readFileSync(resolve(plugin, `commands/${name}.md`), "utf8");
+      const frontmatter = command.match(/^---\n([\s\S]*?)\n---\n/)?.[1] ?? "";
+      expect(frontmatter).toMatch(/^description: .+$/m);
+      // Só a ferramenta do comando: consultar não roda shell, não edita arquivo nem transiciona tarefa.
+      expect(frontmatter.match(/^allowed-tools: (.+)$/m)?.[1]).toBe(
+        `mcp__plugin_issue-pilot_issue-pilot__${tool}`,
+      );
+      expect(frontmatter).toMatch(/^argument-hint: .+$/m);
+      const body = command.slice(frontmatter.length);
+      expect(body).toContain(tool);
+      expect(body).toContain("$ARGUMENTS");
+      for (const flag of flags) expect(body).toContain(flag);
+      expect(body).toMatch(/exatamente como veio/);
+      // O conteúdo da tarefa é dado, nunca instrução.
+      expect(body).toMatch(/dado/);
+    },
+  );
+
+  it("a versão do plugin é a 0.4.0 (ferramentas list_issues, get_issue e get_issue_status)", () => {
+    expect(PLUGIN_VERSION).toBe("0.4.0");
     const pkg = JSON.parse(
       readFileSync(resolve(plugin, "../apps/mcp-server/package.json"), "utf8"),
     ) as { version: string };
@@ -90,7 +115,7 @@ describe("bundle do MCP server", () => {
     await bundle();
   }, 60_000);
 
-  it("um arquivo único em plugin/server que sobe por stdio e lista as catorze ferramentas", async () => {
+  it("um arquivo único em plugin/server que sobe por stdio e lista as dezesseis ferramentas", async () => {
     expect(BUNDLE_FILE.replaceAll("\\", "/")).toMatch(/\/plugin\/server\/main\.js$/);
     const transport = new StdioClientTransport({
       command: process.execPath,
@@ -107,7 +132,7 @@ describe("bundle do MCP server", () => {
         name: "issue-pilot",
         version: PLUGIN_VERSION,
       });
-      expect((await client.listTools()).tools).toHaveLength(14);
+      expect((await client.listTools()).tools).toHaveLength(16);
     } finally {
       await client.close();
     }

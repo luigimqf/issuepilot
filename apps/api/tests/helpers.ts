@@ -18,8 +18,12 @@ import {
 import {
   BASE_ROLES,
   ROLE_KEYS,
+  type AssignedIntakeJobData,
+  type AssignedIntakeJobResult,
   type ClaudeMdRepositoryJobData,
   type IssueCommentJobData,
+  type IssueIntakeJobData,
+  type IssueIntakeJobResult,
   type IssueSyncJobData,
   type KnowledgeIngestJobData,
   type RoleKey,
@@ -45,6 +49,7 @@ import { configureApp } from "../src/app.js";
 import type { AppConfig } from "../src/config.js";
 import type {
   ClaudeMdConsistencyQueue,
+  IntakeRun,
   KnowledgeIngestionQueue,
   RuleConsistencyQueue,
   WorkflowQueue,
@@ -127,6 +132,29 @@ export class FakeWorkflowQueue implements WorkflowQueue {
 
   syncFor(issueId: string): IssueSyncJobData[] {
     return this.syncJobs.filter((job) => job.issueId === issueId);
+  }
+
+  // ── Feature 010: entrada na pipeline pedida ao worker (ADR-0013) ──
+
+  readonly issueIntakes: IssueIntakeJobData[] = [];
+  readonly assignedIntakes: AssignedIntakeJobData[] = [];
+  /** O que o "worker" responde; o teste troca para simular Jira fora do ar, prazo estourado etc. */
+  issueIntakeResult: IntakeRun<IssueIntakeJobResult> = { status: "ok" };
+  assignedIntakeResult: IntakeRun<AssignedIntakeJobResult> = { status: "ok" };
+  /** O que o "worker" faz no banco antes de responder (ex. importar uma tarefa). */
+  onIssueIntake?: (job: IssueIntakeJobData) => Promise<void>;
+  onAssignedIntake?: (job: AssignedIntakeJobData) => Promise<void>;
+
+  async runIssueIntake(job: IssueIntakeJobData): Promise<IntakeRun<IssueIntakeJobResult>> {
+    this.issueIntakes.push(job);
+    await this.onIssueIntake?.(job);
+    return this.issueIntakeResult;
+  }
+
+  async runAssignedIntake(job: AssignedIntakeJobData): Promise<IntakeRun<AssignedIntakeJobResult>> {
+    this.assignedIntakes.push(job);
+    await this.onAssignedIntake?.(job);
+    return this.assignedIntakeResult;
   }
 }
 

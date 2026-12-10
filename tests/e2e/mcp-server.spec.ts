@@ -8,7 +8,9 @@ const TOOLS = [
   "check_rule_conflict",
   "create_claude_md_draft",
   "get_config_health",
+  "get_issue",
   "get_issue_context",
+  "get_issue_status",
   "get_rules",
   "list_issues",
   "login_start",
@@ -20,7 +22,7 @@ const TOOLS = [
   "transition_issue",
 ];
 
-test("o MCP server responde por stdio e registra as catorze ferramentas", async () => {
+test("o MCP server responde por stdio e registra as dezesseis ferramentas", async () => {
   const cli = await CliSession.start();
   try {
     expect(cli.serverInfo()?.name).toBe("issue-pilot");

@@ -7,11 +7,18 @@ export type WorkflowEventType =
   | "issue.external_change_detected"
   | "issue.comment_requested"
   | "issue.comment_posted"
-  | "issue.comment_failed";
+  | "issue.comment_failed"
+  // Feature 010 (entrada na pipeline e Definition of Ready).
+  | "issue.imported"
+  | "issue.dor_validated"
+  | "issue.opt_in_label_removed"
+  | "issue.intake_skipped"
+  | "user.issue_tracker_account_linked";
 
 /** Ator `system` dos jobs do worker (`actor_id`). */
 export const WORKFLOW_SYSTEM_ACTORS = {
   sync: "worker:issue.sync",
   comment: "worker:issue.comment",
   timeout: "worker:issues.spec_generating.timeout",
+  intake: "worker:issue.intake",
 } as const;

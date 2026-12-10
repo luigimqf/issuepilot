@@ -165,3 +165,41 @@ describe("createDbClient", () => {
     }
   });
 });
+
+describe("migração 0016_issue_intake (feature 010)", () => {
+  it("issues ganha dor_result (três valores) e external_sync_requested_at (obrigatória, padrão now())", async () => {
+    const columns = await migrator<
+      Array<{ column_name: string; is_nullable: string; column_default: string | null }>
+    >`
+      select column_name, is_nullable, column_default from information_schema.columns
+      where table_name = 'issues' and column_name in ('dor_result', 'external_sync_requested_at')
+      order by column_name`;
+    expect(columns.map((c) => [c.column_name, c.is_nullable])).toEqual([
+      ["dor_result", "YES"],
+      ["external_sync_requested_at", "NO"],
+    ]);
+    expect(columns[1]?.column_default).toMatch(/now\(\)/);
+    const [check] = await migrator<Array<{ def: string }>>`
+      select pg_get_constraintdef(oid) as def from pg_constraint
+      where conname = 'issues_dor_result_check'`;
+    for (const value of ["passed", "missing_fields", "no_template"]) {
+      expect(check?.def).toContain(value);
+    }
+  });
+
+  it("issues continua com RLS forçado depois do preenchimento da coluna", async () => {
+    const [table] = await migrator<Array<{ relforcerowsecurity: boolean }>>`
+      select relforcerowsecurity from pg_class where relname = 'issues'`;
+    expect(table?.relforcerowsecurity).toBe(true);
+  });
+
+  it("a varredura compara o pedido de sincronização, não updated_at", async () => {
+    const [fn] = await migrator<Array<{ def: string }>>`
+      select pg_get_functiondef(p.oid) as def from pg_proc p where p.proname = 'issues_pending_sync'`;
+    expect(fn?.def).toContain("external_sync_requested_at");
+    expect(fn?.def).not.toContain("updated_at");
+    const [grant] = await migrator<Array<{ can: boolean }>>`
+      select has_function_privilege('app_user', 'issues_pending_sync(timestamptz)', 'execute') as can`;
+    expect(grant?.can).toBe(true);
+  });
+});

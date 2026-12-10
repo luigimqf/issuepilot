@@ -16,9 +16,12 @@ export function toIssue(row: IssueRow, assignee: User | null): Issue {
     state: row.state,
     stateChangedAt: row.stateChangedAt.toISOString(),
     assignee,
+    dorResult: row.dorResult,
     dorMissingFields: row.dorMissingFields,
     externalUrl: row.externalUrl,
     externalSyncStatus: row.externalSyncStatus as Issue["externalSyncStatus"],
+    // A tabela de specs chega com a feature 011, que compara `external_updated_at` com a versão da spec.
+    externallyUpdatedSinceSpec: false,
     gateIteration: row.gateIteration,
     branchName: row.branchName,
   };

@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
 import { defineBddConfig } from "playwright-bdd";
 import { apiUrl, appUrl, usingExternalServers } from "./tests/e2e/urls.js";
-import { E2E_STORAGE_DIR } from "./tests/support/e2e-storage.js";
+import { E2E_FAKE_JIRA_DIR, E2E_STORAGE_DIR } from "./tests/support/e2e-storage.js";
 
 const ci = Boolean(process.env.CI);
 
@@ -48,6 +48,9 @@ const testEnv = {
   // Sincronização com o Jira (feature 009): a espera entre tentativas começa em 200 ms (em produção, 1 min),
   // para os cenários "Jira indisponível" e "Falha permanente" não levarem horas (8 tentativas ≈ 25 s).
   ISSUE_SYNC_BACKOFF_BASE_MS: "200",
+  // Entrada na pipeline (feature 010): o fake do Jira guarda tarefas e comentários numa pasta que a API, o
+  // worker e os testes compartilham.
+  INTEGRATIONS_FAKE_DIR: E2E_FAKE_JIRA_DIR,
 };
 
 // Testes de aceite: os .feature de tests/acceptance viram testes do Playwright (playwright-bdd).
@@ -65,7 +68,7 @@ export default defineConfig({
   // Marca como já sugeridas as versões de documento e como conferidas as regras ativas dos tenants criados
   // nesta execução (o worker do compose, em modo real, chamaria a Claude API para elas).
   globalSetup: "./tests/support/retire-test-ai-work.ts",
-  // Apaga a pasta do storage fake da execução.
+  // Apaga as pastas do storage fake e do fake do Jira da execução.
   globalTeardown: "./tests/support/e2e-storage.ts",
   forbidOnly: ci,
   retries: ci ? 1 : 0,

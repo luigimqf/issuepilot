@@ -11,6 +11,7 @@ import {
   jiraWebhookUrl,
   textToAdf,
   type FetchLike,
+  type IssueTrackerConnection,
 } from "../src/index.js";
 
 const NOW = new Date("2026-12-04T12:00:00Z");
@@ -24,7 +25,14 @@ interface Call {
 }
 
 /** `fetch` falso: rota "MÉTODO caminho" → resposta gravada. */
-function jira(routes: Record<string, (body: unknown) => Response>) {
+function jira(
+  routes: Record<string, (body: unknown) => Response>,
+  connection: IssueTrackerConnection = {
+    siteId: "cloud-1",
+    accessToken: "at-1",
+    siteUrl: "https://acme.atlassian.net/",
+  },
+) {
   const calls: Call[] = [];
   const fetch: FetchLike = async (url, init = {}) => {
     const method = init.method ?? "GET";
@@ -37,10 +45,7 @@ function jira(routes: Record<string, (body: unknown) => Response>) {
   };
   return {
     calls,
-    tracker: new JiraIssueTracker(
-      { siteId: "cloud-1", accessToken: "at-1" },
-      { fetch, now: () => NOW },
-    ),
+    tracker: new JiraIssueTracker(connection, { fetch, now: () => NOW }),
   };
 }
 
@@ -227,9 +232,18 @@ describe("JiraIssueTracker", () => {
     ]);
   });
 
+  it("lê o nome da prioridade da tarefa (feature 010)", async () => {
+    const { tracker } = jira({
+      "GET /issue/PAG-1?fields=summary,description,status,labels,assignee,project,issuetype,priority,updated":
+        () =>
+          json(200, { ...jiraIssue, fields: { ...jiraIssue.fields, priority: { name: "High" } } }),
+    });
+    expect((await tracker.getIssue("PAG-1")).priority).toBe("High");
+  });
+
   it("lê a tarefa e converte a descrição com as seções", async () => {
     const { tracker, calls } = jira({
-      "GET /issue/PAG-1?fields=summary,description,status,labels,assignee,project,issuetype,updated":
+      "GET /issue/PAG-1?fields=summary,description,status,labels,assignee,project,issuetype,priority,updated":
         () => json(200, jiraIssue),
     });
     const issue = await tracker.getIssue("PAG-1");
@@ -241,6 +255,9 @@ describe("JiraIssueTracker", () => {
       description: "## Critérios de aceite\n\nPaga em até 10 s.",
       assignee: { accountId: "acc-1", email: "dev@acme.test" },
       updatedAt: new Date("2026-12-01T13:00:00Z"),
+      // Feature 010: a prioridade é o nome no Jira (nula quando a tarefa não tem) e o endereço é o do navegador.
+      priority: null,
+      url: "https://acme.atlassian.net/browse/PAG-1",
     });
     expect(tracker.validateTemplate(issue, ["Critérios de aceite", "Contexto"])).toEqual({
       missingSections: ["Contexto"],
@@ -248,9 +265,24 @@ describe("JiraIssueTracker", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("sem o endereço do site, não lê tarefa nenhuma (o endereço da tarefa nunca sai relativo)", async () => {
+    const { tracker, calls } = jira(
+      {
+        "GET /issue/PAG-1?fields=summary,description,status,labels,assignee,project,issuetype,priority,updated":
+          () => json(200, jiraIssue),
+      },
+      { siteId: "cloud-1", accessToken: "at-1" },
+    );
+    await expect(tracker.getIssue("PAG-1")).rejects.toThrow(/siteUrl/);
+    await expect(
+      tracker.listAssignedIssues({ accountId: "acc-1" }, { projectKeys: ["PAG"], labels: [] }),
+    ).rejects.toThrow(/siteUrl/);
+    expect(calls).toEqual([]);
+  });
+
   it("tarefa inexistente é not_found", async () => {
     const { tracker } = jira({
-      "GET /issue/NAO-1?fields=summary,description,status,labels,assignee,project,issuetype,updated":
+      "GET /issue/NAO-1?fields=summary,description,status,labels,assignee,project,issuetype,priority,updated":
         () => json(404, { errorMessages: ["Issue does not exist"] }),
     });
     expect(await errorCode(tracker.getIssue("NAO-1"))).toBe("not_found");
@@ -622,16 +654,141 @@ describe("JiraWebhookHandler.toDomainEvents (feature 009)", () => {
     expect(JSON.stringify(event)).not.toContain("Marina");
   });
 
-  it("outros campos, criação de tarefa e corpo fora do formato: nenhum evento", () => {
-    expect(handler.toDomainEvents(updated([{ field: "summary", from: "a", to: "b" }]))).toEqual([]);
-    expect(handler.toDomainEvents({ ...updated([]), webhookEvent: "jira:issue_created" })).toEqual(
-      [],
-    );
+  it("campos que a pipeline não usa e corpo fora do formato: nenhum evento", () => {
+    expect(handler.toDomainEvents(updated([{ field: "Rank", from: "a", to: "b" }]))).toEqual([]);
+    expect(handler.toDomainEvents(updated([{ field: "duedate", from: "a", to: "b" }]))).toEqual([]);
+    expect(handler.toDomainEvents(updated([]))).toEqual([]);
+    expect(
+      handler.toDomainEvents({
+        webhookEvent: "jira:issue_deleted",
+        issue: { id: "1", key: "PAG-1" },
+      }),
+    ).toEqual([]);
     expect(handler.toDomainEvents({ webhookEvent: "jira:issue_updated" })).toEqual([]);
     expect(handler.toDomainEvents("texto")).toEqual([]);
     expect(handler.toDomainEvents(null)).toEqual([]);
     const semStatus = updated([{ field: "status", from: "3", to: "10003" }]);
     (semStatus.issue as Record<string, unknown>).fields = { labels: "não é lista" };
     expect(handler.toDomainEvents(semStatus)).toEqual([]);
+  });
+
+  // ── Feature 010: tarefa criada, editada e atribuída ──
+
+  it("tarefa criada: um evento só com o id, a chave e a hora (a entrada relê a tarefa no Jira)", () => {
+    const created = {
+      webhookEvent: "jira:issue_created",
+      timestamp: 1765200000000,
+      user: { accountId: "account-1", displayName: "Marina" },
+      issue: {
+        id: "10042",
+        key: "PAG-42",
+        fields: { summary: "Segredo do cliente", description: "Texto", labels: ["issue-pilot"] },
+      },
+    };
+    const events = handler.toDomainEvents(created);
+    expect(events).toEqual([
+      {
+        type: "issue.created",
+        externalId: "10042",
+        data: { key: "PAG-42", occurredAt: "2025-12-08T13:20:00.000Z" },
+      },
+    ]);
+    expect(JSON.stringify(events)).not.toContain("Segredo");
+    // Sem status nem labels no corpo, a criação ainda vira evento.
+    expect(
+      handler.toDomainEvents({
+        webhookEvent: "jira:issue_created",
+        issue: { id: "7", key: "PAG-7" },
+      }),
+    ).toEqual([{ type: "issue.created", externalId: "7", data: { key: "PAG-7" } }]);
+  });
+
+  it.each(["summary", "description", "issuetype", "priority", "assignee"])(
+    "edição de %s: issue.updated com os campos alterados, sem o conteúdo",
+    (field) => {
+      const events = handler.toDomainEvents(
+        updated([{ field, fromString: "Segredo antigo", toString: "Segredo novo" }]),
+      );
+      expect(events).toEqual([
+        {
+          type: "issue.updated",
+          externalId: "10042",
+          data: { key: "PAG-42", changed: [field], occurredAt: "2025-12-08T13:20:00.000Z" },
+        },
+      ]);
+      expect(JSON.stringify(events)).not.toContain("Segredo");
+    },
+  );
+
+  it("label de opt-in adicionada ou removida: issue.updated, além do evento de labels da 009", () => {
+    const added = handler.toDomainEvents(
+      updated([{ field: "labels", fromString: "urgente", toString: "urgente issue-pilot" }]),
+    );
+    expect(added).toMatchObject([
+      { type: "issue.labels_changed" },
+      {
+        type: "issue.updated",
+        data: { key: "PAG-42", changed: ["labels"], optInLabelAdded: true },
+      },
+    ]);
+    expect(added[1]!.data).not.toHaveProperty("optInLabelRemoved");
+    const removed = handler.toDomainEvents(
+      updated([{ field: "labels", fromString: "issue-pilot ip:ready", toString: "ip:ready" }]),
+    );
+    expect(removed).toMatchObject([
+      { type: "issue.labels_changed" },
+      { type: "issue.updated", data: { changed: ["labels"], optInLabelRemoved: true } },
+    ]);
+  });
+
+  it("tarefa sem nenhuma label antes ou depois: lista nula, ausente ou vazia vale como vazia", () => {
+    const optIn = (item: Record<string, unknown>) =>
+      handler.toDomainEvents(updated([{ field: "labels", ...item }]))[1]?.data;
+    for (const before of [{ fromString: null }, {}, { fromString: "" }]) {
+      expect(optIn({ ...before, toString: "issue-pilot" }), JSON.stringify(before)).toMatchObject({
+        changed: ["labels"],
+        optInLabelAdded: true,
+      });
+    }
+    for (const after of [{ toString: null }, {}, { toString: "" }]) {
+      expect(optIn({ fromString: "issue-pilot", ...after }), JSON.stringify(after)).toMatchObject({
+        changed: ["labels"],
+        optInLabelRemoved: true,
+      });
+    }
+    // Sem a nossa label em nenhum dos lados, nada muda para a entrada.
+    expect(optIn({ fromString: null, toString: "urgente" })).toBeUndefined();
+  });
+
+  it("outras labels (as nossas `ip:*`, por exemplo) não disparam a entrada", () => {
+    const ours = handler.toDomainEvents(
+      updated([{ field: "labels", fromString: "issue-pilot", toString: "issue-pilot ip:ready" }]),
+    );
+    expect(ours.map((event) => event.type)).toEqual(["issue.labels_changed"]);
+    // Sem as listas de antes e de depois não dá para saber: só o evento da 009.
+    const unknown = handler.toDomainEvents(updated([{ field: "labels", from: null, to: null }]));
+    expect(unknown.map((event) => event.type)).toEqual(["issue.labels_changed"]);
+  });
+
+  it("status e descrição na mesma entrega: o evento da 009 e o da entrada", () => {
+    const events = handler.toDomainEvents(
+      updated([
+        { field: "status", from: "3", to: "10003" },
+        { field: "description", fromString: "a", toString: "b" },
+        { field: "Rank", fromString: "a", toString: "b" },
+      ]),
+    );
+    expect(events).toMatchObject([
+      { type: "issue.status_changed", data: { changed: ["status"] } },
+      { type: "issue.updated", data: { changed: ["description"] } },
+    ]);
+  });
+
+  it("edição sem status no corpo ainda dispara a entrada; sem id ou chave, nada", () => {
+    const payload = updated([{ field: "summary" }]);
+    (payload.issue as Record<string, unknown>).fields = {};
+    expect(handler.toDomainEvents(payload).map((event) => event.type)).toEqual(["issue.updated"]);
+    (payload.issue as Record<string, unknown>).key = 42;
+    expect(handler.toDomainEvents(payload)).toEqual([]);
   });
 });

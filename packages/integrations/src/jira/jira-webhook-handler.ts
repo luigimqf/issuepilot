@@ -4,12 +4,13 @@
 // que entregou. Os dois são exigidos; o `cloudId` volta na verificação para a 009 comparar com o site da
 // integração da rota (webhook órfão de um site anterior entrega com JWT válido).
 import { errors as joseErrors, jwtVerify } from "jose";
-import type {
-  IncomingWebhook,
-  WebhookEvent,
-  WebhookHandler,
-  WebhookRejection,
-  WebhookVerification,
+import {
+  TRACKER_OPT_IN_LABEL,
+  type IncomingWebhook,
+  type WebhookEvent,
+  type WebhookHandler,
+  type WebhookRejection,
+  type WebhookVerification,
 } from "../webhooks/webhook-handler.js";
 
 export interface JiraWebhookHandlerConfig {
@@ -55,34 +56,49 @@ export class JiraWebhookHandler implements WebhookHandler {
   }
 
   /**
-   * Feature 009: `jira:issue_updated` com `status` ou `labels` no changelog vira um evento com o id e a chave
-   * da tarefa, o status e as labels atuais. O resto (criação, outros campos) fica para a 010. O conteúdo da
-   * tarefa é dado e não entra no evento. `occurredAt` é a hora do evento no Jira (`timestamp` do corpo): o
-   * status e as labels são o retrato daquele instante, que pode chegar depois de uma mudança mais nova.
+   * Eventos normalizados de uma entrega. O conteúdo da tarefa é dado e nunca entra no evento: só ids, o
+   * status, as labels e os nomes dos campos alterados.
+   * - Feature 009: `jira:issue_updated` com `status` ou `labels` no changelog vira `issue.status_changed`
+   *   ou `issue.labels_changed`, com o status e as labels do momento. `occurredAt` é a hora do evento no
+   *   Jira (`timestamp` do corpo): o retrato pode chegar depois de uma mudança mais nova.
+   * - Feature 010: `jira:issue_created` vira `issue.created`; `jira:issue_updated` que mexe em título,
+   *   descrição, tipo, prioridade ou responsável, ou que põe ou tira a label de opt-in, vira `issue.updated`.
+   *   Quem trata esses dois relê a tarefa no Jira. Mudança só de status ou de outras labels (é o que a nossa
+   *   própria sincronização gera) não dispara a entrada.
    */
   toDomainEvents(payload: unknown): WebhookEvent[] {
     const body = record(payload);
-    if (body?.webhookEvent !== "jira:issue_updated") return [];
-    const issue = record(body.issue);
-    const fields = record(issue?.fields);
-    const status = record(fields?.status);
-    const items = record(body.changelog)?.items;
-    if (!issue || !fields || !status || !Array.isArray(items)) return [];
+    const issue = record(body?.issue);
+    if (!body || !issue) return [];
     const { id, key } = issue;
-    const labels = fields.labels;
-    if (typeof id !== "string" || typeof key !== "string" || typeof status.id !== "string")
-      return [];
-    if (!Array.isArray(labels) || labels.some((label) => typeof label !== "string")) return [];
+    if (typeof id !== "string" || typeof key !== "string") return [];
     const timestamp = body.timestamp;
     const occurredAt =
       typeof timestamp === "number" && Number.isFinite(timestamp) && timestamp > 0
-        ? new Date(timestamp).toISOString()
-        : null;
-    const fieldsChanged = new Set(items.map((item) => record(item)?.field));
+        ? { occurredAt: new Date(timestamp).toISOString() }
+        : {};
+
+    if (body.webhookEvent === "jira:issue_created") {
+      return [{ type: "issue.created", externalId: id, data: { key, ...occurredAt } }];
+    }
+    if (body.webhookEvent !== "jira:issue_updated") return [];
+    const rawItems = record(body.changelog)?.items;
+    if (!Array.isArray(rawItems)) return [];
+    const items = rawItems.map(record).filter((item) => item !== null);
+    const fieldsChanged = new Set(items.map((item) => item.field));
+    const events: WebhookEvent[] = [];
+
+    const fields = record(issue.fields);
+    const status = record(fields?.status);
+    const labels = fields?.labels;
     const changed = (["status", "labels"] as const).filter((field) => fieldsChanged.has(field));
-    if (changed.length === 0) return [];
-    return [
-      {
+    if (
+      changed.length > 0 &&
+      typeof status?.id === "string" &&
+      Array.isArray(labels) &&
+      labels.every((label) => typeof label === "string")
+    ) {
+      events.push({
         type: changed.includes("status") ? "issue.status_changed" : "issue.labels_changed",
         externalId: id,
         data: {
@@ -90,11 +106,58 @@ export class JiraWebhookHandler implements WebhookHandler {
           statusId: status.id,
           labels: [...(labels as string[])],
           changed,
-          ...(occurredAt ? { occurredAt } : {}),
+          ...occurredAt,
         },
-      },
-    ];
+      });
+    }
+
+    const optIn = optInLabelChange(items);
+    const edited: string[] = INTAKE_FIELDS.filter((field) => fieldsChanged.has(field));
+    if (optIn) edited.push("labels");
+    if (edited.length > 0) {
+      events.push({
+        type: "issue.updated",
+        externalId: id,
+        data: {
+          key,
+          changed: edited,
+          ...(optIn === "added" ? { optInLabelAdded: true } : {}),
+          ...(optIn === "removed" ? { optInLabelRemoved: true } : {}),
+          ...occurredAt,
+        },
+      });
+    }
+    return events;
   }
+}
+
+/** Campos do changelog do Jira cuja edição interessa à entrada na pipeline (feature 010). */
+const INTAKE_FIELDS = ["summary", "description", "issuetype", "priority", "assignee"] as const;
+
+/**
+ * A label de opt-in entrou ou saiu nesta edição? O changelog de `labels` traz as listas de antes e de depois
+ * em `fromString`/`toString`, separadas por espaço. Tarefa sem nenhuma label antes (ou depois) pode vir com o
+ * lado nulo ou ausente: vale como lista vazia. Sem nenhum dos dois lados, não dá para saber (nulo).
+ */
+function optInLabelChange(items: Array<Record<string, unknown>>): "added" | "removed" | null {
+  for (const item of items) {
+    if (item.field !== "labels") continue;
+    // `toString` também é um método de todo objeto: só vale o campo que veio no corpo.
+    const from = labelList(Object.hasOwn(item, "fromString") ? item.fromString : null);
+    const to = labelList(Object.hasOwn(item, "toString") ? item.toString : null);
+    if (from === undefined || to === undefined || (from === null && to === null)) continue;
+    const before = (from ?? []).includes(TRACKER_OPT_IN_LABEL);
+    const after = (to ?? []).includes(TRACKER_OPT_IN_LABEL);
+    if (before !== after) return after ? "added" : "removed";
+  }
+  return null;
+}
+
+/** Lista de labels de um lado do changelog: nulo se o lado não veio; `undefined` se veio fora do formato. */
+function labelList(value: unknown): string[] | null | undefined {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "string") return undefined;
+  return value.split(/\s+/).filter((label) => label !== "");
 }
 
 function rejectionOf(error: unknown): WebhookRejection {

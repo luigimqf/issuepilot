@@ -40,6 +40,8 @@ export interface AppConfig {
   claudeMdConsistencyDelayMs: number;
   /** Menor versão do plugin aceita (`PLUGIN_MIN_VERSION`, `x.y.z`); abaixo dela, a saúde bloqueia. */
   pluginMinVersion: string;
+  /** Espera máxima pela entrada na pipeline pedida ao worker (feature 010, ADR-0013). */
+  issueIntakeWaitMs: number;
 }
 
 function pluginMinVersion(env: NodeJS.ProcessEnv): string {
@@ -104,5 +106,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       0,
     ),
     pluginMinVersion: pluginMinVersion(env),
+    issueIntakeWaitMs: intEnv(env, "ISSUE_INTAKE_WAIT_MS", 8_000),
   };
 }

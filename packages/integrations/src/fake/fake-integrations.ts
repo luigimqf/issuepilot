@@ -44,6 +44,7 @@ import type {
   TrackerUser,
 } from "../issue-tracker/issue-tracker-provider.js";
 import { missingMarkdownSections } from "../issue-tracker/template-sections.js";
+import { FAKE_JIRA_DEFAULT_SPACE, FakeJiraSharedStore } from "./fake-jira-shared-store.js";
 import { GITHUB_REQUIRED_PERMISSIONS, JIRA_REQUIRED_SCOPES } from "../required-access.js";
 
 const WEBHOOK_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -168,6 +169,11 @@ export interface FakeIntegrationsOptions {
    * sem labels, e guarda o que a sincronização aplicar.
    */
   remoteInstallations?: boolean;
+  /**
+   * Pasta onde as tarefas e os comentários do fake do Jira ficam gravados (`INTEGRATIONS_FAKE_DIR`, feature
+   * 010), para a API, o worker e o teste do e2e verem o mesmo Jira. Sem ela, o estado fica na memória.
+   */
+  sharedDir?: string;
 }
 
 /** Estado compartilhado pelos fakes; os testes leem e preparam por aqui. */
@@ -192,7 +198,11 @@ export class FakeIntegrationsState {
   readonly pullRequests = new Map<string, PullRequest & { reviews: ReviewStatus[] }>();
   readonly reviewComments = new Map<string, ReviewComment[]>();
 
-  constructor(now: () => Date = () => new Date()) {
+  constructor(
+    now: () => Date = () => new Date(),
+    /** Pasta compartilhada das tarefas e dos comentários do Jira; ausente = memória. */
+    readonly sharedDir?: string,
+  ) {
     this.now = now;
   }
 
@@ -245,12 +255,27 @@ export class FakeIntegrationsState {
 
 interface ParsedToken {
   scenario: string;
+  /** Espaço das tarefas na pasta compartilhada (`fake-ok.<espaço>`); sem ele, o padrão. */
+  space: string;
   generation: number;
 }
 
 function parseToken(prefix: string, token: string): ParsedToken | null {
-  const match = new RegExp(`^${prefix}:([a-z-]+):(\\d+)$`).exec(token);
-  return match ? { scenario: match[1]!, generation: Number(match[2]) } : null;
+  const match = new RegExp(`^${prefix}:([a-z-]+)(?:\\.([a-z0-9]+))?:(\\d+)$`).exec(token);
+  return match
+    ? {
+        scenario: match[1]!,
+        space: match[2] ?? FAKE_JIRA_DEFAULT_SPACE,
+        generation: Number(match[3]),
+      }
+    : null;
+}
+
+/** Código da conexão do Jira: `fake-<cenário>` ou `fake-<cenário>.<espaço>`. */
+function jiraCode(code: string): { scenario: string; space: string | null } {
+  const match = /^fake-([a-z-]+)(?:\.([a-z0-9]+))?$/.exec(code);
+  if (!match) throw new IntegrationError("invalid_response", "Código inválido.");
+  return { scenario: match[1]!, space: match[2] ?? null };
 }
 
 function scenarioFromCode(code: string): string {
@@ -279,7 +304,7 @@ export class FakeIssueTrackerAuthProvider implements IssueTrackerAuthProvider {
   }
 
   async exchangeCode(code: string): Promise<{ tokens: OAuthTokens; sites: IssueTrackerSite[] }> {
-    const scenario = scenarioFromCode(code);
+    const { scenario, space } = jiraCode(code);
     if (scenario === "error") throw new IntegrationError("unavailable", "Jira fora do ar (fake).");
     if (
       !["ok", "missing-scopes", "revoked", "unavailable", "multiple-sites", "other-site"].includes(
@@ -298,7 +323,7 @@ export class FakeIssueTrackerAuthProvider implements IssueTrackerAuthProvider {
         : scenario === "other-site"
           ? [{ ...FAKE_JIRA_SECOND_SITE }]
           : [{ ...FAKE_JIRA_SITE }];
-    return { tokens: this.tokens(scenario, 1, scopes), sites };
+    return { tokens: this.tokens(space ? `${scenario}.${space}` : scenario, 1, scopes), sites };
   }
 
   async refresh(refreshToken: string): Promise<OAuthTokens> {
@@ -307,7 +332,10 @@ export class FakeIssueTrackerAuthProvider implements IssueTrackerAuthProvider {
       throw new IntegrationError("revoked", "Refresh token recusado.");
     }
     this.state.refreshes.push(refreshToken);
-    return this.tokens(parsed.scenario, parsed.generation + 1, [...JIRA_REQUIRED_SCOPES]);
+    const space = parsed.space === FAKE_JIRA_DEFAULT_SPACE ? "" : `.${parsed.space}`;
+    return this.tokens(`${parsed.scenario}${space}`, parsed.generation + 1, [
+      ...JIRA_REQUIRED_SCOPES,
+    ]);
   }
 
   private tokens(scenario: string, generation: number, scopes: string[]): OAuthTokens {
@@ -345,8 +373,16 @@ export class FakeIssueTracker implements IssueTrackerProvider {
     return `${this.connection.siteId}/${key}`;
   }
 
+  /** Pasta compartilhada desta conexão (o espaço vem do token); nula quando o estado fica na memória. */
+  private shared(): FakeJiraSharedStore | null {
+    if (!this.state.sharedDir) return null;
+    const space = parseToken("fake-access", this.connection.accessToken)?.space;
+    return new FakeJiraSharedStore(this.state.sharedDir, this.connection.siteId, space);
+  }
+
   private issue(key: string): TrackerIssue {
-    const issue = this.state.issues.get(this.issueKey(key));
+    const shared = this.shared();
+    const issue = shared ? shared.readIssue(key) : this.state.issues.get(this.issueKey(key));
     if (issue) return issue;
     if (!this.remoteIssues) throw new IntegrationError("not_found", "Tarefa não encontrada.");
     // Criada por outro processo (a API ou o teste): nasce aqui como uma tarefa nova do site.
@@ -360,11 +396,20 @@ export class FakeIssueTracker implements IssueTrackerProvider {
       description: "",
       status: { id: first.id, name: first.name },
       labels: [],
+      priority: null,
+      url: `${FAKE_JIRA_SITE.url}/browse/${key}`,
       assignee: null,
       updatedAt: this.state.now(),
     };
-    this.state.issues.set(this.issueKey(key), created);
+    this.save(created);
     return created;
+  }
+
+  /** Guarda a tarefa depois de uma mudança (na pasta compartilhada ou na memória). */
+  private save(issue: TrackerIssue): void {
+    const shared = this.shared();
+    if (shared) shared.writeIssue(issue);
+    else this.state.issues.set(this.issueKey(issue.key), issue);
   }
 
   async testConnection(): Promise<TrackerUser> {
@@ -385,9 +430,13 @@ export class FakeIssueTracker implements IssueTrackerProvider {
   ): Promise<TrackerIssue[]> {
     this.guard();
     const prefix = `${this.connection.siteId}/`;
-    return [...this.state.issues.entries()]
-      .filter(([id]) => id.startsWith(prefix))
-      .map(([, issue]) => issue)
+    const shared = this.shared();
+    const all = shared
+      ? shared.listIssues()
+      : [...this.state.issues.entries()]
+          .filter(([id]) => id.startsWith(prefix))
+          .map(([, issue]) => issue);
+    return all
       .filter((issue) => issue.assignee?.accountId === user.accountId)
       .filter((issue) => !filters.projectKeys || filters.projectKeys.includes(issue.projectKey))
       .filter((issue) => !filters.labels || filters.labels.every((l) => issue.labels.includes(l)))
@@ -403,7 +452,9 @@ export class FakeIssueTracker implements IssueTrackerProvider {
     this.guard();
     this.issue(key);
     const id = randomUUID();
-    this.state.comments.push({ siteId: this.connection.siteId, key, id, body });
+    const shared = this.shared();
+    if (shared) shared.addComment(key, { id, body });
+    else this.state.comments.push({ siteId: this.connection.siteId, key, id, body });
     return { id };
   }
 
@@ -415,11 +466,14 @@ export class FakeIssueTracker implements IssueTrackerProvider {
     ).find((s) => s.id === statusId);
     if (!status) throw new IntegrationError("transition_unavailable", "Status indisponível.");
     issue.status = { id: status.id, name: status.name };
+    this.save(issue);
   }
 
   async setLabels(key: string, labels: string[]): Promise<void> {
     this.guard();
-    this.issue(key).labels = [...labels];
+    const issue = this.issue(key);
+    issue.labels = [...labels];
+    this.save(issue);
   }
 
   validateTemplate(issue: TrackerIssue, requiredSections: string[]): TemplateValidation {
@@ -635,7 +689,7 @@ export class FakeIntegrations {
   readonly git: GitProviderFactory;
 
   constructor(options: FakeIntegrationsOptions) {
-    this.state = new FakeIntegrationsState(options.now);
+    this.state = new FakeIntegrationsState(options.now, options.sharedDir);
     this.issueTrackerAuth = new FakeIssueTrackerAuthProvider(this.state, options.jiraRedirectUri);
     this.gitAuth = new FakeGitAuthProvider(this.state, options.githubRedirectUri);
     this.issueTracker = {

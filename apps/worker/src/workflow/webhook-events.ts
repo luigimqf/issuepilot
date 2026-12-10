@@ -1,7 +1,8 @@
 // Job `webhook.process` (feature 009): a API já verificou a assinatura, conferiu o site, gravou a entrega e
 // normalizou o payload. Aqui só se decide o que fazer: tarefa que está na pipeline e cujo status ou labels
 // no Jira divergem do mapeamento do estado atual volta a `pending` e ganha um job de sincronização (mudança
-// manual no Jira não altera o estado interno; RF-014). O resto fica `ignored` (criação e edição: 010).
+// manual no Jira não altera o estado interno; RF-014). Tarefa criada ou editada (feature 010) vai para a
+// entrada na pipeline (`issue-intake.ts`), que relê a tarefa no Jira. O resto fica `ignored`.
 // A entrega traz o retrato da tarefa na hora do evento, e a nossa própria sincronização gera entregas: a
 // transição chega com as labels de antes, porque as labels são aplicadas logo depois. Por isso a entrega não
 // conta como divergência quando a sincronização da tarefa está pendente (o job lê o Jira na hora de rodar)
@@ -16,15 +17,22 @@ import {
 import {
   planExternalSync,
   resolveEffectiveMapping,
+  type IssueIntakeJobData,
   type IssueSyncJobData,
   type StatusMappingEntry,
   type WebhookEventsJobData,
 } from "@issue-pilot/domain";
+import type { IntakeContext, IntakeResult } from "./issue-intake.js";
 import { isRecord, isUuid } from "./tracker.js";
 
 export interface WebhookEventsDeps {
   db: DbClient;
   enqueueIssueSync: (job: IssueSyncJobData) => Promise<void>;
+  /**
+   * Entrada na pipeline para tarefa criada ou editada (feature 010): relê a tarefa no tracker e decide. Sem
+   * ela, esses eventos são ignorados.
+   */
+  intakeIssue?: (data: IssueIntakeJobData, context: IntakeContext) => Promise<IntakeResult>;
   /** Falha ao enfileirar a sincronização (a varredura das tarefas `pending` cobre). */
   onEnqueueError?: (issueId: string, error: unknown) => void;
   /** O processamento falhou na última tentativa (a entrega fica `failed`). */
@@ -35,6 +43,56 @@ export interface WebhookEventsDeps {
 export type WebhookEventsOutcome = "processed" | "ignored" | "failed" | "skipped";
 
 const TRACKER_CHANGES = ["issue.status_changed", "issue.labels_changed"];
+const INTAKE_EVENTS = ["issue.created", "issue.updated"];
+const ISSUE_KEY = /^[A-Z][A-Z0-9_]+-[0-9]+$/;
+
+/** Tarefas criadas ou editadas da entrega, uma por chave (a entrada relê a tarefa: basta uma vez). */
+function intakeRequests(
+  events: readonly unknown[],
+): Array<{ issueKey: string; optInLabelRemoved: boolean }> {
+  const byKey = new Map<string, boolean>();
+  for (const event of events) {
+    if (!isRecord(event) || !isRecord(event.data)) continue;
+    const { type, externalId } = event;
+    const { key, optInLabelRemoved } = event.data;
+    if (typeof type !== "string" || !INTAKE_EVENTS.includes(type)) continue;
+    if (typeof externalId !== "string" || externalId === "") continue;
+    if (typeof key !== "string" || !ISSUE_KEY.test(key)) continue;
+    byKey.set(key, (byKey.get(key) ?? false) || optInLabelRemoved === true);
+  }
+  return [...byKey].map(([issueKey, removed]) => ({ issueKey, optInLabelRemoved: removed }));
+}
+
+/**
+ * Roda a entrada para cada tarefa criada ou editada e devolve quantas estão (ou entraram) na pipeline.
+ * Tracker fora do ar é erro: o job tenta de novo, e na última tentativa a entrega fica `failed`.
+ */
+async function runIntake(
+  deps: WebhookEventsDeps,
+  tenantId: string,
+  deliveryRowId: string,
+  events: readonly unknown[],
+): Promise<number> {
+  if (!deps.intakeIssue) return 0;
+  let known = 0;
+  for (const request of intakeRequests(events)) {
+    const result = await deps.intakeIssue(
+      { tenantId, issueKey: request.issueKey },
+      {
+        trigger: "webhook",
+        edited: true,
+        optInLabelRemoved: request.optInLabelRemoved,
+        // A entrega refeita depois de uma falha passa de novo por aqui: o evento da label sai uma vez.
+        deliveryId: deliveryRowId,
+      },
+    );
+    if (result.status === "tracker_unavailable") throw new Error("tracker_unavailable");
+    if (result.status === "ok" && (result.outcome === "imported" || result.outcome === "updated")) {
+      known += 1;
+    }
+  }
+  return known;
+}
 
 /** Evento do Jira que este job trata: o id da tarefa, o status e as labels dela na hora do evento. */
 function trackerChange(
@@ -73,7 +131,11 @@ export async function processWebhookEvents(
 
   let processed: { known: number; toSync: string[] };
   try {
-    processed = await decide(deps.db, tenantId, deliveryRowId, provider === "jira" ? events : []);
+    const jiraEvents = provider === "jira" ? events : [];
+    // A entrada vem antes: a tarefa que acabou de entrar já nasce com a sincronização pendente, e a
+    // comparação com o mapeamento (abaixo) não pede outra.
+    const intakeKnown = await runIntake(deps, tenantId, deliveryRowId, jiraEvents);
+    processed = await decide(deps.db, tenantId, deliveryRowId, jiraEvents, intakeKnown);
   } catch (error) {
     if (!options.lastAttempt) throw error;
     // Última tentativa: a entrega não fica presa em `received`. O Jira não reentrega o que recebeu 202, então
@@ -110,9 +172,11 @@ async function decide(
   tenantId: string,
   deliveryRowId: string,
   events: readonly unknown[],
+  /** Tarefas da entrega que a entrada (feature 010) já achou ou pôs na pipeline. */
+  intakeKnown: number,
 ): Promise<{ known: number; toSync: string[] }> {
   return db.withTenant(tenantId, async (tx) => {
-    let knownIssues = 0;
+    let knownIssues = intakeKnown;
     const diverged: string[] = [];
     for (const event of events) {
       const change = trackerChange(event);

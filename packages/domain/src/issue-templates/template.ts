@@ -22,10 +22,15 @@ export interface TemplateField {
 
 /**
  * Rótulo como a leitura das seções da descrição o compara (`missingMarkdownSections`, em
- * packages/integrations): sem os espaços das pontas e sem diferenciar maiúsculas.
+ * packages/integrations): sem os espaços das pontas e sem diferenciar maiúsculas nem acentos ("Criterios de
+ * aceite" e "Critérios de aceite" são a mesma seção; feature 010).
  */
 export function normalizeFieldLabel(label: string): string {
-  return label.trim().toLowerCase();
+  return label
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLowerCase();
 }
 
 export type TemplateFieldProblem = "no_fields" | "duplicate_key" | "duplicate_label";

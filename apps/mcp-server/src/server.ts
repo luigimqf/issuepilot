@@ -6,6 +6,7 @@ import { createLocalEnvironment, type LocalEnvironment } from "./local-checks.js
 import { Session } from "./session.js";
 import { createTokenStore, type TokenStore } from "./token-store/index.js";
 import { registerHealthTools } from "./tools/health.js";
+import { registerIssueTools } from "./tools/issues.js";
 import { registerKnowledgeTool } from "./tools/knowledge.js";
 import { registerLoginTools } from "./tools/login.js";
 import { registerPendingTools } from "./tools/pending.js";
@@ -56,6 +57,7 @@ export function createServer(overrides: Partial<ServerDeps> = {}): McpServer {
   registerRulesTool(server, deps);
   registerHealthTools(server, deps);
   registerWorkflowTools(server, deps);
+  registerIssueTools(server, deps);
   registerPendingTools(server, deps);
   return server;
 }
