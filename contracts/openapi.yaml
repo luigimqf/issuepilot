@@ -1078,7 +1078,11 @@ paths:
     get:
       tags: [integrations]
       summary: Listar status disponíveis no issue tracker (de um projeto ou, sem projectKey, de todo o site)
-      description: Sem `projectKey`, devolve todos os status do site (usado no mapeamento padrão do tenant, que não tem projeto).
+      description: |
+        Sem `projectKey`, devolve todos os status do site (usado no mapeamento padrão do tenant, que não tem projeto).
+        No Jira, projetos gerenciados pela equipe têm status próprios, e o site pode ter mais de um status com o
+        mesmo nome: o status que pertence a um só projeto vem com `projectKey` e `projectName`, para a tela
+        mostrar de qual projeto ele é. Status compartilhado pelo site vem sem os dois campos.
       operationId: listIssueTrackerStatuses
       x-permission: status_mappings.manage
       x-feature: 002-integracoes
@@ -1099,6 +1103,8 @@ paths:
                       properties:
                         id: { type: string }
                         name: { type: string }
+                        projectKey: { type: string, description: "chave do projeto do Jira dono do status; ausente em status do site" }
+                        projectName: { type: string, description: "nome do projeto do Jira dono do status; ausente em status do site" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "424": { $ref: "#/components/responses/IntegrationUnavailable" }
@@ -1768,11 +1774,22 @@ paths:
     post:
       tags: [issues]
       summary: Transicionar a tarefa (MCP transition_issue) — validado pela máquina de estados
+      description: |
+        A máquina de estados de `packages/domain` decide pelo estado atual, pelo destino e pelo ator.
+        Transição que não existe no glossário → 409 INVALID_TRANSITION ("Não é possível passar de {de} para {para}.").
+        Transição que existe mas é de outro ator → 403 FORBIDDEN ("Você não pode fazer esta transição.").
+        Atores aceitos nesta rota: o usuário com `pipeline.execute` no projeto da tarefa (transições de
+        Developer/Tech Lead) e, com o header `X-Issue-Pilot-Agent`, o agente da transição (`spec-writer` em
+        `spec_generating → spec_review`; `implementer` em `implementing → quality_check`). Transições de sistema
+        e de webhook não passam por esta rota. Tarefa de projeto que o usuário não enxerga → 404.
+        O estado e o evento `issue.transitioned` são gravados na mesma transação; a sincronização com o issue
+        tracker é assíncrona (a resposta traz `externalSyncStatus: pending`).
       operationId: transitionIssue
       x-permission: pipeline.execute
       x-feature: 009-workflow-sync
       parameters:
         - $ref: "#/components/parameters/IssueKey"
+        - $ref: "#/components/parameters/AgentHeader"
       requestBody:
         required: true
         content:
@@ -1789,6 +1806,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Issue" }
+        "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -1797,11 +1815,18 @@ paths:
     post:
       tags: [issues]
       summary: Comentar na tarefa do issue tracker (MCP add_issue_comment)
+      description: |
+        O comentário é enfileirado para o worker, que o publica no issue tracker com até 8 tentativas (espera
+        exponencial até 1 h), depois de uma espera de 5 s. O evento `issue.comment_requested` registra o pedido
+        sem o texto. Se a fila não aceitar o job a tempo, a resposta é 503 e nada fica pendente (o texto só existe
+        no job): o job que chegar à fila depois do 503 é retirado antes de rodar. Se o pedido não puder ser
+        registrado depois de o job entrar na fila, o job também é retirado e a resposta é 500.
       operationId: addIssueComment
       x-permission: pipeline.execute
       x-feature: 009-workflow-sync
       parameters:
         - $ref: "#/components/parameters/IssueKey"
+        - $ref: "#/components/parameters/AgentHeader"
       requestBody:
         required: true
         content:
@@ -1817,6 +1842,8 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
 
   # ───────────── specs ─────────────
   /issues/{issueKey}/spec:
@@ -2265,11 +2292,15 @@ paths:
         Assinatura: `X-Hub-Signature-256` = `sha256=` + HMAC-SHA256 hex do corpo cru com `GITHUB_APP_WEBHOOK_SECRET`,
         comparada em tempo constante. O tenant vem de `installation.id` do payload (→ `integrations.external_account_id`).
         Idempotente por `X-GitHub-Delivery`. Instalação sem integração ativa: entrega ignorada (200), sem gravar nada.
-        Feature 003 (recebimento mínimo): só `push` ao branch padrão de um repositório vinculado é processado, antes
-        da resposta (202): o `CLAUDE.md` é revalidado no commit `after`. Outros eventos, push em outro branch ou em
-        repositório não vinculado: 200, sem gravar nada. Reentrega (mesmo `X-GitHub-Delivery`) de entrega já
+        `push` ao branch padrão de um repositório vinculado (feature 003): processado antes da resposta (202), sem
+        fila: o `CLAUDE.md` é revalidado no commit `after`. Reentrega (mesmo `X-GitHub-Delivery`) de entrega já
         processada: 200. Reentrega de entrega que falhou (`failed`) ou que ficou presa em `received` por mais de 5
-        minutos (processo interrompido): processada de novo (202). A feature 009 estende o endpoint (PR, instalação, fila).
+        minutos (processo interrompido): processada de novo (202).
+        `installation` com a ação `deleted` (feature 009): a integração do GitHub do tenant é desconectada
+        (evento `integration.disconnected`, ator `webhook`), antes da resposta (202).
+        Os demais eventos de uma instalação com integração ativa (outras ações de `installation`,
+        `installation_repositories`, push em outro branch ou em repositório não vinculado, eventos de PR até a
+        feature 014): 200, com a entrega gravada como `ignored`.
       operationId: receiveGithubWebhook
       security: []
       x-feature: 003-projetos-repositorios
@@ -2283,25 +2314,36 @@ paths:
           application/json:
             schema: { type: object, additionalProperties: true }
       responses:
-        "202": { description: Aceito (na 003, processado antes da resposta; a 009 passa a enfileirar) }
+        "202": { description: Aceito e processado antes da resposta }
         "200": { description: Entrega repetida (já processada ou em andamento), evento não tratado ou sem integração ativa; ignorada }
+        "400": { description: Corpo que não é JSON válido (recusado antes da verificação da assinatura; nada é gravado) }
         "401": { $ref: "#/components/responses/Unauthorized" }
-  /webhooks/jira/{integrationId}:
+  /webhooks/jira:
     post:
       tags: [webhooks]
       summary: Receber eventos do Jira (tarefa criada/atualizada)
       description: |
-        URL registrada pela API no site do Jira ao conectar (`<WEBHOOK_BASE_URL>/webhooks/jira/{integrationId}`).
+        URL única do app (ADR-0012), registrada pela API no site do Jira (`<WEBHOOK_BASE_URL>/webhooks/jira`): o
+        Jira aceita uma URL de webhook por conta e app.
         Assinatura: JWT no header `Authorization: Bearer`, assinado com `JIRA_OAUTH_CLIENT_SECRET` (webhooks de apps
         OAuth 2.0 da Atlassian). O JWT precisa de `iss` = client id do app e `context.cloudId` (senão 401). O tenant
-        vem do `integrationId` da rota. Idempotente por `X-Atlassian-Webhook-Identifier`.
-        Integração inexistente ou desconectada, ou `context.cloudId` diferente do site da integração
-        (`external_account_id`; ex. webhook órfão de um site anterior): entrega ignorada (200), sem gravar nada.
+        vem do site e do webhook que casou: integrações do Jira não desconectadas com `external_account_id` =
+        `context.cloudId` e algum id de `matchedWebhookIds` (corpo) entre os webhooks registrados. Se a entrega
+        casar com webhooks de mais de um tenant, é gravada e enfileirada em cada um. Idempotente por
+        `X-Atlassian-Webhook-Identifier`, dentro de cada tenant.
+        Sem `matchedWebhookIds`, ou sem integração ativa com esse site e esse webhook (ex. webhook órfão de um
+        site ou de uma conexão anterior): entrega ignorada (200), sem gravar nada.
+        Feature 009: `jira:issue_updated` com mudança de status ou de labels é enfileirado para o worker (202),
+        que reaplica o mapeamento quando a tarefa já está na pipeline e o status ou as labels divergem do estado
+        atual. Não conta como divergência a entrega cujo evento (`timestamp` do corpo) é anterior à última
+        sincronização concluída da tarefa, nem a que chega com a sincronização pendente: em geral é o aviso da
+        mudança feita pela própria sincronização. Qualquer outra entrega fica gravada como `ignored` (200); criação e edição de tarefa entram na
+        feature 010. Se a fila não aceitar o job, a entrega fica `failed` e a resposta é 503: a reentrega do
+        Jira (mesmo identificador) é processada de novo.
       operationId: receiveJiraWebhook
       security: []
       x-feature: 009-workflow-sync
       parameters:
-        - $ref: "#/components/parameters/IntegrationId"
         - { name: Authorization, in: header, required: true, schema: { type: string } }
         - { name: X-Atlassian-Webhook-Identifier, in: header, required: true, schema: { type: string } }
       requestBody:
@@ -2311,8 +2353,10 @@ paths:
             schema: { type: object, additionalProperties: true }
       responses:
         "202": { description: Aceito (processado de forma assíncrona) }
-        "200": { description: Entrega repetida ou sem integração ativa; ignorada }
+        "200": { description: Entrega repetida, evento não tratado ou sem integração ativa; ignorada }
+        "400": { description: Corpo que não é JSON válido (recusado antes da verificação da assinatura; nada é gravado) }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
 
 components:
   securitySchemes:
@@ -2944,7 +2988,7 @@ components:
       type: object
       required: [key, group, title, status, blocking, message, priority]
       properties:
-        key: { type: string, example: claude_md.present }
+        key: { type: string, example: claude_md.present, description: "chave do catálogo (ex. `integrations.issue_tracker_webhook`, `integrations.status_mapping`, `integrations.status_sync`)" }
         title: { type: string, description: "nome do item, mostrado também quando está ok (ex. \"Jira conectado\")" }
         group:
           type: string

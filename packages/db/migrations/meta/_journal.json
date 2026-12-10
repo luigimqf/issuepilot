@@ -99,6 +99,20 @@
       "when": 1796769209018,
       "tag": "0013_config_health",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796834119665,
+      "tag": "0014_issues",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1796906536428,
+      "tag": "0015_jira_webhook_single_url",
+      "breakpoints": true
     }
   ]
 }

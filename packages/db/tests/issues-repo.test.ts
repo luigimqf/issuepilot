@@ -1,0 +1,350 @@
+// Repositório de tarefas e lookups sem tenant da feature 009, contra Postgres real.
+import { randomUUID } from "node:crypto";
+import { sql as rawSql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  createDbClient,
+  eventsRepo,
+  identityRepo,
+  issuesRepo,
+  projectsRepo,
+  webhookDeliveriesRepo,
+  type DbClient,
+} from "../src/index.js";
+
+function requiredEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`Variável ${name} não definida (veja .env.example).`);
+  return value;
+}
+
+let client: DbClient;
+
+interface Tenant {
+  tenantId: string;
+  userId: string;
+  projectId: string;
+}
+
+async function createTenant(): Promise<Tenant> {
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const projectId = randomUUID();
+  const slug = `t-${tenantId.slice(0, 8)}`;
+  await client.withPlatform((tx) =>
+    tx.execute(rawSql`
+      insert into tenants (id, name, slug, workos_organization_id)
+      values (${tenantId}, ${`Tenant ${slug}`}, ${slug}, ${`org_${tenantId}`})`),
+  );
+  await client.withTenant(tenantId, async (tx) => {
+    await identityRepo.insertUser(tx, {
+      id: userId,
+      tenantId,
+      workosUserId: `user_${userId}`,
+      email: `ana-${slug}@exemplo.com`,
+      name: "Ana",
+    });
+    await projectsRepo.insertProject(tx, { id: projectId, tenantId, name: "Pagamentos" });
+  });
+  return { tenantId, userId, projectId };
+}
+
+let n = 0;
+async function seedIssue(
+  t: Tenant,
+  state: Parameters<typeof issuesRepo.insertIssue>[1]["state"],
+  extra: Partial<Parameters<typeof issuesRepo.insertIssue>[1]> = {},
+) {
+  n += 1;
+  return client.withTenant(t.tenantId, (tx) =>
+    issuesRepo.insertIssue(tx, {
+      id: randomUUID(),
+      tenantId: t.tenantId,
+      projectId: t.projectId,
+      externalProvider: "jira",
+      externalId: randomUUID(),
+      externalKey: `PAG-${n}`,
+      externalUrl: `https://acme.atlassian.net/browse/PAG-${n}`,
+      title: `Tarefa ${n}`,
+      issueType: "feature",
+      state,
+      ...extra,
+    }),
+  );
+}
+
+const actor = (t: Tenant) => ({ actorType: "user" as const, actorId: t.userId });
+
+beforeAll(() => {
+  client = createDbClient(requiredEnv("DATABASE_URL"), { max: 4 });
+});
+
+afterAll(async () => {
+  await client.close();
+});
+
+describe("issuesRepo", () => {
+  it("insere e acha pela chave; chave de outro tenant não aparece", async () => {
+    const [acme, globex] = [await createTenant(), await createTenant()];
+    const issue = await seedIssue(acme, "ready");
+    expect(issue).toMatchObject({
+      state: "ready",
+      externalSyncStatus: "pending",
+      gateIteration: 0,
+    });
+    const found = await client.withTenant(acme.tenantId, (tx) =>
+      issuesRepo.findByKey(tx, issue.externalKey),
+    );
+    expect(found?.id).toBe(issue.id);
+    const other = await client.withTenant(globex.tenantId, (tx) =>
+      issuesRepo.findByKey(tx, issue.externalKey),
+    );
+    expect(other).toBeNull();
+  });
+
+  it("applyTransition muda o estado e grava issue.transitioned na mesma transação", async () => {
+    const t = await createTenant();
+    const issue = await seedIssue(t, "ready", { externalSyncStatus: "synced" });
+    const updated = await client.withTenant(t.tenantId, (tx) =>
+      issuesRepo.applyTransition(tx, {
+        issue,
+        to: "spec_generating",
+        effects: { previousState: "ready" },
+        actor: actor(t),
+        payload: { trigger: "api" },
+      }),
+    );
+    expect(updated).toMatchObject({
+      state: "spec_generating",
+      previousState: "ready",
+      externalSyncStatus: "pending",
+      externalSyncError: null,
+    });
+    expect(updated!.stateChangedAt.getTime()).toBeGreaterThanOrEqual(
+      issue.stateChangedAt.getTime(),
+    );
+    const events = await client.withTenant(t.tenantId, (tx) =>
+      eventsRepo.listEventsByType(tx, "issue.transitioned"),
+    );
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      issueId: issue.id,
+      projectId: t.projectId,
+      fromState: "ready",
+      toState: "spec_generating",
+      actorType: "user",
+      actorId: t.userId,
+      payload: { trigger: "api" },
+    });
+  });
+
+  it("falha depois da transição desfaz o estado e o evento", async () => {
+    const t = await createTenant();
+    const issue = await seedIssue(t, "ready");
+    await expect(
+      client.withTenant(t.tenantId, async (tx) => {
+        await issuesRepo.applyTransition(tx, {
+          issue,
+          to: "spec_generating",
+          effects: {},
+          actor: actor(t),
+          payload: {},
+        });
+        throw new Error("falha simulada");
+      }),
+    ).rejects.toThrow("falha simulada");
+    const after = await client.withTenant(t.tenantId, async (tx) => ({
+      issue: await issuesRepo.findById(tx, issue.id),
+      events: await eventsRepo.listEventsByType(tx, "issue.transitioned"),
+    }));
+    expect(after.issue?.state).toBe("ready");
+    expect(after.events).toHaveLength(0);
+  });
+
+  it("duas transições a partir da mesma leitura: só uma vence e só um evento é gravado", async () => {
+    const t = await createTenant();
+    const issue = await seedIssue(t, "spec_review");
+    const attempt = (to: "spec_approved" | "spec_generating") =>
+      client.withTenant(t.tenantId, (tx) =>
+        issuesRepo.applyTransition(tx, { issue, to, effects: {}, actor: actor(t), payload: {} }),
+      );
+    const results = await Promise.all([attempt("spec_approved"), attempt("spec_generating")]);
+    expect(results.filter((r) => r !== null)).toHaveLength(1);
+    const events = await client.withTenant(t.tenantId, (tx) =>
+      eventsRepo.listEventsByType(tx, "issue.transitioned"),
+    );
+    expect(events).toHaveLength(1);
+  });
+
+  it("efeitos: zera gate_iteration e limpa previous_state", async () => {
+    const t = await createTenant();
+    const issue = await seedIssue(t, "impl_review", { gateIteration: 2, previousState: "ready" });
+    const updated = await client.withTenant(t.tenantId, (tx) =>
+      issuesRepo.applyTransition(tx, {
+        issue,
+        to: "implementing",
+        effects: { resetGateIteration: true, previousState: null },
+        actor: actor(t),
+        payload: {},
+      }),
+    );
+    expect(updated).toMatchObject({ gateIteration: 0, previousState: null });
+  });
+
+  it("markSyncResult só grava se o estado não mudou desde a leitura", async () => {
+    const t = await createTenant();
+    const issue = await seedIssue(t, "spec_review");
+    const moved = await client.withTenant(t.tenantId, (tx) =>
+      issuesRepo.applyTransition(tx, {
+        issue,
+        to: "spec_approved",
+        effects: {},
+        actor: actor(t),
+        payload: {},
+      }),
+    );
+    const stale = await client.withTenant(t.tenantId, (tx) =>
+      issuesRepo.markSyncResult(tx, issue, { status: "synced" }),
+    );
+    expect(stale).toBe(false);
+    const fresh = await client.withTenant(t.tenantId, (tx) =>
+      issuesRepo.markSyncResult(tx, moved!, { status: "failed", error: "status_not_found" }),
+    );
+    expect(fresh).toBe(true);
+    const row = await client.withTenant(t.tenantId, (tx) => issuesRepo.findById(tx, issue.id));
+    expect(row).toMatchObject({
+      externalSyncStatus: "failed",
+      externalSyncError: "status_not_found",
+      lastSyncedAt: null,
+    });
+    await client.withTenant(t.tenantId, (tx) =>
+      issuesRepo.markSyncResult(tx, row!, { status: "synced" }),
+    );
+    const synced = await client.withTenant(t.tenantId, (tx) => issuesRepo.findById(tx, issue.id));
+    expect(synced).toMatchObject({ externalSyncStatus: "synced", externalSyncError: null });
+    expect(synced!.lastSyncedAt).toBeInstanceOf(Date);
+  });
+
+  it("falhas por escopo: reenfileirar devolve as tarefas a pending; estados com status apagado", async () => {
+    const t = await createTenant();
+    const otherProject = randomUUID();
+    await client.withTenant(t.tenantId, (tx) =>
+      projectsRepo.insertProject(tx, { id: otherProject, tenantId: t.tenantId, name: "CRM" }),
+    );
+    const failed = { externalSyncStatus: "failed" as const };
+    const a = await seedIssue(t, "spec_approved", {
+      ...failed,
+      externalSyncError: "status_not_found",
+    });
+    await seedIssue(t, "done", { ...failed, externalSyncError: "status_not_found" });
+    await seedIssue(t, "implementing", { ...failed, externalSyncError: "transition_unavailable" });
+    const b = await seedIssue(t, "spec_approved", {
+      ...failed,
+      externalSyncError: "status_not_found",
+      projectId: otherProject,
+    });
+    const stale = (projectId: string | null) =>
+      client.withTenant(t.tenantId, (tx) => issuesRepo.listStaleMappedStates(tx, projectId));
+    const byJson = (x: object, y: object) => JSON.stringify(x).localeCompare(JSON.stringify(y));
+    expect((await stale(null)).sort(byJson)).toEqual(
+      [
+        { projectId: t.projectId, state: "done" },
+        { projectId: t.projectId, state: "spec_approved" },
+        { projectId: otherProject, state: "spec_approved" },
+      ].sort(byJson),
+    );
+    expect(await stale(otherProject)).toEqual([
+      { projectId: otherProject, state: "spec_approved" },
+    ]);
+
+    const requeued = await client.withTenant(t.tenantId, (tx) =>
+      issuesRepo.requeueFailedSync(tx, otherProject),
+    );
+    expect(requeued).toEqual([b.id]);
+    const all = await client.withTenant(t.tenantId, (tx) => issuesRepo.requeueFailedSync(tx, null));
+    expect(all).toHaveLength(3);
+    expect(all).toContain(a.id);
+    expect(await stale(null)).toEqual([]);
+  });
+
+  it("markSyncPending: divergência detectada devolve a tarefa sincronizada a pending", async () => {
+    const t = await createTenant();
+    const issue = await seedIssue(t, "implementing", { externalSyncStatus: "synced" });
+    await client.withTenant(t.tenantId, (tx) => issuesRepo.markSyncPending(tx, issue.id));
+    const row = await client.withTenant(t.tenantId, (tx) => issuesRepo.findById(tx, issue.id));
+    expect(row?.externalSyncStatus).toBe("pending");
+  });
+});
+
+describe("lookups sem tenant (funções SECURITY DEFINER)", () => {
+  it("timeout: só tarefas em spec_generating desde antes do corte, com tenant e id", async () => {
+    const t = await createTenant();
+    const old = new Date(Date.now() - 3 * 60 * 60 * 1000);
+    const stuck = await seedIssue(t, "spec_generating", { stateChangedAt: old });
+    const recent = await seedIssue(t, "spec_generating");
+    const otherState = await seedIssue(t, "ready", { stateChangedAt: old });
+    const rows = await client.listTimedOutSpecGenerating(new Date(Date.now() - 2 * 60 * 60 * 1000));
+    const mine = rows.filter((r) => r.tenantId === t.tenantId);
+    expect(mine).toEqual([{ tenantId: t.tenantId, issueId: stuck.id }]);
+    expect(mine.map((r) => r.issueId)).not.toContain(recent.id);
+    expect(mine.map((r) => r.issueId)).not.toContain(otherState.id);
+  });
+
+  it("sincronização pendente: só pending sem mudança desde antes do corte", async () => {
+    const t = await createTenant();
+    const pending = await seedIssue(t, "ready");
+    await seedIssue(t, "ready", { externalSyncStatus: "synced" });
+    const future = new Date(Date.now() + 60_000);
+    const rows = (await client.listIssuesPendingSync(future)).filter(
+      (r) => r.tenantId === t.tenantId,
+    );
+    expect(rows).toEqual([{ tenantId: t.tenantId, issueId: pending.id }]);
+    const past = new Date(Date.now() - 60_000);
+    expect(
+      (await client.listIssuesPendingSync(past)).filter((r) => r.tenantId === t.tenantId),
+    ).toEqual([]);
+  });
+
+  it("integrações do Jira pelo site e pelo webhook: sem site ou sem id, nenhuma", async () => {
+    expect(await client.findJiraIntegrationsByWebhook(randomUUID(), ["1"])).toEqual([]);
+    expect(await client.findJiraIntegrationsByWebhook(randomUUID(), [])).toEqual([]);
+  });
+
+  it("retenção: apaga só as entregas mais antigas que o corte, de qualquer tenant", async () => {
+    const [acme, globex] = [await createTenant(), await createTenant()];
+    const ids: Record<string, string> = {};
+    for (const t of [acme, globex]) {
+      for (const age of ["old", "new"]) {
+        const deliveryId = `${age}-${randomUUID()}`;
+        ids[`${t.tenantId}-${age}`] = deliveryId;
+        await client.withTenant(t.tenantId, async (tx) => {
+          const id = await webhookDeliveriesRepo.insertDelivery(tx, {
+            id: randomUUID(),
+            tenantId: t.tenantId,
+            provider: "github",
+            deliveryId,
+            eventType: "ping",
+            status: "ignored",
+          });
+          if (age === "old") {
+            await tx.execute(rawSql`
+              update webhook_deliveries set received_at = now() - interval '31 days' where id = ${id}`);
+          }
+        });
+      }
+    }
+    // Corte de 30 dias e 12 h: só as entregas de 31 dias deste teste (e outras tão antigas quanto) saem.
+    const deleted = await client.purgeWebhookDeliveries(
+      new Date(Date.now() - 30.5 * 24 * 60 * 60 * 1000),
+    );
+    expect(deleted).toBeGreaterThanOrEqual(2);
+    for (const t of [acme, globex]) {
+      const find = (age: string) =>
+        client.withTenant(t.tenantId, (tx) =>
+          webhookDeliveriesRepo.findDelivery(tx, "github", ids[`${t.tenantId}-${age}`]!),
+        );
+      expect(await find("old")).toBeNull();
+      expect(await find("new")).toMatchObject({ status: "ignored" });
+    }
+  });
+});

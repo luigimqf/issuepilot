@@ -332,6 +332,7 @@ Perfil técnico próprio de um repositório (feature 004): sobrepõe a stack e o
 **Quem pode ler/escrever:** leitura (sem credenciais, `GET /integrations`): qualquer usuário do tenant (a tela de Mapeamento de status precisa saber se o Jira está conectado); conectar, testar e desconectar: `integrations.manage`. A API nunca devolve `encrypted_credentials`.
 **Lookup sem tenant (ADR-0008):** o webhook do GitHub chega sem tenant; a função `SECURITY DEFINER` `integration_by_github_installation(installation_id)` devolve só `(tenant_id, integration_id)` de integração não desconectada, com policy própria (padrão de `security_definer_lookup`). Criada na feature 003 (recebimento do `push`).
 **Renovação de webhooks sem tenant:** o worker acha as integrações do Jira a renovar com a função `SECURITY DEFINER` `jira_webhooks_due_for_refresh(before)`, que devolve só `(tenant_id, integration_id)` (feature 002).
+**Webhook do Jira sem tenant (feature 009, ADR-0012):** a rota `POST /webhooks/jira` acha as integrações com a função `SECURITY DEFINER` `jira_integrations_by_webhook(cloud_id, webhook_ids)`, que devolve só `(tenant_id, integration_id)` das integrações Jira não desconectadas daquele site (`external_account_id`) com algum dos ids em `webhook_external_ids`.
 **Reconciliação do webhook do Jira sem tenant:** o job diário `jira.webhooks.reconcile` acha as integrações com a função `SECURITY DEFINER` `jira_integrations_connected()`, que devolve só `(tenant_id, integration_id)` das integrações Jira `connected` (feature 003).
 
 ### TenantDataKey (`tenant_data_keys`)
@@ -493,7 +494,7 @@ As três tabelas nascem na feature 006.
 
 ### Issue (`issues`)
 
-Espelho de uma tarefa do issue tracker com o estado interno da pipeline.
+Espelho de uma tarefa do issue tracker com o estado interno da pipeline. A tabela nasce na feature 009 (migração `0014_issues`); a importação das tarefas chega na 010.
 
 | Campo | Tipo | Obrigatório | Regras |
 |---|---|---|---|
@@ -511,18 +512,22 @@ Espelho de uma tarefa do issue tracker com o estado interno da pipeline.
 | state | issue_state | sim | |
 | state_changed_at | timestamptz | sim | |
 | dor_missing_fields | text[] | sim | padrão `[]` |
-| previous_state | issue_state | não | estado antes de `spec_generating` (para o timeout de 2 h) |
+| previous_state | issue_state | não | estado antes de `spec_generating` (para o timeout de 2 h); gravado ao entrar em `spec_generating`. Nulo no timeout = volta para `ready` |
 | external_updated_at | timestamptz | não | última edição da tarefa no Jira |
 | branch_name | text | não | |
-| gate_iteration | int | sim | padrão 0; zera ao entrar em `implementing` vindo de checkpoint |
-| external_sync_status | text | sim | `synced` / `pending` / `failed` |
+| gate_iteration | int | sim | padrão 0; zera ao entrar em `implementing` vindo de checkpoint (`spec_approved`, `impl_review` ou `in_code_review`) |
+| external_sync_status | text | sim | `synced` / `pending` / `failed` (check); padrão `pending`. Toda transição volta a `pending` |
+| external_sync_error | text | não | código da última falha de sincronização: `status_not_found` (o status mapeado não existe mais no projeto do tracker), `transition_unavailable` (o workflow não tem caminho), `not_found`, `forbidden`, `revoked`, `disconnected`, `unavailable`; nulo em `synced` e `pending` |
 | last_synced_at | timestamptz | não | |
 | created_at, updated_at | timestamptz | sim | UTC |
 
-**Índices:** `(tenant_id, external_provider, external_id)` único; `(tenant_id, external_key)` único; `(tenant_id, assignee_user_id, state)`; `(state, state_changed_at)` para o job de timeout.
+**Índices:** `(tenant_id, external_provider, external_id)` único; `(tenant_id, external_key)` único; `(tenant_id, assignee_user_id, state)`; `(state, state_changed_at)` para o job de timeout; `(tenant_id, project_id) WHERE external_sync_status = 'failed'` (saúde da configuração e reenfileiramento ao salvar o mapeamento).
 **Entrada:** só tarefas com a label `issue-pilot` em projeto com `issue_tracker_project_key` mapeado.
 **Exclusão:** proibida (histórico de auditoria).
 **Regra:** `state` só muda pela máquina de estados de `packages/domain`, na mesma transação do `DomainEvent`.
+**Exclusão no banco:** o `app_user` não tem `DELETE` na tabela.
+**Sincronização (feature 009):** depois do commit da transição, o job `issue.sync` (fila `workflow`) deixa o tracker igual ao mapeamento efetivo do estado atual: aplica o status mapeado (se houver) e as labels (tira as labels de todos os estados do mapeamento efetivo, põe as do estado atual e mantém as demais). 8 tentativas, espera exponencial de 1 min até 1 h; na última, `failed` com `external_sync_error`. Credencial revogada ou integração desconectada: `failed` na hora. O job só marca `synced` (ou `failed`) se o estado não mudou durante a execução; se mudou, aplica de novo com o estado novo. Uma transição recomeça o job que espera a próxima tentativa (roda na hora, com as 8 tentativas); a varredura não recomeça. Quando o job termina, o worker relê a tarefa e, se ela voltou a `pending` enquanto ele rodava, enfileira a sincronização de novo.
+**Jobs sem tenant (feature 009):** o worker acha as tarefas com as funções `SECURITY DEFINER` `issues_spec_generating_timed_out(before)` (em `spec_generating` desde antes de `before`; timeout de 2 h, a cada 10 minutos) e `issues_pending_sync(before)` (`pending` desde antes de `before`; varredura a cada 10 minutos, para o job que não entrou na fila). As duas devolvem só `(tenant_id, issue_id)`, com policy própria (padrão de `security_definer_lookup`).
 
 ### Spec (`specs`), SpecVersion (`spec_versions`) e PlanTask (`plan_tasks`)
 
@@ -661,7 +666,7 @@ Log imutável de tudo o que acontece. Alimenta a auditoria e o analytics futuro.
 | actor_type | actor_type | sim | |
 | actor_id | text | não | `users.id`, nome do agente ou do provedor |
 | on_behalf_of_user_id | uuid | não | quando `actor_type = agent`: dev que executou (header `X-Issue-Pilot-Agent`) |
-| event_type | text | sim | ex. `issue.transitioned`, `spec.version_created`, `checkpoint.approved`, `feedback.submitted`, `gate.recorded`, `override.requested`, `override.decided`, `scope_change.decided`, `tenant.settings_updated`, `rule.version_created` (com `rule_version_ids` e, em regra de projeto ou repositório, `project_id`), `rule.approved`, `rule.rejected`, `rule.archived`, `role.assigned`, `integration.connected`, `cli_token.issued` (payload: id do token e `userId` do dono), `cli_token.revoked` (payload: id do token, `userId` do dono e `reason`: `self`, `admin` ou `user_deactivated`; um evento por token; nunca o rótulo da máquina nem o token), `project.created`, `project.updated`, `project.archived`, `project.unarchived`, `repository.linked`, `repository.unlinked`, `repository.claude_md_checked` (só quando status ou seções faltando mudam), `company_profile.updated`, `project_profile.updated`, `repository_profile.updated`, `repository_profile.removed`, `issue_template.created`, `issue_template.updated`, `issue_template.deleted`, `knowledge.document_uploaded` (versão 1 e novas versões), `knowledge.document_indexed`, `knowledge.document_ingestion_failed`, `knowledge.document_archived`. Em regra sugerida pela IA, `rule.version_created` tem `actor_type = system`. Os eventos `knowledge.*` levam ids, tipo, escopo, versão, tamanho e formato; nunca o título, o nome do arquivo nem o conteúdo |
+| event_type | text | sim | ex. `issue.transitioned`, `spec.version_created`, `checkpoint.approved`, `feedback.submitted`, `gate.recorded`, `override.requested`, `override.decided`, `scope_change.decided`, `tenant.settings_updated`, `rule.version_created` (com `rule_version_ids` e, em regra de projeto ou repositório, `project_id`), `rule.approved`, `rule.rejected`, `rule.archived`, `role.assigned`, `integration.connected`, `cli_token.issued` (payload: id do token e `userId` do dono), `cli_token.revoked` (payload: id do token, `userId` do dono e `reason`: `self`, `admin` ou `user_deactivated`; um evento por token; nunca o rótulo da máquina nem o token), `project.created`, `project.updated`, `project.archived`, `project.unarchived`, `repository.linked`, `repository.unlinked`, `repository.claude_md_checked` (só quando status ou seções faltando mudam), `company_profile.updated`, `project_profile.updated`, `repository_profile.updated`, `repository_profile.removed`, `issue_template.created`, `issue_template.updated`, `issue_template.deleted`, `knowledge.document_uploaded` (versão 1 e novas versões), `knowledge.document_indexed`, `knowledge.document_ingestion_failed`, `knowledge.document_archived`, `issue.external_synced` (payload: estado, id do status aplicado ou nulo e labels aplicadas; ator `system`), `issue.external_sync_failed` (payload: estado e código do erro), `issue.external_change_detected` (ator `webhook`; payload: o que divergiu, `status` e/ou `labels`), `issue.comment_requested` (payload: id do comentário e tamanho; nunca o texto), `issue.comment_posted`, `issue.comment_failed`. `issue.transitioned` leva `from_state`/`to_state` e, no payload, `trigger` (`api` ou `timeout`) e `reason` quando informado. `integration.disconnected` pelo webhook `installation.deleted` do GitHub tem ator `webhook` e `reason: installation_deleted`. Em regra sugerida pela IA, `rule.version_created` tem `actor_type = system`. Os eventos `knowledge.*` levam ids, tipo, escopo, versão, tamanho e formato; nunca o título, o nome do arquivo nem o conteúdo |
 | from_state | issue_state | não | em transições |
 | to_state | issue_state | não | em transições |
 | spec_version | int | não | |
@@ -702,7 +707,7 @@ Consumo da IA do servidor (D9). Somente inserção.
 |---|---|---|---|
 | id | uuid | sim | |
 | tenant_id | uuid | sim | FK |
-| issue_id | uuid | não | nulo em operações sem tarefa (ex. ingestão, consistência). Sem FK até `issues` existir (features 009/010) |
+| issue_id | uuid | não | nulo em operações sem tarefa (ex. ingestão, consistência). FK composta `(tenant_id, issue_id)` → `issues` (migração `0014_issues`, feature 009) |
 | operation | ai_operation | sim | |
 | provider | text | sim | `anthropic` / `voyage` |
 | model | text | sim | |
@@ -751,8 +756,9 @@ Avisos de consistência calculados no worker (ADR-0007) e exibidos na saúde da 
 | received_at | timestamptz | sim | UTC |
 | processed_at | timestamptz | não | UTC |
 
-**Retenção:** 30 dias (job diário apaga entregas mais antigas; chega com a feature 009).
-**Feature 003:** a tabela nasce aqui e grava só as entregas processadas (push no branch padrão de repositório vinculado); a 009 passa a gravar os demais eventos.
+**Retenção:** 30 dias. O job diário `webhooks.deliveries.purge` (05:00 UTC, fila `workflow`, feature 009) chama a função `SECURITY DEFINER` `purge_webhook_deliveries(before)`, que apaga as entregas recebidas antes de `before` em todos os tenants e devolve a contagem.
+**Feature 003:** a tabela nasce aqui e grava só as entregas processadas (push no branch padrão de repositório vinculado).
+**Feature 009:** entrega não tratada de tenant conhecido (instalação do GitHub com integração ativa; integração do Jira não desconectada, do mesmo site e com o webhook que casou) é gravada como `ignored`. Entrega do Jira enfileirada fica `received` até o worker terminar (`processed` ou `ignored`); se a fila recusar, `failed` (código `queue`); se o processamento falhar nas 3 tentativas do job, `failed` (código `internal`).
 **Reentrega:** o único `(tenant_id, provider, delivery_id)` barra a repetição de entrega `processed`. Entrega `failed`, ou `received` há mais de 5 minutos (processo interrompido), é retomada pela reentrega do fornecedor (mesmo `delivery_id`): a linha volta a `received` (com `received_at` da reentrega) e é processada de novo.
 
 ## Regras de integridade entre entidades

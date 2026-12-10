@@ -45,6 +45,9 @@ const testEnv = {
   // cita) e a checagem CLAUDE.md × regra sem a espera de 60 s.
   PLUGIN_MIN_VERSION: "0.1.0",
   CLAUDE_MD_CONSISTENCY_DELAY_MS: "0",
+  // Sincronização com o Jira (feature 009): a espera entre tentativas começa em 200 ms (em produção, 1 min),
+  // para os cenários "Jira indisponível" e "Falha permanente" não levarem horas (8 tentativas ≈ 25 s).
+  ISSUE_SYNC_BACKOFF_BASE_MS: "200",
 };
 
 // Testes de aceite: os .feature de tests/acceptance viram testes do Playwright (playwright-bdd).

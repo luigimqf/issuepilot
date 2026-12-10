@@ -63,13 +63,15 @@ const repo = (
   ...overrides,
 });
 
-/** Tudo o que pode estar pendente, em dois retratos (integração ausente × integração com problema). */
+/** Tudo o que pode estar pendente, em três retratos (integração ausente, com problema e conectada sem webhook). */
 function pendingSnapshots(): HealthSnapshot[] {
   const base: HealthSnapshot = {
     appUrl: "https://app.test",
     plugin: { version: "0.0.1", minVersion: "0.2.0" },
     integrations: { issueTracker: null, git: null },
     statusMappingMissingStates: ["escalated"],
+    staleMappedStatuses: ["Aprovado"],
+    issueTrackerWebhookMissing: true,
     rules: {
       activeCount: 0,
       conflicts: [{ aTitle: "Regra A", aVersion: 1, bTitle: "Regra B", bVersion: 2 }],
@@ -89,7 +91,13 @@ function pendingSnapshots(): HealthSnapshot[] {
     ],
   };
   const broken = { status: "error" as const, missingScopes: ["read:jira-work"] };
-  return [base, { ...base, integrations: { issueTracker: broken, git: broken } }];
+  // O item do webhook só aparece com o Jira conectado e saudável.
+  const connected = { status: "connected" as const, missingScopes: [] };
+  return [
+    base,
+    { ...base, integrations: { issueTracker: broken, git: broken } },
+    { ...base, integrations: { issueTracker: connected, git: connected } },
+  ];
 }
 
 describe("textos das checagens × tabela da spec 008", () => {

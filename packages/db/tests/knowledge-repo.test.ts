@@ -10,7 +10,9 @@ import {
   repositoriesRepo,
   type DbClient,
   type NewChunkValues,
+  type Tx,
 } from "../src/index.js";
+import { knowledgeDocumentVersions } from "../src/schema/knowledge.js";
 
 function requiredEnv(name: string): string {
   const value = process.env[name];
@@ -549,7 +551,80 @@ describe("knowledgeRepo: leitura", () => {
     expect((await list("indexed")).total).toBe(0);
     expect((await list("pending")).total).toBe(1);
   });
+
+  // Correção da 006 (commit 4ed854b): `findDocument` lê o documento e as versões em duas consultas. O teste
+  // grava, em outra conexão, a indexação do worker exatamente entre as duas leituras.
+  it("indexação gravada entre a leitura do documento e a das versões: a leitura sai consistente", async () => {
+    const t = await createTenant();
+    const doc = await createDocument(t);
+    const versionId = doc.versions[0]!.id;
+    let gaps = 0;
+    const found = await client.withTenant(t.tenantId, (tx) =>
+      knowledgeRepo.findDocument(
+        beforeVersionsRead(tx, async () => {
+          gaps += 1;
+          if (gaps === 1) await index(t, versionId, [chunk(0, "Dados pessoais", embedding(1))]);
+        }),
+        doc.id,
+      ),
+    );
+    // Sem a releitura, a versão vinha `indexed` com o `indexed_version` de antes (nulo).
+    expect(found?.versions[0]).toMatchObject({ version: 1, ingestionStatus: "indexed" });
+    expect(found?.indexedVersion).toBe(1);
+    expect(gaps).toBe(2);
+  });
+
+  it("documento que muda a cada leitura: desiste depois de 3 leituras e devolve a última", async () => {
+    const t = await createTenant();
+    const doc = await createDocument(t);
+    let gaps = 0;
+    const found = await client.withTenant(t.tenantId, (tx) =>
+      knowledgeRepo.findDocument(
+        beforeVersionsRead(tx, async () => {
+          gaps += 1;
+          await client.withTenant(t.tenantId, (other) =>
+            other.execute(rawSql`
+              update knowledge_documents set updated_at = updated_at + interval '1 second'
+              where id = ${doc.id}`),
+          );
+        }),
+        doc.id,
+      ),
+    );
+    expect(gaps).toBe(3);
+    expect(found?.id).toBe(doc.id);
+  });
 });
+
+type QueryThen = (ok?: (value: unknown) => unknown, fail?: (error: unknown) => unknown) => unknown;
+
+/**
+ * `tx` que roda `gap` antes de cada consulta a `knowledge_document_versions`: simula o worker gravando entre
+ * as consultas de uma leitura (a gravação de `gap` é feita em outra conexão e já está confirmada quando a
+ * consulta das versões roda).
+ */
+function beforeVersionsRead(tx: Tx, gap: () => Promise<void>): Tx {
+  return new Proxy(tx, {
+    get(target, prop) {
+      const value: unknown = Reflect.get(target, prop, target);
+      if (typeof value !== "function") return value;
+      if (prop !== "select") return value.bind(target);
+      return (...args: unknown[]) => {
+        const builder = value.apply(target, args) as { from: (...a: unknown[]) => unknown };
+        const from = builder.from.bind(builder);
+        builder.from = (table: unknown, ...rest: unknown[]) => {
+          const query = from(table, ...rest) as { then: QueryThen };
+          if (table === knowledgeDocumentVersions) {
+            const then = query.then.bind(query);
+            query.then = (ok, fail) => gap().then(() => then(ok, fail), fail);
+          }
+          return query;
+        };
+        return builder;
+      };
+    },
+  });
+}
 
 describe("knowledgeRepo: busca", () => {
   it("ordena por similaridade e devolve a citação", async () => {

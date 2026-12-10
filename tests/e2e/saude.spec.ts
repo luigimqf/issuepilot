@@ -165,3 +165,38 @@ test("PO e Developer continuam com a saudação, sem a Saúde nem o assistente",
     await expect(page.getByRole("region", { name: "Configuração inicial" })).toHaveCount(0);
   }
 });
+
+test("feature 009: status mapeado apagado no Jira aparece como aviso, com o link do mapeamento", async ({
+  page,
+  request,
+}) => {
+  const world = new World(request, db, sql);
+  const tenant = await world.createTenant("Acme");
+  const { projectId } = await world.configureProject(tenant, { repository: "acme/payments" });
+  const item = check(page, "integrations.status_sync");
+  await world.signIn(page, tenant.people.admin!);
+
+  // Sem falha de sincronização, o item está ok e mostra o título.
+  await page.goto(`/?projeto=${projectId}`);
+  await expect(heading(page)).toBeVisible();
+  await expect(item).toContainText("Status do Jira em dia");
+
+  // Uma tarefa cuja sincronização falhou porque o status mapeado não existe mais no Jira.
+  await world.setProjectStatusMapping(tenant, projectId, "spec_approved", {
+    statusId: "99999",
+    statusName: "Aprovado antigo",
+    labels: ["ip:spec-approved"],
+  });
+  await world.seedIssue(tenant, projectId, "PAG-42", "spec_approved", {
+    sync: { status: "failed", error: "status_not_found" },
+  });
+  await page.reload();
+  await expect(item).toContainText(
+    'Mapeamento de status desatualizado: o status "Aprovado antigo" não existe mais no Jira.',
+  );
+  await expect(item).toContainText("Atualize o mapeamento em Mapeamento de status.");
+  await expect(group(page, "Integrações")).toContainText("Mapeamento de status desatualizado");
+  await expect(item.getByRole("link")).toHaveAttribute("href", /\/mapeamento-de-status$/);
+  await page.mouse.move(0, 0);
+  await expectNoSeriousViolations(page, "item de status desatualizado");
+});

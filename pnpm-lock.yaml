@@ -53,6 +53,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 22.20.7
+      bullmq:
+        specifier: ^6.7.10
+        version: 6.7.10(ioredis@6.1.1)
       eslint:
         specifier: ^10.16.0
         version: 10.16.0(jiti@2.7.0)

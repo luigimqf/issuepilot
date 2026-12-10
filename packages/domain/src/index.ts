@@ -25,3 +25,7 @@ export * from "./rules/events.js";
 export * from "./rules/jobs.js";
 export * from "./rules/rule.js";
 export * from "./rules/scope.js";
+export * from "./workflow/events.js";
+export * from "./workflow/jobs.js";
+export * from "./workflow/state-machine.js";
+export * from "./workflow/sync.js";

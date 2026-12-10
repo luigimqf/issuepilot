@@ -2,7 +2,7 @@
 import { integrationsRepo, projectsRepo } from "@issue-pilot/db";
 import { uuidv7 } from "uuidv7";
 import type { IssueTrackerProvider } from "@issue-pilot/integrations";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { JiraWebhookSyncService } from "../src/modules/integrations/jira-webhook-sync.service.js";
 import {
   call,
@@ -57,9 +57,17 @@ const row = (tenant: SeededTenant) =>
     async (tx) => (await integrationsRepo.findIntegrationByProvider(tx, "jira"))!,
   );
 
-/** Webhooks registrados no Jira fake para esta integração (o site fake é o mesmo para todos os tenants). */
-const webhooksOf = (integrationId: string) =>
-  t.integrations.state.webhooks.filter((w) => w.url.endsWith(`/webhooks/jira/${integrationId}`));
+/**
+ * Webhooks vivos no Jira fake registrados durante o teste. A URL é uma só para o app (ADR-0012) e o site
+ * fake é o mesmo para todos os tenants, então o que separa os de um teste é terem nascido nele (cada teste
+ * usa um tenant).
+ */
+let known = new Set<string>();
+beforeEach(() => {
+  known = new Set(t.integrations.state.webhooks.map((w) => w.id));
+});
+const webhooksOf = (_integrationId: string) =>
+  t.integrations.state.webhooks.filter((w) => !known.has(w.id));
 
 describe("Webhook do Jira só para projetos mapeados", () => {
   it("ao conectar, registra com project IN (PAG, CRM) na ordem de criação", async () => {
@@ -72,7 +80,8 @@ describe("Webhook do Jira só para projetos mapeados", () => {
     const hooks = webhooksOf(integration.id);
     expect(hooks).toHaveLength(1);
     expect(hooks[0]!.filter).toBe("project IN (PAG, CRM)");
-    expect(hooks[0]!.url).toBe(`${sync.webhookUrl(integration.id)}`);
+    expect(hooks[0]!.url).toBe(sync.webhookUrl());
+    expect(hooks[0]!.url).toMatch(/\/webhooks\/jira$/);
     expect(integration).toMatchObject({
       webhookJql: "project IN (PAG, CRM)",
       webhookExternalIds: [hooks[0]!.id],

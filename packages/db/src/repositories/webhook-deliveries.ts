@@ -5,14 +5,20 @@ import { webhookDeliveries } from "../schema/webhooks.js";
 
 export type WebhookDeliveryRow = typeof webhookDeliveries.$inferSelect;
 
-/** Grava a entrega como `received`. `null` = entrega repetida (o único `(tenant, provider, delivery_id)`). */
+/**
+ * Grava a entrega como `received` ou, quando o evento não é tratado, já como `ignored` (feature 009).
+ * `null` = entrega repetida (o único `(tenant, provider, delivery_id)`).
+ */
 export async function insertDelivery(
   tx: Tx,
-  values: Pick<WebhookDeliveryRow, "id" | "tenantId" | "provider" | "deliveryId" | "eventType">,
+  values: Pick<WebhookDeliveryRow, "id" | "tenantId" | "provider" | "deliveryId" | "eventType"> & {
+    status?: "received" | "ignored";
+  },
 ): Promise<string | null> {
+  const status = values.status ?? "received";
   const [row] = await tx
     .insert(webhookDeliveries)
-    .values({ ...values, status: "received" })
+    .values({ ...values, status, processedAt: status === "ignored" ? new Date() : null })
     .onConflictDoNothing({
       target: [
         webhookDeliveries.tenantId,

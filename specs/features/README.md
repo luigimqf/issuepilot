@@ -7,7 +7,8 @@ Fatias verticais em ordem de implementação. Todas as decisões foram fechadas 
 - **006:** implementada em 2026-12-07; falta o roteiro manual com Voyage, Claude API e MinIO reais (T46).
 - **007:** implementada em 2026-12-08, com o roteiro manual (WorkOS real e Claude Code) feito no mesmo dia.
 - **008:** implementada em 2026-12-08, com o roteiro manual (Claude Code, GitHub e Claude API reais) feito em 2026-12-09.
-- **009–015:** spec pronta para aprovação; `plan.md` e `tasks.md` são escritos (P4b/P4c) quando chegar a vez, já com o código real das anteriores.
+- **009:** implementada em 2026-12-09 com o roteiro manual (Jira e GitHub reais) feito em 2026-12-10.
+- **010–015:** spec pronta para aprovação; `plan.md` e `tasks.md` são escritos (P4b/P4c) quando chegar a vez, já com o código real das anteriores.
 
 | # | Feature | Requisitos | Depende de | Entrega |
 |---|---|---|---|---|
@@ -19,7 +20,7 @@ Fatias verticais em ordem de implementação. Todas as decisões foram fechadas 
 | 006 | [Base de conhecimento](006-base-conhecimento/spec.md) | RF-010 | 001, 003 | upload, ingestão, busca vetorial com citação |
 | 007 | [Login do CLI, MCP server e plugin](007-login-cli-mcp/spec.md) | RF-011 | 001, 003 | device flow, tokens de CLI, MCP server, esqueleto do plugin |
 | 008 | [Saúde da configuração e onboarding](008-saude-configuracao/spec.md) | RF-012, RF-013 | 002–007 | serviço `config-health`, `/issue-pilot:doc`, `CLAUDE.md` assistido, onboarding |
-| 009 | [Máquina de estados e sincronização](009-workflow-sync/spec.md) | RF-014 | 001, 002 | 12 estados, eventos, sync com Jira, webhooks |
+| 009 | [Máquina de estados e sincronização](009-workflow-sync/spec.md) | RF-014 | 001, 002 | 12 estados, tabela `issues`, eventos, sync com Jira, webhooks, `transition_issue` e `add_issue_comment` |
 | 010 | [Entrada na pipeline, DoR e consulta](010-listagem-dor/spec.md) | RF-015, RF-016 | 004, 007, 009 | importação, DoR, `list`/`show`/`status` |
 | 011 | [Spec e checkpoint 1](011-spec-checkpoint1/spec.md) | RF-017 | 005, 006, 008, 010 | `spec-writer`, `rule-guardian`, `save_spec`, `approve` (CP1) |
 | 012 | [Feedback, conflito e override](012-feedback-conflito/spec.md) | RF-018, RF-019, RF-020 | 011 | `feedback`, validação de conflito no servidor, override, mudança de escopo, Aprovações pendentes |

@@ -1,6 +1,6 @@
 # ADR-0008 — Rotas e verificação de webhooks por fornecedor
 
-- **Status:** aceita
+- **Status:** aceita; a rota do Jira foi substituída pelo ADR-0012 (URL única `POST /webhooks/jira`)
 - **Data:** 2026-12-04
 - **Decisor:** Luigi
 

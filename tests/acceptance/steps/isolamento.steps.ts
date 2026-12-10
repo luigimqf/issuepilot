@@ -19,6 +19,8 @@ Given(
       await seedRulesAndFindings(world, tenant.id, tenant.people.admin!.id!);
       await seedKnowledge(world, tenant.id, tenant.people.admin!.id!);
       await seedCliToken(world, tenant.id, tenant.people.admin!.id!);
+      // Uma linha em `issues` por tenant (feature 009).
+      await world.seedIssue(tenant, Object.values(tenant.projects)[0]!, "PAG-1", "ready");
     }
   },
 );

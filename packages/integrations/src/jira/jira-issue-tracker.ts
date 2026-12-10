@@ -1,6 +1,6 @@
 // Jira Cloud REST v3 por OAuth 2.0 (3LO): https://api.atlassian.com/ex/jira/{cloudId}/rest/api/3/...
 // Webhooks dinâmicos: https://developer.atlassian.com/cloud/jira/platform/webhooks/#registering-a-webhook-using-the-rest-api--for-connect-and-oauth-2-0-apps-
-import { IntegrationError } from "../errors.js";
+import { IntegrationError, isIntegrationError } from "../errors.js";
 import { HttpClient, type HttpOptions } from "../http.js";
 import type {
   IssueFilters,
@@ -21,6 +21,9 @@ import { assignedIssuesJql } from "./jql.js";
 
 /** Webhooks dinâmicos expiram 30 dias depois do registro ou da última renovação. */
 export const JIRA_WEBHOOK_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** Recusa do Jira ao registrar um webhook com URL diferente da que a conta já usa (conferido em 2026-12-10). */
+const JIRA_SINGLE_URL_ERROR = /only a single url per user/i;
+
 export const JIRA_WEBHOOK_EVENTS = ["jira:issue_created", "jira:issue_updated"] as const;
 
 const ISSUE_FIELDS = [
@@ -40,7 +43,12 @@ interface JiraStatus {
   id?: string;
   name?: string;
   statusCategory?: { key?: string };
+  /** Status de projeto gerenciado pela equipe: `{ type: "PROJECT", project: { id } }`. */
+  scope?: { type?: string; project?: { id?: string } };
 }
+
+/** Páginas de `/project/search` lidas para dar nome aos projetos dos status (50 projetos por página). */
+const JIRA_PROJECT_PAGES = 10;
 
 interface JiraUser {
   accountId?: string;
@@ -156,12 +164,46 @@ export class JiraIssueTracker implements IssueTrackerProvider {
               `/project/${encodeURIComponent(projectKey)}/statuses`,
             )
           ).flatMap((issueType) => issueType.statuses ?? []);
+    const list = Array.isArray(raw) ? raw : [];
+    // Só a lista do site mistura status de projetos diferentes (dois "Concluído", por exemplo).
+    const projects =
+      projectKey === undefined && list.some((status) => status.scope?.project?.id)
+        ? await this.projectsById()
+        : new Map<string, { key: string; name: string }>();
     const byId = new Map<string, TrackerStatus>();
-    for (const status of Array.isArray(raw) ? raw : []) {
+    for (const status of list) {
       const parsed = toStatus(status);
-      if (parsed && !byId.has(parsed.id)) byId.set(parsed.id, parsed);
+      if (!parsed || byId.has(parsed.id)) continue;
+      const project = projects.get(status.scope?.project?.id ?? "");
+      byId.set(parsed.id, project ? { ...parsed, project } : parsed);
     }
     return [...byId.values()];
+  }
+
+  /**
+   * Chave e nome dos projetos que a conta enxerga, pelo id. É só para dar contexto à lista de status: se a
+   * consulta falhar, a lista sai sem os projetos.
+   */
+  private async projectsById(): Promise<Map<string, { key: string; name: string }>> {
+    const projects = new Map<string, { key: string; name: string }>();
+    try {
+      for (let page = 0; page < JIRA_PROJECT_PAGES; page += 1) {
+        const result = await this.call<{
+          isLast?: boolean;
+          values?: Array<{ id?: string; key?: string; name?: string }>;
+        }>("GET", `/project/search?startAt=${page * 50}&maxResults=50`);
+        const values = result.values ?? [];
+        for (const project of values) {
+          if (project.id && project.key) {
+            projects.set(project.id, { key: project.key, name: project.name ?? project.key });
+          }
+        }
+        if (result.isLast !== false || values.length === 0) break;
+      }
+    } catch (error) {
+      if (!isIntegrationError(error)) throw error;
+    }
+    return projects;
   }
 
   async listAssignedIssues(
@@ -226,11 +268,20 @@ export class JiraIssueTracker implements IssueTrackerProvider {
       url: input.url,
       webhooks: [{ events: [...JIRA_WEBHOOK_EVENTS], jqlFilter: input.filter }],
     });
-    const ids = (result.webhookRegistrationResult ?? [])
+    const results = result.webhookRegistrationResult ?? [];
+    const ids = results
       .map((r) => r.createdWebhookId)
       .filter((id): id is number => typeof id === "number")
       .map(String);
     if (ids.length === 0) {
+      // Uma URL por conta e app: já existe webhook desta conta com outra URL (o texto do Jira traz essa URL
+      // e não vai para a mensagem do erro).
+      if (results.some((r) => r.errors?.some((e) => JIRA_SINGLE_URL_ERROR.test(e)))) {
+        throw new IntegrationError(
+          "webhook_url_conflict",
+          "A conta do Jira já tem um webhook registrado com outra URL.",
+        );
+      }
       // O Jira recusa filtros com campos/operadores não suportados em webhooks dinâmicos.
       throw new IntegrationError("invalid_response", "Jira não registrou o webhook.");
     }

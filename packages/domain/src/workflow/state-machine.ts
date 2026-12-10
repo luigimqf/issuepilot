@@ -1,0 +1,107 @@
+// Máquina de estados da tarefa (specs/glossario.md › Estados e ciclos de vida; RF-014). Pura: sem I/O e sem
+// fornecedor. Quem transiciona chama `decideTransition` e grava o estado e o `issue.transitioned` na mesma
+// transação (`issuesRepo.applyTransition`). Transição fora da tabela é `INVALID_TRANSITION`.
+import type { AgentName } from "../identity/cli-tokens.js";
+import type { IssueState } from "../integrations/status-mapping.js";
+
+/** Quem pode fazer uma transição: o dev (Developer/Tech Lead), um agente do plugin, o sistema ou um webhook. */
+export type TransitionActorKind = "user" | `agent:${AgentName}` | "system" | "webhook";
+
+export interface TransitionRule {
+  from: IssueState;
+  to: IssueState;
+  actors: readonly TransitionActorKind[];
+}
+
+/** As 22 transições do glossário, na ordem da tabela. */
+export const TRANSITIONS: readonly TransitionRule[] = [
+  // O glossário também aceita PO ou Tech Lead aqui (mudança de escopo decidida no console): o ator entra com a
+  // feature 012, que implementa essa decisão (spec 009, decisões de 2026-12-10).
+  { from: "needs_info", to: "ready", actors: ["system"] },
+  { from: "ready", to: "spec_generating", actors: ["user"] },
+  // Spec salva (agente) ou timeout de 2 h voltando ao estado anterior (sistema).
+  { from: "spec_generating", to: "spec_review", actors: ["agent:spec-writer", "system"] },
+  { from: "spec_generating", to: "ready", actors: ["system"] },
+  { from: "spec_generating", to: "escalated", actors: ["system"] },
+  { from: "spec_review", to: "spec_generating", actors: ["user"] },
+  { from: "spec_review", to: "spec_approved", actors: ["user"] },
+  { from: "spec_review", to: "needs_info", actors: ["system"] },
+  { from: "spec_approved", to: "implementing", actors: ["user"] },
+  { from: "implementing", to: "quality_check", actors: ["agent:implementer"] },
+  { from: "quality_check", to: "implementing", actors: ["system"] },
+  { from: "quality_check", to: "impl_review", actors: ["system"] },
+  { from: "quality_check", to: "escalated", actors: ["system"] },
+  { from: "impl_review", to: "implementing", actors: ["user"] },
+  { from: "impl_review", to: "pr_draft", actors: ["user"] },
+  { from: "impl_review", to: "needs_info", actors: ["system"] },
+  { from: "pr_draft", to: "in_code_review", actors: ["user"] },
+  { from: "in_code_review", to: "implementing", actors: ["webhook"] },
+  { from: "in_code_review", to: "escalated", actors: ["webhook"] },
+  { from: "in_code_review", to: "done", actors: ["webhook"] },
+  { from: "escalated", to: "implementing", actors: ["user"] },
+  { from: "escalated", to: "spec_generating", actors: ["user"] },
+];
+
+const RULES = new Map(TRANSITIONS.map((rule) => [`${rule.from}→${rule.to}`, rule]));
+
+export type TransitionActor =
+  | { type: "user" }
+  /** Nome do agente como chegou em `X-Issue-Pilot-Agent`. */
+  | { type: "agent"; agent: string }
+  | { type: "system" }
+  | { type: "webhook" };
+
+/** O que muda na tarefa além do estado. Chave ausente = o campo fica como está. */
+export interface TransitionEffects {
+  /** Estado guardado ao entrar em `spec_generating` (para o timeout); nulo ao sair dele. */
+  previousState?: IssueState | null;
+  /** Zera `gate_iteration` (entrada em `implementing` vinda de checkpoint). */
+  resetGateIteration?: true;
+}
+
+export type TransitionDecision =
+  | { ok: true; effects: TransitionEffects }
+  /** `invalid`: a transição não existe; `actor_not_allowed`: existe, mas é de outro ator. */
+  | { ok: false; error: "invalid" | "actor_not_allowed" };
+
+const CHECKPOINT_EXITS: readonly IssueState[] = ["spec_approved", "impl_review", "in_code_review"];
+
+const kindOf = (actor: TransitionActor): string =>
+  actor.type === "agent" ? `agent:${actor.agent}` : actor.type;
+
+export function decideTransition(input: {
+  from: IssueState;
+  to: IssueState;
+  actor: TransitionActor;
+}): TransitionDecision {
+  const rule = RULES.get(`${input.from}→${input.to}`);
+  if (!rule) return { ok: false, error: "invalid" };
+  if (!(rule.actors as readonly string[]).includes(kindOf(input.actor))) {
+    return { ok: false, error: "actor_not_allowed" };
+  }
+  const effects: TransitionEffects = {};
+  if (input.to === "spec_generating") effects.previousState = input.from;
+  else if (input.from === "spec_generating") effects.previousState = null;
+  if (input.to === "implementing" && CHECKPOINT_EXITS.includes(input.from)) {
+    effects.resetGateIteration = true;
+  }
+  return { ok: true, effects };
+}
+
+/** Texto do 409 `INVALID_TRANSITION` (spec 009), com os nomes técnicos dos estados. */
+export function invalidTransitionMessage(from: IssueState, to: IssueState): string {
+  return `Não é possível passar de ${from} para ${to}.`;
+}
+
+/** Texto do 403 de transição que é de outro ator (spec 009). */
+export const TRANSITION_ACTOR_NOT_ALLOWED_MESSAGE = "Você não pode fazer esta transição.";
+
+/** `spec_generating` sem spec salva por este tempo volta ao estado anterior. */
+export const SPEC_GENERATING_TIMEOUT_MS = 2 * 60 * 60 * 1000;
+
+const TIMEOUT_TARGETS: readonly IssueState[] = ["ready", "spec_review", "escalated"];
+
+/** Para onde o timeout leva a tarefa: o estado anterior ou, sem um válido, `ready`. */
+export function timeoutTarget(previousState: IssueState | null): IssueState {
+  return previousState && TIMEOUT_TARGETS.includes(previousState) ? previousState : "ready";
+}

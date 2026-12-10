@@ -110,7 +110,13 @@ export type OAuthResult = (typeof OAUTH_RESULTS)[number];
 
 // ── Status do issue tracker ──
 
-export const issueTrackerStatusSchema = z.object({ id: z.string().optional(), name: z.string().optional() });
+export const issueTrackerStatusSchema = z.object({
+  id: z.string().optional(),
+  name: z.string().optional(),
+  /** Projeto do Jira dono do status; ausente em status do site. */
+  projectKey: z.string().optional(),
+  projectName: z.string().optional(),
+});
 export type IssueTrackerStatus = z.infer<typeof issueTrackerStatusSchema>;
 
 export const issueTrackerStatusListSchema = z.object({ data: z.array(issueTrackerStatusSchema).optional() });

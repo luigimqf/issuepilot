@@ -1,14 +1,20 @@
 // Helpers compartilhados pelo aceite (playwright-bdd) e pelo e2e: tenants e pessoas são criados pelos
 // fluxos reais — POST /platform/tenants → convite → primeiro login (sessão do adapter fake de identidade).
 // Só projetos (API na feature 003) são semeados no banco.
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { OAUTH_BINDING_COOKIE } from "@issue-pilot/contracts";
 import { knowledgeRepo, projectsRepo, type DbClient } from "@issue-pilot/db";
 import type { RoleKey } from "@issue-pilot/domain";
-import { encodeFakeSessionToken, fakeOrganizationId } from "@issue-pilot/integrations";
+import {
+  encodeFakeSessionToken,
+  FAKE_JIRA_CLIENT_ID,
+  FAKE_WEBHOOK_SECRETS,
+  fakeOrganizationId,
+} from "@issue-pilot/integrations";
+import { Queue } from "bullmq";
 import { Redis } from "ioredis";
 import type postgres from "postgres";
 import { apiUrl, appUrl } from "../e2e/urls.js";
@@ -95,6 +101,27 @@ export async function seedDocumentVersion(
   return { documentId: doc.id, versionId: doc.versions[0]!.id };
 }
 
+/** Tarefa da pipeline como os testes a leem do banco (feature 009). */
+export interface IssueRow {
+  id: string;
+  state: string;
+  previous_state: string | null;
+  external_sync_status: string;
+  external_sync_error: string | null;
+}
+
+/** Evento de domínio de uma tarefa (só o que os testes leem). */
+export interface IssueEventRow {
+  event_type: string;
+  actor_type: string;
+  actor_id: string | null;
+  from_state: string | null;
+  to_state: string | null;
+  payload: Record<string, unknown>;
+}
+
+const base64url = (value: string | Buffer) => Buffer.from(value).toString("base64url");
+
 export class World {
   tenants: Record<string, TenantFixture> = {};
   /** Pessoa "eu" do cenário. */
@@ -123,11 +150,14 @@ export class World {
   async call<T = Record<string, unknown>>(
     method: string,
     path: string,
-    options: { token?: string; body?: unknown } = {},
+    options: { token?: string; body?: unknown; headers?: Record<string, string> } = {},
   ): Promise<ApiResult<T>> {
     const response = await this.request.fetch(`${apiUrl}${path}`, {
       method,
-      headers: options.token ? { authorization: `Bearer ${options.token}` } : {},
+      headers: {
+        ...(options.token ? { authorization: `Bearer ${options.token}` } : {}),
+        ...options.headers,
+      },
       data: options.body,
       failOnStatusCode: false,
     });
@@ -547,6 +577,225 @@ export class World {
       await redis.del(`cli:usercode:${userCode}`, `cli:device:${deviceKey}`);
     } finally {
       redis.disconnect();
+    }
+  }
+
+  // ── Feature 009: tarefas, eventos, webhooks e o job de timeout ──
+
+  /** Roda como `app_user` com o tenant definido (mesma conexão dos cenários de RLS). */
+  private async asTenant<T>(
+    tenantId: string,
+    fn: (tx: postgres.TransactionSql) => Promise<T>,
+  ): Promise<T> {
+    return (await this.sql.begin(async (tx) => {
+      await tx`select set_config('app.tenant_id', ${tenantId}, true)`;
+      return fn(tx);
+    })) as T;
+  }
+
+  /**
+   * Tarefa gravada direto no banco (a importação do Jira é da feature 010), com o próprio id como id
+   * externo. `minutesInState` atrasa o `state_changed_at` (cenário do timeout).
+   */
+  async seedIssue(
+    tenant: TenantFixture,
+    projectId: string,
+    key: string,
+    state: string,
+    options: {
+      previousState?: string | null;
+      minutesInState?: number;
+      /** Resultado da sincronização com o Jira (padrão: `synced`). */
+      sync?: { status: "pending" | "failed"; error?: string };
+    } = {},
+  ): Promise<string> {
+    const id = randomUUID();
+    const minutes = options.minutesInState ?? 0;
+    await this.asTenant(tenant.id, async (tx) => {
+      await tx`insert into issues (id, tenant_id, project_id, external_provider, external_id, external_key,
+          external_url, title, issue_type, state, state_changed_at, previous_state, external_sync_status,
+          external_sync_error)
+        values (${id}, ${tenant.id}, ${projectId}, 'jira', ${id}, ${key},
+          ${`https://acme.atlassian.net/browse/${key}`}, ${`Tarefa ${key}`}, 'feature', ${state}::issue_state,
+          now() - make_interval(mins => ${minutes}), ${options.previousState ?? null}::issue_state,
+          ${options.sync?.status ?? "synced"}, ${options.sync?.error ?? null})`;
+    });
+    return id;
+  }
+
+  async issueRow(tenant: TenantFixture, issueId: string): Promise<IssueRow> {
+    const rows = await this.asTenant(
+      tenant.id,
+      (tx) => tx<
+        IssueRow[]
+      >`select id, state, previous_state, external_sync_status, external_sync_error
+        from issues where id = ${issueId}`,
+    );
+    return rows[0]!;
+  }
+
+  /** Eventos da tarefa, do mais antigo ao mais novo (opcionalmente de um tipo). */
+  async issueEvents(
+    tenant: TenantFixture,
+    issueId: string,
+    eventType?: string,
+  ): Promise<IssueEventRow[]> {
+    const rows = await this.asTenant(
+      tenant.id,
+      (tx) => tx<
+        IssueEventRow[]
+      >`select event_type, actor_type, actor_id, from_state, to_state, payload
+        from domain_events where issue_id = ${issueId} order by id`,
+    );
+    return eventType ? rows.filter((row) => row.event_type === eventType) : [...rows];
+  }
+
+  /** Eventos do tenant de um tipo, do mais antigo ao mais novo. */
+  async tenantEvents(tenant: TenantFixture, eventType: string): Promise<IssueEventRow[]> {
+    const rows = await this.asTenant(
+      tenant.id,
+      (tx) => tx<
+        IssueEventRow[]
+      >`select event_type, actor_type, actor_id, from_state, to_state, payload
+        from domain_events where event_type = ${eventType} order by id`,
+    );
+    return [...rows];
+  }
+
+  /** Sobreposição do mapeamento num projeto, direto no banco (aceita um status que o Jira não tem). */
+  async setProjectStatusMapping(
+    tenant: TenantFixture,
+    projectId: string,
+    state: string,
+    mapping: { statusId: string | null; statusName: string | null; labels: string[] },
+  ): Promise<void> {
+    await this.asTenant(tenant.id, async (tx) => {
+      await tx`delete from status_mappings where project_id = ${projectId} and state = ${state}::issue_state`;
+      await tx`insert into status_mappings (id, tenant_id, project_id, state, external_status,
+          external_status_name, labels)
+        values (${randomUUID()}, ${tenant.id}, ${projectId}, ${state}::issue_state, ${mapping.statusId},
+          ${mapping.statusName}, ${mapping.labels})`;
+    });
+  }
+
+  async jiraIntegration(
+    tenant: TenantFixture,
+  ): Promise<{ id: string; cloudId: string; webhookIds: number[] }> {
+    const rows = await this.asTenant(
+      tenant.id,
+      (tx) => tx<
+        Array<{ id: string; external_account_id: string; webhook_external_ids: string[] }>
+      >`select id, external_account_id, webhook_external_ids
+        from integrations where provider = 'jira'`,
+    );
+    return {
+      id: rows[0]!.id,
+      cloudId: rows[0]!.external_account_id,
+      webhookIds: rows[0]!.webhook_external_ids.map(Number),
+    };
+  }
+
+  async githubInstallationId(tenant: TenantFixture): Promise<string> {
+    const rows = await this.asTenant(
+      tenant.id,
+      (tx) => tx<
+        Array<{ external_account_id: string }>
+      >`select external_account_id from integrations
+        where provider = 'github'`,
+    );
+    return rows[0]!.external_account_id;
+  }
+
+  async webhookDeliveries(tenant: TenantFixture, deliveryId: string): Promise<string[]> {
+    const rows = await this.asTenant(
+      tenant.id,
+      (tx) => tx<Array<{ status: string }>>`select status from webhook_deliveries
+        where delivery_id = ${deliveryId}`,
+    );
+    return rows.map((row) => row.status);
+  }
+
+  /**
+   * Entrega do Jira como o site a mandaria: JWT HS256 com o client secret do app (fake), `iss` = client id
+   * e `context.cloudId`, na URL única do app, com os ids do webhook da integração em `matchedWebhookIds`
+   * (é por eles e pelo site que a API acha o tenant; ADR-0012). `secret` e `cloudId` trocam a assinatura e
+   * o site.
+   */
+  async sendJiraWebhook(
+    jira: { webhookIds: number[] },
+    payload: Record<string, unknown>,
+    options: { cloudId: string; deliveryId?: string; secret?: string },
+  ): Promise<{ status: number; deliveryId: string }> {
+    const now = Math.floor(Date.now() / 1000);
+    const head = base64url(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+    const claims = base64url(
+      JSON.stringify({
+        iss: FAKE_JIRA_CLIENT_ID,
+        iat: now,
+        exp: now + 900,
+        context: { cloudId: options.cloudId },
+      }),
+    );
+    const signature = createHmac("sha256", options.secret ?? FAKE_WEBHOOK_SECRETS.jira)
+      .update(`${head}.${claims}`)
+      .digest("base64url");
+    const deliveryId = options.deliveryId ?? randomUUID();
+    const response = await this.request.fetch(`${apiUrl}/webhooks/jira`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${head}.${claims}.${signature}`,
+        "x-atlassian-webhook-identifier": deliveryId,
+        "content-type": "application/json",
+      },
+      data: JSON.stringify({ ...payload, matchedWebhookIds: jira.webhookIds }),
+      failOnStatusCode: false,
+    });
+    return { status: response.status(), deliveryId };
+  }
+
+  /** Entrega do GitHub App assinada com o segredo do app (fake). */
+  async sendGithubWebhook(
+    event: string,
+    payload: Record<string, unknown>,
+    options: { deliveryId?: string; secret?: string } = {},
+  ): Promise<{ status: number; deliveryId: string }> {
+    const raw = JSON.stringify(payload);
+    const signature = createHmac("sha256", options.secret ?? FAKE_WEBHOOK_SECRETS.github)
+      .update(raw)
+      .digest("hex");
+    const deliveryId = options.deliveryId ?? randomUUID();
+    const response = await this.request.fetch(`${apiUrl}/webhooks/github`, {
+      method: "POST",
+      headers: {
+        "x-hub-signature-256": `sha256=${signature}`,
+        "x-github-event": event,
+        "x-github-delivery": deliveryId,
+        "content-type": "application/json",
+      },
+      data: raw,
+      failOnStatusCode: false,
+    });
+    return { status: response.status(), deliveryId };
+  }
+
+  /**
+   * Enfileira o job de timeout de `spec_generating` só para um tenant, na fila do e2e (o worker do e2e sobe
+   * sem os jobs agendados). Nome da fila e do job: `packages/domain/src/workflow/jobs.ts`.
+   */
+  async enqueueSpecTimeout(tenant: TenantFixture): Promise<void> {
+    const connection = new Redis(process.env.REDIS_URL || "redis://localhost:6379", {
+      maxRetriesPerRequest: null,
+    });
+    const queue = new Queue("workflow", { connection, prefix: "e2e" });
+    try {
+      await queue.add(
+        "issues.spec_generating.timeout",
+        { tenantId: tenant.id },
+        { removeOnComplete: true, removeOnFail: true },
+      );
+    } finally {
+      await queue.close();
+      connection.disconnect();
     }
   }
 

@@ -40,6 +40,7 @@ type Fixture = {
   documentVersionId: string;
   chunkId: string;
   cliTokenId: string;
+  issueId: string;
   eventId: string;
 };
 
@@ -79,6 +80,7 @@ async function seedTenant(label: string): Promise<Fixture> {
     documentVersionId: randomUUID(),
     chunkId: randomUUID(),
     cliTokenId: randomUUID(),
+    issueId: randomUUID(),
     eventId: "",
   };
   await app.begin(async (tx) => {
@@ -148,6 +150,11 @@ async function seedTenant(label: string): Promise<Fixture> {
       insert into cli_tokens (id, tenant_id, user_id, token_hash, label, expires_at)
       values (${f.cliTokenId}, ${f.tenantId}, ${f.userId}, sha256(${f.cliTokenId}::text::bytea), 'notebook',
               now() + interval '90 days')`;
+    await tx`
+      insert into issues (id, tenant_id, project_id, external_provider, external_id, external_key,
+        external_url, title, issue_type, state, state_changed_at)
+      values (${f.issueId}, ${f.tenantId}, ${f.projectId}, 'jira', ${f.issueId}, 'PAG-1',
+        'https://acme.atlassian.net/browse/PAG-1', 'Tarefa', 'feature', 'ready', now())`;
     const [event] = await tx`
       insert into domain_events (tenant_id, actor_type, actor_id, event_type, payload)
       values (${f.tenantId}, 'user', ${f.userId}, 'role.assigned', ${tx.json({ roleKey: "tenant_admin" })})
@@ -183,6 +190,7 @@ const BUSINESS_TABLES = [
   ["knowledge_chunks", "chunkId"],
   ["ai_usage_records", "aiUsageId"],
   ["cli_tokens", "cliTokenId"],
+  ["issues", "issueId"],
   ["domain_events", "eventId"],
 ] as const;
 
@@ -194,7 +202,7 @@ const APPEND_ONLY_TABLES: readonly string[] = [
 ];
 
 /** Sem DELETE para o app_user (revogar é UPDATE): só o UPDATE entra no teste genérico. */
-const NO_DELETE_TABLES: readonly string[] = ["cli_tokens"];
+const NO_DELETE_TABLES: readonly string[] = ["cli_tokens", "issues"];
 
 describe("RLS em todas as tabelas de negócio", () => {
   it.each(BUSINESS_TABLES)("%s: com o tenant de Acme, só linhas de Acme", async (table, idKey) => {

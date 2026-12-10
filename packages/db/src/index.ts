@@ -5,6 +5,8 @@ export {
   type Database,
   type DbClient,
   type IntegrationRef,
+  type IssueRef,
+  type JiraIntegrationLookup,
   type KnowledgeSweepEntry,
   type KnowledgeSweepOptions,
   type LoginUserLookup,
@@ -43,6 +45,14 @@ export type {
 } from "./repositories/repositories.js";
 export * as webhookDeliveriesRepo from "./repositories/webhook-deliveries.js";
 export type { WebhookDeliveryRow } from "./repositories/webhook-deliveries.js";
+export * as issuesRepo from "./repositories/issues.js";
+export type {
+  ApplyTransitionInput,
+  ExternalSyncStatusValue,
+  IssueInsert,
+  IssueRow,
+  SyncResult,
+} from "./repositories/issues.js";
 export * as integrationsRepo from "./repositories/integrations.js";
 export type {
   IntegrationConnectValues,

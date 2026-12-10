@@ -1,7 +1,9 @@
-// Recebimento mínimo do webhook do GitHub (feature 003; a 009 estende com PR, instalação e fila). O tenant vem
-// da instalação (`integration_by_github_installation`). Só `push` ao branch padrão de um repositório vinculado é
-// processado: revalida o CLAUDE.md no commit `after`, antes da resposta. Idempotente por `X-GitHub-Delivery`; a
-// reentrega de uma entrega que falhou (ou ficou presa em `received`) processa de novo.
+// Recebimento do webhook do GitHub (features 003 e 009). O tenant vem da instalação
+// (`integration_by_github_installation`). `push` ao branch padrão de um repositório vinculado revalida o
+// CLAUDE.md no commit `after`, antes da resposta e sem fila (decisão da 003, mantida na 009). `installation`
+// com a ação `deleted` desconecta a integração. Os demais eventos de uma instalação conhecida ficam gravados
+// como `ignored` (os de PR chegam na 014). Idempotente por `X-GitHub-Delivery`; a reentrega de uma entrega
+// que falhou (ou ficou presa em `received`) processa de novo.
 // O payload é dado, nunca instrução; só os campos abaixo são lidos.
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { repositoriesRepo, webhookDeliveriesRepo, type DbClient } from "@issue-pilot/db";
@@ -15,6 +17,7 @@ import {
   DB_CLIENT,
   INTEGRATION_PROVIDERS,
 } from "../../infra/tokens.js";
+import { IntegrationAdminService } from "../integrations/integration-admin.service.js";
 import { ClaudeMdCheckService } from "./claude-md-check.service.js";
 
 const pushSchema = z.object({
@@ -25,6 +28,11 @@ const pushSchema = z.object({
     full_name: z.string().min(3),
     default_branch: z.string().min(1),
   }),
+  installation: z.object({ id: z.union([z.number(), z.string()]).transform(String) }),
+});
+
+/** Toda entrega do app traz a instalação; é ela que diz de qual tenant é a entrega. */
+const installationSchema = z.object({
   installation: z.object({ id: z.union([z.number(), z.string()]).transform(String) }),
 });
 
@@ -44,6 +52,7 @@ export class GithubWebhooksService {
     @Inject(INTEGRATION_PROVIDERS) private readonly providers: IntegrationProviders,
     @Inject(CLAUDE_MD_CONSISTENCY_QUEUE) private readonly claudeMdQueue: ClaudeMdConsistencyQueue,
     private readonly claudeMd: ClaudeMdCheckService,
+    private readonly integrationAdmin: IntegrationAdminService,
   ) {}
 
   /** Entrega já verificada (assinatura e id). `ignored` = nada gravado (responde 200). */
@@ -52,19 +61,41 @@ export class GithubWebhooksService {
     eventType: string;
     payload: unknown;
   }): Promise<GithubWebhookOutcome> {
-    if (delivery.eventType !== "push") return "ignored";
-    const parsed = pushSchema.safeParse(delivery.payload);
-    if (!parsed.success || DELETED_BRANCH.test(parsed.data.after)) return "ignored";
-    const push = parsed.data;
-
-    const owner = await this.db.findGithubInstallation(push.installation.id);
+    const installation = installationSchema.safeParse(delivery.payload);
+    if (!installation.success) return "ignored";
+    // Instalação sem integração ativa: não há tenant onde gravar.
+    const owner = await this.db.findGithubInstallation(installation.data.installation.id);
     if (!owner) return "ignored";
     const { tenantId } = owner;
 
+    const events = this.providers.githubWebhooks.toDomainEvents(
+      delivery.payload,
+      delivery.eventType,
+    );
+    if (events.some((event) => event.type === "installation.deleted")) {
+      return this.handleInstallationDeleted(owner, delivery);
+    }
+
+    const parsed = delivery.eventType === "push" ? pushSchema.safeParse(delivery.payload) : null;
+    const push = parsed?.success && !DELETED_BRANCH.test(parsed.data.after) ? parsed.data : null;
+
     // Repositório vinculado + branch padrão do payload (o atual no GitHub) + entrega nova, numa transação.
     const accepted = await this.db.withTenant(tenantId, async (tx) => {
-      const repo = await repositoriesRepo.findByExternalId(tx, "github", push.repository.id);
-      if (!repo || push.ref !== `refs/heads/${push.repository.default_branch}`) return null;
+      const repo = push
+        ? await repositoriesRepo.findByExternalId(tx, "github", push.repository.id)
+        : null;
+      if (!push || !repo || push.ref !== `refs/heads/${push.repository.default_branch}`) {
+        // Evento que não tratamos, de uma instalação conhecida: a entrega fica registrada como ignorada.
+        await webhookDeliveriesRepo.insertDelivery(tx, {
+          id: uuidv7(),
+          tenantId,
+          provider: "github",
+          deliveryId: delivery.deliveryId,
+          eventType: delivery.eventType,
+          status: "ignored",
+        });
+        return null;
+      }
       const id =
         (await webhookDeliveriesRepo.insertDelivery(tx, {
           id: uuidv7(),
@@ -80,16 +111,21 @@ export class GithubWebhooksService {
           delivery.deliveryId,
           new Date(Date.now() - STUCK_DELIVERY_MS),
         ));
-      return id ? { deliveryRowId: id, repositoryId: repo.id } : null;
+      return id ? { deliveryRowId: id, repositoryId: repo.id, push } : null;
     });
     if (!accepted) return "ignored";
+    const { push: acceptedPush } = accepted;
 
-    const fullName = push.repository.full_name;
-    const defaultBranch = push.repository.default_branch;
+    const fullName = acceptedPush.repository.full_name;
+    const defaultBranch = acceptedPush.repository.default_branch;
     try {
       // Chamada ao GitHub fora da transação, no commit do push.
-      const git = this.providers.git.create({ installationId: push.installation.id });
-      const reading = await this.claudeMd.read(git, { fullName, defaultBranch }, push.after);
+      const git = this.providers.git.create({ installationId: acceptedPush.installation.id });
+      const reading = await this.claudeMd.read(
+        git,
+        { fullName, defaultBranch },
+        acceptedPush.after,
+      );
       const saved = await this.db.withTenant(tenantId, async (tx) => {
         const current = await repositoriesRepo.findRepository(tx, accepted.repositoryId);
         const row = current
@@ -121,6 +157,48 @@ export class GithubWebhooksService {
         webhookDeliveriesRepo.finishDelivery(tx, accepted.deliveryRowId, {
           status: "failed",
           error: code,
+        }),
+      );
+      return "failed";
+    }
+  }
+
+  /** O app foi desinstalado no GitHub: a integração do tenant fica desconectada (evento de ator `webhook`). */
+  private async handleInstallationDeleted(
+    owner: { tenantId: string; integrationId: string },
+    delivery: { deliveryId: string; eventType: string },
+  ): Promise<GithubWebhookOutcome> {
+    const { tenantId } = owner;
+    const deliveryRowId = await this.db.withTenant(
+      tenantId,
+      async (tx) =>
+        (await webhookDeliveriesRepo.insertDelivery(tx, {
+          id: uuidv7(),
+          tenantId,
+          provider: "github",
+          deliveryId: delivery.deliveryId,
+          eventType: delivery.eventType,
+        })) ??
+        (await webhookDeliveriesRepo.claimDeliveryForRetry(
+          tx,
+          "github",
+          delivery.deliveryId,
+          new Date(Date.now() - STUCK_DELIVERY_MS),
+        )),
+    );
+    if (!deliveryRowId) return "ignored";
+    try {
+      await this.integrationAdmin.disconnectByWebhook(tenantId, owner.integrationId);
+      await this.db.withTenant(tenantId, (tx) =>
+        webhookDeliveriesRepo.finishDelivery(tx, deliveryRowId, { status: "processed" }),
+      );
+      return "processed";
+    } catch (error) {
+      this.logger.error(`Desinstalação do GitHub App não processada: ${describeForLog(error)}`);
+      await this.db.withTenant(tenantId, (tx) =>
+        webhookDeliveriesRepo.finishDelivery(tx, deliveryRowId, {
+          status: "failed",
+          error: "internal",
         }),
       );
       return "failed";

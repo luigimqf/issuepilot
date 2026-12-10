@@ -237,8 +237,10 @@ describe("Desconectar", () => {
       }),
     );
     const integration = await connect(tenant, "jira");
-    const hookUrl = (id: string) =>
-      t.integrations.state.webhooks.filter((w) => w.url.endsWith(`/webhooks/jira/${id}`));
+    // A URL é uma só para o app (ADR-0012): o webhook da integração é o do id gravado nela.
+    const registered = integration.webhookExternalIds;
+    const hookUrl = (_id: string) =>
+      t.integrations.state.webhooks.filter((w) => registered.includes(w.id));
     expect(hookUrl(integration.id)).toHaveLength(1);
 
     const res = await call(t.baseUrl, "DELETE", `/integrations/${integration.id}`, {

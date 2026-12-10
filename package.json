@@ -34,6 +34,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@playwright/test": "^1.65.2",
     "@types/node": "catalog:",
+    "bullmq": "^6.7.10",
     "eslint": "^10.16.0",
     "ioredis": "^6.1.1",
     "playwright-bdd": "^9.2.1",

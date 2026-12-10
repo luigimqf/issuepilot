@@ -25,6 +25,12 @@ import { StatusMappingsService } from "./status-mappings.service.js";
     StatusMappingsService,
   ],
   // A feature 003 chama `JiraWebhookSyncService.sync` quando o conjunto de projetos com chave do Jira muda.
-  exports: [OAuthStateStore, IntegrationCredentialsService, JiraWebhookSyncService],
+  // A feature 009 chama `IntegrationAdminService.disconnectByWebhook` quando o GitHub App é desinstalado.
+  exports: [
+    OAuthStateStore,
+    IntegrationAdminService,
+    IntegrationCredentialsService,
+    JiraWebhookSyncService,
+  ],
 })
 export class IntegrationsModule {}

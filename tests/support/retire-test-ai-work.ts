@@ -9,6 +9,14 @@
 //   versão atual pendente. Os testes usam fila simulada, então as regras deles nunca são conferidas
 //   (2026-12-08: 1.036 chamadas, quando a varredura das 04:30 rodou atrasada).
 //
+// Tarefas (feature 009): não há custo de IA, mas dois jobs do worker do compose olham todos os tenants
+// (`issues.sync.sweep` e `issues.spec_generating.timeout`) e levariam ao Jira real, com o token fake dos
+// testes, as tarefas que os testes deixam com a sincronização `pending`. Elas são marcadas `synced` (durante
+// a execução, só as sem mudança há mais de 2 minutos; no fim, todas). No fim, as integrações desses tenants
+// ficam `disconnected` (só na limpeza completa): uma tarefa de teste esquecida em `spec_generating` ainda sofre o
+// timeout de 2 h, mas a sincronização dela termina na hora, sem chamar o Jira; e os jobs diários dos webhooks
+// do Jira (`refresh` e `reconcile`) deixam de passar pelas integrações de teste.
+//
 // Regras: as ativas dos tenants da execução passam a contar como conferidas na versão atual (durante a
 // execução, só as sem mudança há mais de 2 minutos; no fim, todas).
 //
@@ -88,6 +96,26 @@ export default async function retireTestAiWork(adminUrl?: unknown): Promise<Tear
       and (r.consistency_checked_version is null or r.consistency_checked_version < r.current_version)
       ${w.minAge === null ? db`` : db`and r.updated_at < now() - ${w.minAge}::interval`}`;
 
+  // Tarefas com a sincronização pendente: a varredura do worker do compose as mandaria ao Jira real.
+  const markIssuesSynced = (db: postgres.Sql, w: Window) => db`
+    update issues i
+    set external_sync_status = 'synced', external_sync_error = null
+    from tenants t
+    where t.id = i.tenant_id
+      and ${inWindow(db, w)}
+      and i.external_sync_status = 'pending'
+      ${w.minAge === null ? db`` : db`and i.updated_at < now() - ${w.minAge}::interval`}`;
+
+  // Integrações de teste (token fake): desconectadas, nenhum job do worker do compose as leva ao fornecedor.
+  const disconnectIntegrations = (db: postgres.Sql, w: Window) => db`
+    update integrations i
+    set status = 'disconnected', encrypted_credentials = null, webhook_external_ids = '{}',
+      webhook_jql = null, webhook_expires_at = null
+    from tenants t
+    where t.id = i.tenant_id
+      and ${inWindow(db, w)}
+      and i.status <> 'disconnected'`;
+
   // Versões que ficaram na fila ou em andamento (sem arquivo no storage do compose): a varredura as
   // reenfileiraria para ingestão. Não há custo de IA, mas o worker tentaria três vezes cada uma.
   const failUnfinished = (db: postgres.Sql, w: Window, message: string) => db`
@@ -107,6 +135,7 @@ export default async function retireTestAiWork(adminUrl?: unknown): Promise<Tear
         const window = { from: started, minAge: MIN_AGE };
         await markSuggested(db, window);
         await markRulesChecked(db, window);
+        await markIssuesSynced(db, window);
       } catch {
         // Banco fora por um instante: a próxima rodada (ou a do fim) marca.
         process.stderr.write("retire-test-ai-work: falha na marcação periódica\n");
@@ -138,6 +167,9 @@ export default async function retireTestAiWork(adminUrl?: unknown): Promise<Tear
       for (const window of windows) {
         await markSuggested(sql, window);
         await markRulesChecked(sql, window);
+        await markIssuesSynced(sql, window);
+        // Só na limpeza completa: com outra execução rodando, os tenants dela ainda usam as integrações.
+        if (window.minAge === null) await disconnectIntegrations(sql, window);
         await failUnfinished(sql, window, INGESTION_ERROR_MESSAGES.failed);
       }
     } finally {

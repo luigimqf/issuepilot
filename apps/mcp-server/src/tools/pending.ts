@@ -1,5 +1,6 @@
 // Ferramentas das próximas features (010 a 014): registradas com a verificação comum (login, tenant ativo,
-// permissão); a implementação de cada uma chega com a feature que a usa.
+// permissão); a implementação de cada uma chega com a feature que a usa. `transition_issue` e
+// `add_issue_comment` saíram daqui na feature 009 (tools/workflow.ts).
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { MESSAGES, type ToolKind } from "../messages.js";
@@ -40,18 +41,6 @@ const PENDING_TOOLS: ReadonlyArray<{
     kind: "pipeline",
     feature: "011",
     description: "Salva uma versão da spec da tarefa.",
-  },
-  {
-    name: "add_issue_comment",
-    kind: "pipeline",
-    feature: "012",
-    description: "Comenta na tarefa do issue tracker.",
-  },
-  {
-    name: "transition_issue",
-    kind: "pipeline",
-    feature: "011",
-    description: "Move a tarefa para outro estado da pipeline.",
   },
   {
     name: "open_pull_request",

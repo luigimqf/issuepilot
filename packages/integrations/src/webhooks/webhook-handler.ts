@@ -24,7 +24,11 @@ export type WebhookVerification =
     }
   | { valid: false; reason: WebhookRejection };
 
-/** Evento do fornecedor já normalizado; a conversão em eventos de domínio chega na 009 e na 014. */
+/**
+ * Evento do fornecedor já normalizado: só ids e os campos que o Issue-Pilot usa, nunca o conteúdo da tarefa.
+ * Feature 009: `issue.status_changed`/`issue.labels_changed` (Jira) e `installation.deleted` (GitHub). Os
+ * eventos de PR chegam na 014 e os de tarefa criada/editada, na 010.
+ */
 export interface WebhookEvent {
   type: string;
   externalId: string;
@@ -33,5 +37,6 @@ export interface WebhookEvent {
 
 export interface WebhookHandler {
   verify(request: IncomingWebhook): Promise<WebhookVerification>;
-  toDomainEvents(payload: unknown): WebhookEvent[];
+  /** `eventType` é o tipo já verificado (GitHub: o header `X-GitHub-Event`; no Jira vem no corpo). */
+  toDomainEvents(payload: unknown, eventType?: string): WebhookEvent[];
 }

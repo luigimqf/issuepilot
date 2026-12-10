@@ -64,7 +64,7 @@ export const aiUsageRecords = pgTable(
     tenantId: uuid("tenant_id")
       .notNull()
       .references(() => tenants.id),
-    /** Nulo em operações sem tarefa. Sem FK até `issues` existir (features 009/010). */
+    /** Nulo em operações sem tarefa. FK composta para `issues` na parte manual da 0014_issues. */
     issueId: uuid("issue_id"),
     operation: aiOperationEnum("operation").notNull(),
     /** `anthropic` / `voyage` (ou `fake` nos testes). */

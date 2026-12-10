@@ -16,6 +16,9 @@ import {
   RULE_CONSISTENCY_JOB_OPTIONS,
   ruleConsistencyJobId,
   RULES_QUEUE,
+  SPEC_GENERATING_TIMEOUT_MS,
+  SYNC_DEFAULT_BACKOFF_BASE_MS,
+  WORKFLOW_QUEUE,
 } from "@issue-pilot/domain";
 import {
   createIntegrationProviders,
@@ -26,6 +29,7 @@ import {
 import { createKnowledgeServices } from "@issue-pilot/knowledge";
 import { Redis } from "ioredis";
 import { log } from "./logger.js";
+import { enqueueIssueSync } from "./workflow/enqueue.js";
 import { createQueues } from "./queues.js";
 import { schedulersEnabled, syncSchedulers } from "./schedulers.js";
 
@@ -58,6 +62,28 @@ const rulesQueue = new Queue(RULES_QUEUE, { connection, prefix });
 // Fila `knowledge`: o worker enfileira a sugestão de regras depois de indexar, e a varredura reenfileira o
 // que ficou parado.
 const knowledgeQueue = new Queue(KNOWLEDGE_QUEUE, { connection, prefix });
+
+// Fila `workflow` (feature 009): o processamento de webhook, o timeout e a varredura enfileiram a
+// sincronização das tarefas com o issue tracker.
+const workflowQueue = new Queue(WORKFLOW_QUEUE, { connection, prefix });
+
+/** Inteiro positivo de uma variável de ambiente, ou o padrão; valor inválido impede a subida. */
+function positiveIntEnv(name: string, fallback: number): number {
+  const value = Number(process.env[name] || fallback);
+  if (!Number.isInteger(value) || value < 1) {
+    throw new Error(`${name} inválido: use um inteiro positivo.`);
+  }
+  return value;
+}
+
+// Base da espera entre tentativas da sincronização (1 min; o e2e usa um valor baixo).
+const issueSyncBackoffBaseMs = positiveIntEnv(
+  "ISSUE_SYNC_BACKOFF_BASE_MS",
+  SYNC_DEFAULT_BACKOFF_BASE_MS,
+);
+// Tempo em spec_generating até a tarefa voltar ao estado anterior (RF-014: 2 h).
+const specGeneratingTimeoutMs =
+  positiveIntEnv("SPEC_GENERATING_TIMEOUT_MINUTES", SPEC_GENERATING_TIMEOUT_MS / 60_000) * 60_000;
 
 // Recusa AI_PROVIDER=fake fora de NODE_ENV=test. A chave da Claude API só é exigida no primeiro uso.
 const ai = createAiClients(process.env);
@@ -104,6 +130,9 @@ const queues = createQueues({
       jobId: knowledgeRulesSuggestJobId(job),
     });
   },
+  enqueueIssueSync: (job, options) => enqueueIssueSync(workflowQueue, job, options),
+  issueSyncBackoffBaseMs,
+  specGeneratingTimeoutMs,
 });
 
 // Recusa WORKER_SCHEDULERS=off fora de NODE_ENV=test. O e2e desliga os agendados (ver schedulers.ts).
@@ -115,10 +144,27 @@ for (const { name, schedulers = [] } of queues) {
   await queue.close();
 }
 
-const workers = queues.map(
-  ({ name, processor, concurrency }) =>
-    new Worker(name, processor, { connection, prefix, concurrency: concurrency ?? 1 }),
-);
+const workers = queues.map(({ name, processor, concurrency, backoffStrategy, onCompleted }) => {
+  const worker = new Worker(name, processor, {
+    connection,
+    prefix,
+    concurrency: concurrency ?? 1,
+    ...(backoffStrategy ? { settings: { backoffStrategy } } : {}),
+  });
+  if (onCompleted) {
+    worker.on("completed", (job) => {
+      onCompleted(job).catch((error: unknown) =>
+        // Só o tipo do erro: a mensagem do banco traz os parâmetros. A varredura cobre o que ficou pendente.
+        log("error", "falha depois de concluir o job", {
+          queue: name,
+          job: job.name,
+          error: error instanceof Error ? error.name : "erro",
+        }),
+      );
+    });
+  }
+  return worker;
+});
 log("info", "worker pronto", { queues: queues.map((q) => q.name), prefix, scheduled });
 
 async function shutdown(signal: string): Promise<void> {
@@ -126,6 +172,7 @@ async function shutdown(signal: string): Promise<void> {
   await Promise.all(workers.map((worker) => worker.close()));
   await rulesQueue.close();
   await knowledgeQueue.close();
+  await workflowQueue.close();
   await connection.quit();
   await db.close();
   process.exit(0);

@@ -70,8 +70,8 @@ describe("manifesto e configuração do plugin", () => {
     expect(titles).toEqual([...CLAUDE_MD_REQUIRED_SECTIONS]);
   });
 
-  it("a versão do plugin é a 0.2.0 (comando doc e ferramentas da saúde)", () => {
-    expect(PLUGIN_VERSION).toBe("0.2.0");
+  it("a versão do plugin é a 0.3.0 (ferramentas transition_issue e add_issue_comment)", () => {
+    expect(PLUGIN_VERSION).toBe("0.3.0");
     const pkg = JSON.parse(
       readFileSync(resolve(plugin, "../apps/mcp-server/package.json"), "utf8"),
     ) as { version: string };

@@ -439,3 +439,31 @@ describe("GithubGitProvider", () => {
     ).toBe("not_found");
   });
 });
+
+describe("GithubWebhookHandler.toDomainEvents (feature 009)", () => {
+  const handler = new GithubWebhookHandler("segredo");
+
+  it("installation deleted: um evento com o id da instalação", () => {
+    expect(
+      handler.toDomainEvents(
+        { action: "deleted", installation: { id: 4242, account: { login: "acme" } } },
+        "installation",
+      ),
+    ).toEqual([{ type: "installation.deleted", externalId: "4242", data: {} }]);
+  });
+
+  it("outras ações, outros eventos e corpo fora do formato: nenhum evento", () => {
+    expect(
+      handler.toDomainEvents({ action: "created", installation: { id: 1 } }, "installation"),
+    ).toEqual([]);
+    expect(
+      handler.toDomainEvents(
+        { action: "deleted", installation: { id: 1 } },
+        "installation_repositories",
+      ),
+    ).toEqual([]);
+    expect(handler.toDomainEvents({ action: "deleted" }, "installation")).toEqual([]);
+    expect(handler.toDomainEvents(null, "installation")).toEqual([]);
+    expect(handler.toDomainEvents({ action: "deleted", installation: { id: 1 } })).toEqual([]);
+  });
+});

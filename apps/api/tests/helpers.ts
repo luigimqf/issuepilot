@@ -7,18 +7,24 @@ import {
   enterTenant,
   eventsRepo,
   identityRepo,
+  issuesRepo,
   knowledgeRepo,
   projectsRepo,
   statusMappingsRepo,
   type DbClient,
+  type IssueInsert,
+  type IssueRow,
 } from "@issue-pilot/db";
 import {
   BASE_ROLES,
   ROLE_KEYS,
   type ClaudeMdRepositoryJobData,
+  type IssueCommentJobData,
+  type IssueSyncJobData,
   type KnowledgeIngestJobData,
   type RoleKey,
   type RuleConsistencyJobData,
+  type WebhookEventsJobData,
 } from "@issue-pilot/domain";
 import {
   createIntegrationProviders,
@@ -41,6 +47,7 @@ import type {
   ClaudeMdConsistencyQueue,
   KnowledgeIngestionQueue,
   RuleConsistencyQueue,
+  WorkflowQueue,
 } from "../src/infra/queues.js";
 
 /** Fila fake: guarda os jobs que a API enfileiraria para o worker (nenhum teste da API usa o BullMQ). */
@@ -85,6 +92,44 @@ export class FakeKnowledgeIngestionQueue implements KnowledgeIngestionQueue {
   }
 }
 
+/**
+ * Fila fake da feature 009 (`workflow`): guarda os jobs de sincronização, comentário e webhook. `failComments`
+ * e `failWebhooks` simulam a fila fora do ar (esses dois enfileiramentos rejeitam; o de sincronização nunca).
+ */
+export class FakeWorkflowQueue implements WorkflowQueue {
+  readonly syncJobs: IssueSyncJobData[] = [];
+  readonly commentJobs: IssueCommentJobData[] = [];
+  readonly webhookJobs: WebhookEventsJobData[] = [];
+  failComments = false;
+  failWebhooks = false;
+
+  async enqueueSync(job: IssueSyncJobData): Promise<void> {
+    this.syncJobs.push(job);
+  }
+
+  async enqueueComment(job: IssueCommentJobData): Promise<void> {
+    if (this.failComments) throw new Error("fila fora do ar");
+    this.commentJobs.push(job);
+  }
+
+  async enqueueWebhookEvents(job: WebhookEventsJobData): Promise<void> {
+    if (this.failWebhooks) throw new Error("fila fora do ar");
+    this.webhookJobs.push(job);
+  }
+
+  /** Ids dos comentários retirados da fila (o pedido não pôde ser registrado). */
+  readonly cancelledComments: string[] = [];
+
+  async cancelComment(job: IssueCommentJobData): Promise<boolean> {
+    this.cancelledComments.push(job.commentId);
+    return true;
+  }
+
+  syncFor(issueId: string): IssueSyncJobData[] {
+    return this.syncJobs.filter((job) => job.issueId === issueId);
+  }
+}
+
 export const PLATFORM_TOKEN = process.env.PLATFORM_ADMIN_TOKEN!;
 
 export interface TestApp {
@@ -99,6 +144,8 @@ export interface TestApp {
   knowledgeQueue: FakeKnowledgeIngestionQueue;
   /** Jobs da checagem `CLAUDE.md` × regra que a API enfileirou. */
   claudeMdQueue: FakeClaudeMdConsistencyQueue;
+  /** Jobs da fila `workflow` (sincronização, comentários, webhooks) que a API enfileirou. */
+  workflowQueue: FakeWorkflowQueue;
   /** Storage em arquivo (pasta temporária) e embedder fake da base de conhecimento. */
   knowledge: { storage: FileSystemDocumentStorage; embedder: FakeEmbedder };
   db: DbClient;
@@ -123,6 +170,7 @@ export async function createTestApp(
   const ruleQueue = new FakeRuleConsistencyQueue();
   const knowledgeQueue = new FakeKnowledgeIngestionQueue();
   const claudeMdQueue = new FakeClaudeMdConsistencyQueue();
+  const workflowQueue = new FakeWorkflowQueue();
   const knowledge = {
     storage: new FileSystemDocumentStorage(mkdtempSync(join(tmpdir(), "ip-api-storage-"))),
     embedder: new FakeEmbedder(),
@@ -153,6 +201,7 @@ export async function createTestApp(
         knowledge,
         knowledgeIngestionQueue: knowledgeQueue,
         claudeMdConsistencyQueue: claudeMdQueue,
+        workflowQueue,
       }),
     ],
     controllers: options.controllers ?? [],
@@ -168,6 +217,7 @@ export async function createTestApp(
     ruleQueue,
     knowledgeQueue,
     claudeMdQueue,
+    workflowQueue,
     knowledge,
     db,
     close: async () => {
@@ -435,6 +485,41 @@ export async function seedDocumentVersion(
 }
 
 /** Eventos de domínio do tenant (para conferir auditoria nos testes). */
+let issueSeq = 0;
+
+/** Tarefa gravada direto no banco (a importação do Jira é da feature 010). */
+export function seedIssue(
+  db: DbClient,
+  tenant: SeededTenant,
+  project: string,
+  state: IssueInsert["state"],
+  extra: Partial<IssueInsert> = {},
+): Promise<IssueRow> {
+  issueSeq += 1;
+  const id = uuidv7();
+  const key = extra.externalKey ?? `PAG-${issueSeq}`;
+  return db.withTenant(tenant.id, (tx) =>
+    issuesRepo.insertIssue(tx, {
+      id,
+      tenantId: tenant.id,
+      projectId: tenant.projects[project]!,
+      externalProvider: "jira",
+      externalId: id,
+      externalKey: key,
+      externalUrl: `https://acme.atlassian.net/browse/${key}`,
+      title: `Tarefa ${key}`,
+      issueType: "feature",
+      state,
+      externalSyncStatus: "synced",
+      ...extra,
+    }),
+  );
+}
+
+export function findIssue(db: DbClient, tenantId: string, issueId: string) {
+  return db.withTenant(tenantId, (tx) => issuesRepo.findById(tx, issueId));
+}
+
 export function eventsOf(db: DbClient, tenantId: string, eventType: string) {
   return db.withTenant(tenantId, (tx) => eventsRepo.listEventsByType(tx, eventType));
 }

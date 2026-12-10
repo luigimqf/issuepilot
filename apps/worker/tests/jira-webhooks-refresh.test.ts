@@ -68,7 +68,7 @@ async function seedJira(days: number, scenario = "ok") {
   const site = sites[0]!;
   const tracker = fake.issueTracker.create({ siteId: site.id, accessToken: "fake-access:ok:1" });
   const { ids } = await tracker.registerWebhook({
-    url: `https://exemplo.test/api/webhooks/jira/${integrationId}`,
+    url: `https://exemplo.test/api/webhooks/jira`,
     filter: "project IN (PAG)",
   });
   const expiresAt = new Date(Date.now() + days * DAY);
@@ -260,7 +260,7 @@ describe("jira.webhooks.refresh", () => {
         await tracker.deleteWebhooks(oldIds);
         newIds = (
           await tracker.registerWebhook({
-            url: `https://exemplo.test/api/webhooks/jira/${soon.integrationId}`,
+            url: `https://exemplo.test/api/webhooks/jira`,
             filter: "project IN (PAG, CRM)",
           })
         ).ids;

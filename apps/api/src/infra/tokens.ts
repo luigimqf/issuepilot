@@ -19,3 +19,5 @@ export const KNOWLEDGE_SERVICES = Symbol("KNOWLEDGE_SERVICES");
 export const KNOWLEDGE_INGESTION_QUEUE = Symbol("KNOWLEDGE_INGESTION_QUEUE");
 /** `ClaudeMdConsistencyQueue`: fila da checagem `CLAUDE.md` × regra (feature 008; BullMQ; fake nos testes). */
 export const CLAUDE_MD_CONSISTENCY_QUEUE = Symbol("CLAUDE_MD_CONSISTENCY_QUEUE");
+/** `WorkflowQueue`: sincronização com o issue tracker, comentários e webhooks (feature 009; fake nos testes). */
+export const WORKFLOW_QUEUE = Symbol("WORKFLOW_QUEUE");

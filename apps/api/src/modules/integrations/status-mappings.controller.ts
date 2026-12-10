@@ -24,7 +24,14 @@ export class StatusMappingsController {
     @Query(new ZodPipe(issueTrackerStatusesQuerySchema)) query: { projectKey?: string },
   ): Promise<{ data: IssueTrackerStatus[] }> {
     const statuses = await this.mappings.listStatuses(auth, query.projectKey);
-    return { data: statuses.map(({ id, name }) => ({ id, name })) };
+    return {
+      data: statuses.map(({ id, name, project }) => ({
+        id,
+        name,
+        // Status de um só projeto do Jira: a tela mostra de qual (o site pode ter nomes repetidos).
+        ...(project ? { projectKey: project.key, projectName: project.name } : {}),
+      })),
+    };
   }
 
   /** GET /status-mappings (listStatusMappings): qualquer usuário do tenant. */

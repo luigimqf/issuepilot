@@ -146,9 +146,20 @@ export async function findDocument(
       .where(eq(knowledgeDocuments.id, documentId))
       .for(options.lock);
   }
-  const rows = await selectDocuments(tx).where(eq(knowledgeDocuments.id, documentId));
-  const [view] = await toViews(tx, rows);
-  return view ?? null;
+  // A linha do documento e as versões vêm de duas consultas. Sem a trava, o worker pode gravar a indexação
+  // (status da versão + `indexed_version`, numa transação só) entre as duas, e a leitura sairia com a versão
+  // `indexed` e o `indexed_version` antigo. Como toda mudança de `indexed_version` atualiza o `updated_at` do
+  // documento, a leitura é refeita enquanto ele mudar no meio.
+  for (let attempt = 1; ; attempt += 1) {
+    const rows = await selectDocuments(tx).where(eq(knowledgeDocuments.id, documentId));
+    const [view] = await toViews(tx, rows);
+    if (!view || options.lock || attempt === 3) return view ?? null;
+    const [after] = await tx
+      .select({ updatedAt: knowledgeDocuments.updatedAt })
+      .from(knowledgeDocuments)
+      .where(eq(knowledgeDocuments.id, documentId));
+    if (!after || after.updatedAt.getTime() === view.updatedAt.getTime()) return view;
+  }
 }
 
 /** Documento novo com a versão 1 `pending`. */
