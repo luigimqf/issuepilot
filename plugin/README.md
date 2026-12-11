@@ -34,19 +34,29 @@ O `.mcp.json` só repassa `MCP_API_URL`; as outras duas valem se estiverem no am
 
 Sem cofre disponível, o token vai para `credentials.json` na mesma pasta, com permissão só para o dono. Para encerrar a sessão, revogue o dispositivo em "Meus dispositivos" no console.
 
-## O que existe hoje (features 007 a 010)
+## O que existe hoje (features 007 a 011)
 
 - `/issue-pilot:login`.
 - `/issue-pilot:doc`: mostra a saúde da configuração do repositório atual (o que está ok, o que falta e o próximo passo, em ordem de prioridade) e, se o repositório não tem `CLAUDE.md`, oferece gerar um rascunho a partir de `templates/CLAUDE.md.template`. O rascunho é gravado na raiz, sem commit, para o Tech Lead revisar.
 - `/issue-pilot:list [--status <estados>] [--type <tipos>]`: as tarefas atribuídas a você nos projetos a que você tem acesso, com chave, título, tipo, prioridade e estado. Antes de listar, o servidor importa do Jira as suas tarefas com a label `issue-pilot` e revalida a Definition of Ready das que estão em `needs_info` ou `ready`.
-- `/issue-pilot:show --id <chave>`: a tarefa, com o estado e o responsável. A spec atual, o histórico de feedback e o PR aparecem quando essas partes da pipeline existirem (features 011, 012 e 014).
-- `/issue-pilot:status --id <chave>`: o estado, o checkpoint e o próximo passo sugerido.
-- Ferramentas MCP: `login_start`, `login_wait`, `search_knowledge`, `get_rules`, `get_config_health`, `create_claude_md_draft`, `transition_issue` e `add_issue_comment` (as duas últimas desde a 0.3.0, feature 009: a transição é validada pela máquina de estados do servidor e o comentário é publicado no Jira pelo worker), e `list_issues`, `get_issue` e `get_issue_status` (desde a 0.4.0, feature 010: só leem; o conteúdo das tarefas sai num bloco marcado como dado). As outras cinco do documento (`get_issue_context`, `check_rule_conflict`, `save_spec`, `open_pull_request`, `record_gate_result`) estão registradas e passam pela verificação comum (login, tenant ativo, permissão), mas só são implementadas nas features 011 a 014.
+- `/issue-pilot:show --id <chave>`: a tarefa, com o estado, o responsável e a spec atual (versão, se foi aprovada, e as tarefas do plano). O histórico de feedback e o PR aparecem quando essas partes da pipeline existirem (features 012 e 014).
+- `/issue-pilot:status --id <chave>`: o estado, o checkpoint e o próximo passo sugerido. Avisa quando a tarefa foi editada no Jira depois da spec.
+- `/issue-pilot:spec --id <chave>`: gera a spec e o plano da tarefa (em `ready`, `spec_review` ou `escalated`). O servidor confere a configuração, o agente `spec-writer` lê o contexto, o `CLAUDE.md` e o repositório, escreve a spec, confere com as regras da empresa e salva a versão. A tarefa vai para `spec_review` e os arquivos ficam em `.issue-pilot/specs/<chave>/`.
+- `/issue-pilot:approve --id <chave>`: aprova o plano (checkpoint 1). Antes, compara os arquivos locais com a versão registrada; se forem diferentes, não aprova e oferece restaurar.
+- Ferramentas MCP: `login_start`, `login_wait`, `search_knowledge`, `get_rules`, `get_config_health`, `create_claude_md_draft`, `transition_issue` e `add_issue_comment` (as duas últimas desde a 0.3.0, feature 009: a transição é validada pela máquina de estados do servidor e o comentário é publicado no Jira pelo worker), e `list_issues`, `get_issue` e `get_issue_status` (desde a 0.4.0, feature 010: só leem; o conteúdo das tarefas sai num bloco marcado como dado). Desde a 0.5.0 (feature 011): `get_issue_context`, `check_rule_conflict`, `save_spec`, `approve_checkpoint` e `restore_spec`, todas de pipeline (exigem `pipeline.execute` no projeto do repositório local). As outras duas do documento (`open_pull_request`, `record_gate_result`) estão registradas e passam pela verificação comum (login, tenant ativo, permissão), mas só são implementadas nas features 013 e 014.
+- Agentes: `spec-writer` (escreve e salva a spec; só lê o repositório) e `rule-guardian` (confere um texto com as regras no servidor e explica o veredito). Skill `escrever-spec` e os modelos `templates/spec.md.template` e `templates/plan.json`.
 
 ## O que o `/issue-pilot:doc` faz na sua máquina
 
 - Lê o `CLAUDE.md` da raiz do repositório e o envia ao Issue-Pilot só para comparar com o que foi validado no branch padrão. Nada é gravado no servidor (ADR-0011).
 - Procura no `PATH` o executável de cada comando do perfil do projeto (teste, lint, typecheck, build). Nenhum comando é executado.
 - Só grava um arquivo: o `CLAUDE.md` da raiz, quando você aceita o rascunho e o arquivo ainda não existe. Não roda `git`.
+
+## O que o `/issue-pilot:spec` e o `/issue-pilot:approve` fazem na sua máquina
+
+- O `spec-writer` lê o `CLAUDE.md` e os arquivos do repositório para escrever o design. O código não é enviado ao Issue-Pilot: só a spec que ele escreve.
+- A ferramenta `save_spec` roda `git log -1 -- CLAUDE.md` para registrar o commit do arquivo usado, e grava dois arquivos na raiz do repositório, só depois de o servidor aceitar a versão: `.issue-pilot/specs/<chave>/spec.md` e `plan.json`. Eles entram no PR da tarefa; não os edite à mão.
+- O `approve_checkpoint` relê esses dois arquivos e compara com a versão registrada (a quebra de linha do Windows e a formatação do JSON não contam como mudança). O `restore_spec` os regrava a partir do servidor, e só roda se você pedir.
+- Nenhum dos dois faz commit nem push.
 
 A publicação num marketplace Git fica para o lançamento (ADR-0010).

@@ -6,6 +6,7 @@ import { healthCheckSchema } from "./config-health.js";
 import { userSchema } from "./identity.js";
 import { ISSUE_STATES, issueStateSchema, type IssueState } from "./integrations.js";
 import { ISSUE_TYPE_LABELS, ISSUE_TYPES, issueTypeSchema } from "./issue-templates.js";
+import { specSchema } from "./specs.js";
 
 /** Chave da tarefa no tracker (parâmetro `IssueKey`), a mesma usada em `--id`. */
 export const ISSUE_KEY_PATTERN = "^[A-Z][A-Z0-9_]+-[0-9]+$";
@@ -102,11 +103,11 @@ export const listIssuesQuerySchema = pageQuerySchema.extend({
 export type ListIssuesQuery = z.infer<typeof listIssuesQuerySchema>;
 
 /**
- * `IssueDetail`: a tarefa mais a spec atual, o histórico de feedback e o PR. Os três chegam com as features
- * 011, 012 e 014; até lá a API só devolve `null`, `[]` e `null`, e é isso que o schema aceita.
+ * `IssueDetail`: a tarefa mais a spec atual (feature 011), o histórico de feedback e o PR. Os dois últimos
+ * chegam com as features 012 e 014; até lá a API só devolve `[]` e `null`, e é isso que o schema aceita.
  */
 export const issueDetailSchema = issueSchema.extend({
-  spec: z.null(),
+  spec: specSchema.nullable(),
   feedback: z.array(z.unknown()),
   pullRequest: z.null(),
 });

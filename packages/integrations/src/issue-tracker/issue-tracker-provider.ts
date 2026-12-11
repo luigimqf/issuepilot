@@ -51,6 +51,19 @@ export interface TrackerIssue {
   updatedAt: Date;
 }
 
+/** Comentário da tarefa, como o contexto da spec o lê (feature 011). Conteúdo do tenant: é dado. */
+export interface TrackerComment {
+  id: string;
+  /** Nome de exibição do autor; vazio quando o fornecedor não o informa. */
+  author: string;
+  /** Texto do comentário (o adapter converte o formato do fornecedor). */
+  body: string;
+  createdAt: Date;
+}
+
+/** Quantos comentários `listComments` devolve quando o limite não é informado. */
+export const TRACKER_COMMENTS_DEFAULT_LIMIT = 50;
+
 export interface IssueFilters {
   projectKeys?: string[];
   labels?: string[];
@@ -76,6 +89,11 @@ export interface IssueTrackerProvider {
   /** `IntegrationError("not_found")` se a tarefa não existe ou não é visível. */
   getIssue(key: string): Promise<TrackerIssue>;
   addComment(key: string, body: string): Promise<{ id: string }>;
+  /**
+   * Comentários da tarefa, do mais novo para o mais antigo, até `limit` (padrão
+   * `TRACKER_COMMENTS_DEFAULT_LIMIT`). `IntegrationError("not_found")` se a tarefa não existe.
+   */
+  listComments(key: string, options?: { limit?: number }): Promise<TrackerComment[]>;
   /** Leva a tarefa ao status; `IntegrationError("transition_unavailable")` se o workflow não permite. */
   transition(key: string, statusId: string): Promise<void>;
   /** Substitui as labels da tarefa. */

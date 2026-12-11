@@ -533,6 +533,8 @@ Espelho de uma tarefa do issue tracker com o estado interno da pipeline. A tabel
 
 ### Spec (`specs`), SpecVersion (`spec_versions`) e PlanTask (`plan_tasks`)
 
+As três tabelas nascem na feature 011 (migração `0017_specs`).
+
 `specs`:
 
 | Campo | Tipo | Obrigatório | Regras |
@@ -544,6 +546,8 @@ Espelho de uma tarefa do issue tracker com o estado interno da pipeline. A tabel
 | approved_version | int | não | versão aprovada no CP1 |
 | created_at, updated_at | timestamptz | sim | UTC |
 
+**Único:** `(tenant_id, issue_id)`. **Exclusão no banco:** o `app_user` não tem `DELETE` na tabela.
+
 `spec_versions` (somente inserção):
 
 | Campo | Tipo | Obrigatório | Regras |
@@ -552,14 +556,17 @@ Espelho de uma tarefa do issue tracker com o estado interno da pipeline. A tabel
 | tenant_id | uuid | sim | FK |
 | spec_id | uuid | sim | FK |
 | version | int | sim | único por spec |
+| repository_id | uuid | sim | repositório para o qual a versão foi escrita (o local do dev). Sem FK: o repositório é apagado no desvínculo |
 | content_md | text | sim | `spec.md` |
-| plan_json | jsonb | sim | `plan.json` |
-| content_sha256 | text | sim | detecção de divergência com o arquivo local (ADR-0003) |
+| plan_json | jsonb | sim | `plan.json`: o que o agente mandou, com `issueKey`, `specVersion` e `tasks` (o plano resultante, com o status de cada tarefa) gravados pelo servidor |
+| content_sha256 | text | sim | detecção de divergência com os arquivos locais (ADR-0003): SHA-256 do `content_md` com CRLF normalizado, um byte nulo de separação e o `plan_json` canônico; calculado pelo servidor |
 | acceptance_criteria | jsonb | sim | `[{ code: "AC-1", text }]` |
 | sources | jsonb | sim | `{ ruleVersionIds[], documentVersionIds[], claudeMdCommitSha }` |
-| created_from_feedback_id | uuid | não | FK `feedbacks` |
+| created_from_feedback_id | uuid | não | FK `feedbacks` (a FK entra com a feature 012, que cria a tabela) |
 | created_by | uuid | sim | FK `users` (dev que rodou o comando) |
 | created_at | timestamptz | sim | UTC |
+
+**Único:** `(tenant_id, spec_id, version)`. **Somente inserção:** `REVOKE UPDATE, DELETE ON spec_versions FROM app_user`; trigger `reject_append_only_change`.
 
 `plan_tasks`:
 
@@ -578,6 +585,9 @@ Espelho de uma tarefa do issue tracker com o estado interno da pipeline. A tabel
 | completed_at | timestamptz | não | |
 | completed_commit_sha | text | não | |
 | created_at, updated_at | timestamptz | sim | UTC |
+
+**Único:** `(tenant_id, spec_id, code)`. **Exclusão no banco:** o `app_user` não tem `DELETE` na tabela (tarefa invalidada continua na spec).
+**Gravação (feature 011):** `POST /issues/{issueKey}/spec/versions` grava, numa transação com a linha da tarefa travada, a versão, as tarefas novas (`pending`, com `introduced_in_version`) e as invalidações (`invalidated`, com `invalidated_in_version`), sobe `specs.current_version` e faz a transição `spec_generating → spec_review`. O servidor confere antes o conteúdo (seções, ACs, códigos, cobertura) e a validação de conflito com as regras (worker, ADR-0014).
 
 ### Feedback (`feedbacks`) e Override (`overrides`)
 
@@ -668,7 +678,7 @@ Log imutável de tudo o que acontece. Alimenta a auditoria e o analytics futuro.
 | actor_type | actor_type | sim | |
 | actor_id | text | não | `users.id`, nome do agente ou do provedor |
 | on_behalf_of_user_id | uuid | não | quando `actor_type = agent`: dev que executou (header `X-Issue-Pilot-Agent`) |
-| event_type | text | sim | ex. `issue.transitioned`, `spec.version_created`, `checkpoint.approved`, `feedback.submitted`, `gate.recorded`, `override.requested`, `override.decided`, `scope_change.decided`, `tenant.settings_updated`, `rule.version_created` (com `rule_version_ids` e, em regra de projeto ou repositório, `project_id`), `rule.approved`, `rule.rejected`, `rule.archived`, `role.assigned`, `integration.connected`, `cli_token.issued` (payload: id do token e `userId` do dono), `cli_token.revoked` (payload: id do token, `userId` do dono e `reason`: `self`, `admin` ou `user_deactivated`; um evento por token; nunca o rótulo da máquina nem o token), `project.created`, `project.updated`, `project.archived`, `project.unarchived`, `repository.linked`, `repository.unlinked`, `repository.claude_md_checked` (só quando status ou seções faltando mudam), `company_profile.updated`, `project_profile.updated`, `repository_profile.updated`, `repository_profile.removed`, `issue_template.created`, `issue_template.updated`, `issue_template.deleted`, `knowledge.document_uploaded` (versão 1 e novas versões), `knowledge.document_indexed`, `knowledge.document_ingestion_failed`, `knowledge.document_archived`, `issue.external_synced` (payload: estado, id do status aplicado ou nulo e labels aplicadas; ator `system`), `issue.external_sync_failed` (payload: estado e código do erro), `issue.external_change_detected` (ator `webhook`; payload: o que divergiu, `status` e/ou `labels`), `issue.comment_requested` (payload: id do comentário e tamanho; nunca o texto; com `reason: dor` e ator `system` quando o pedido é da Definition of Ready, feature 010), `issue.comment_posted`, `issue.comment_failed`, `issue.imported` (feature 010; ator `webhook` ou `system`; payload: tipo, estado inicial e `trigger`), `issue.dor_validated` (payload: `result`, `missingFields` com os rótulos do template, `templateId`, `templateVersion` e `trigger`: `webhook`, `list` ou `api`; gravado na entrada e quando o resultado ou a lista de campos muda), `issue.opt_in_label_removed` (ator `webhook`; payload: `state` e `deliveryId`, uma vez por entrega do webhook; a tarefa continua na pipeline), `issue.intake_skipped` (sem `issue_id`; payload: id e chave externos e `reason: unmapped_type`; nunca o nome do tipo nem o conteúdo), `user.issue_tracker_account_linked` (ator `system`; payload: `userId`; vínculo por e-mail feito na entrada). `issue.transitioned` leva `from_state`/`to_state` e, no payload, `trigger` (`api`, `timeout` ou `dor`) e `reason` quando informado. `integration.disconnected` pelo webhook `installation.deleted` do GitHub tem ator `webhook` e `reason: installation_deleted`. Em regra sugerida pela IA, `rule.version_created` tem `actor_type = system`. Os eventos `knowledge.*` levam ids, tipo, escopo, versão, tamanho e formato; nunca o título, o nome do arquivo nem o conteúdo |
+| event_type | text | sim | ex. `issue.transitioned`, `spec.version_created`, `checkpoint.approved`, `feedback.submitted`, `gate.recorded`, `override.requested`, `override.decided`, `scope_change.decided`, `tenant.settings_updated`, `rule.version_created` (com `rule_version_ids` e, em regra de projeto ou repositório, `project_id`), `rule.approved`, `rule.rejected`, `rule.archived`, `role.assigned`, `integration.connected`, `cli_token.issued` (payload: id do token e `userId` do dono), `cli_token.revoked` (payload: id do token, `userId` do dono e `reason`: `self`, `admin` ou `user_deactivated`; um evento por token; nunca o rótulo da máquina nem o token), `project.created`, `project.updated`, `project.archived`, `project.unarchived`, `repository.linked`, `repository.unlinked`, `repository.claude_md_checked` (só quando status ou seções faltando mudam), `company_profile.updated`, `project_profile.updated`, `repository_profile.updated`, `repository_profile.removed`, `issue_template.created`, `issue_template.updated`, `issue_template.deleted`, `knowledge.document_uploaded` (versão 1 e novas versões), `knowledge.document_indexed`, `knowledge.document_ingestion_failed`, `knowledge.document_archived`, `issue.external_synced` (payload: estado, id do status aplicado ou nulo e labels aplicadas; ator `system`), `issue.external_sync_failed` (payload: estado e código do erro), `issue.external_change_detected` (ator `webhook`; payload: o que divergiu, `status` e/ou `labels`), `issue.comment_requested` (payload: id do comentário e tamanho; nunca o texto; com `reason: dor` e ator `system` quando o pedido é da Definition of Ready, feature 010), `issue.comment_posted`, `issue.comment_failed`, `issue.imported` (feature 010; ator `webhook` ou `system`; payload: tipo, estado inicial e `trigger`), `issue.dor_validated` (payload: `result`, `missingFields` com os rótulos do template, `templateId`, `templateVersion` e `trigger`: `webhook`, `list` ou `api`; gravado na entrada e quando o resultado ou a lista de campos muda), `issue.opt_in_label_removed` (ator `webhook`; payload: `state` e `deliveryId`, uma vez por entrega do webhook; a tarefa continua na pipeline), `issue.intake_skipped` (sem `issue_id`; payload: id e chave externos e `reason: unmapped_type`; nunca o nome do tipo nem o conteúdo), `user.issue_tracker_account_linked` (ator `system`; payload: `userId`; vínculo por e-mail feito na entrada). `issue.transitioned` leva `from_state`/`to_state` e, no payload, `trigger` (`api`, `timeout`, `dor`, `spec_saved` ou `checkpoint`) e `reason` quando informado; o do `save_spec` (`spec_generating → spec_review`) tem ator `agent` (`spec-writer`) em nome do dev. `spec.version_created` (feature 011; ator `agent` `spec-writer` em nome do dev) leva `spec_version`, as `rule_version_ids` das fontes e, no payload, `repositoryId`, `baseVersion`, `tasksAdded`, `tasksInvalidated` e `warningRuleVersionIds` (regras `warning` apontadas pela validação); nunca o conteúdo da spec. `checkpoint.approved` (feature 011; ator `user`) leva `spec_version` e, no payload, `checkpoint` (`plan`) e `approverId`. `integration.disconnected` pelo webhook `installation.deleted` do GitHub tem ator `webhook` e `reason: installation_deleted`. Em regra sugerida pela IA, `rule.version_created` tem `actor_type = system`. Os eventos `knowledge.*` levam ids, tipo, escopo, versão, tamanho e formato; nunca o título, o nome do arquivo nem o conteúdo |
 | from_state | issue_state | não | em transições |
 | to_state | issue_state | não | em transições |
 | spec_version | int | não | |
@@ -769,8 +779,8 @@ Avisos de consistência calculados no worker (ADR-0007) e exibidos na saúde da 
 - `issues.state` só muda pela máquina de estados; cada mudança grava um `domain_events` com `from_state`/`to_state` na mesma transação.
 - `spec_versions`, `rule_versions`, `gate_runs`, `ai_usage_records` e `domain_events` são somente inserção.
 - Um `pull_requests` só é criado se o head da branch for o `commit_sha` dos `gate_runs` aprovados da última iteração.
-- `plan_tasks.code` nunca é reaproveitado dentro de uma spec; tarefas `invalidated` não voltam a `pending` (uma nova tarefa é criada).
-- `specs.approved_version` só é definido na transição `spec_review → spec_approved` e precisa ser igual a `current_version`.
+- `plan_tasks.code` nunca é reaproveitado dentro de uma spec (o servidor confere o código novo contra todos os já usados, inclusive os invalidados); tarefas `invalidated` não voltam a `pending` (uma nova tarefa é criada).
+- `specs.approved_version` só é definido na transição `spec_review → spec_approved` (`POST /issues/{issueKey}/approvals`, na mesma transação) e precisa ser igual a `current_version`.
 - Um `override` só pode ser `approved` por usuário com `overrides.approve` e diferente de `requested_by`.
 - O tenant sempre tem ao menos um `role_assignments` de `tenant_admin` sem `project_id`.
 - Só os `knowledge_chunks` da versão `indexed` mais recente de um documento não arquivado entram na busca.

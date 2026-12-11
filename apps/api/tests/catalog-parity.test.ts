@@ -161,3 +161,31 @@ describe("entrada na pipeline: domínio = contrato = integrações (feature 010)
     }
   });
 });
+
+describe("catálogo da spec: domínio = contrato (feature 011)", () => {
+  it("seções obrigatórias, status das tarefas do plano, assuntos da checagem e limites do contexto", () => {
+    expect([...domain.SPEC_SECTION_TITLES]).toEqual([...contracts.SPEC_SECTION_TITLES]);
+    expect([...domain.PLAN_TASK_STATUSES]).toEqual([...contracts.PLAN_TASK_STATUSES]);
+    expect([...domain.RULE_CONFLICT_SUBJECTS]).toEqual([...contracts.RULE_CONFLICT_SUBJECTS]);
+    expect(domain.ISSUE_CONTEXT_LIMITS).toEqual(contracts.ISSUE_CONTEXT_LIMITS);
+  });
+
+  it("textos das recusas de conteúdo e do estado errado", () => {
+    const d = domain.SPEC_VALIDATION_MESSAGES;
+    const c = contracts.SPEC_MESSAGES;
+    expect(d.missingSections(["Plano", "Histórico"])).toBe(
+      c.missingSections(["Plano", "Histórico"]),
+    );
+    expect(d.uncoveredCriterion("AC-2")).toBe(c.uncoveredCriterion("AC-2"));
+    expect(d.unknownCriterion("T-1", "AC-9")).toBe(c.unknownCriterion("T-1", "AC-9"));
+    expect(d.taskCodeReused("T-3")).toBe(c.taskCodeReused("T-3"));
+    expect(domain.SPEC_WRONG_STATE_MESSAGE).toBe(c.wrongState);
+  });
+
+  it("o veredito da checagem usa os valores do contrato", () => {
+    const verdicts: string[] = [...contracts.RULE_CONFLICT_VERDICTS];
+    for (const severity of ["blocker", "warning", "info"] as const) {
+      expect(verdicts).toContain(domain.ruleConflictVerdict([{ severity }]));
+    }
+  });
+});

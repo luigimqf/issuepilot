@@ -83,3 +83,24 @@ export {
   FAKE_CLAUDE_MD_CONSISTENCY_MODEL,
   FakeClaudeMdRuleJudge,
 } from "./fake/claude-md-judge.js";
+export { AnthropicSpecConflictJudge, SPEC_CONFLICT_EFFORT } from "./anthropic/spec-conflict.js";
+export type {
+  SpecConflict,
+  SpecConflictInput,
+  SpecConflictJudge,
+  SpecConflictSubject,
+  SpecConflictVerdict,
+} from "./spec-conflict/judge.js";
+export {
+  buildSpecConflictMessage,
+  SPEC_CONFLICT_EXPLANATION_MAX,
+  SPEC_CONFLICT_MAX_RULES,
+  SPEC_CONFLICT_PROMPT_VERSION,
+  SPEC_CONFLICT_SYSTEM_PROMPT,
+  specConflictRuleKey,
+} from "./spec-conflict/prompt.v1.js";
+export {
+  FAKE_AI_SPEC_CONFLICTS,
+  FAKE_SPEC_CONFLICT_MODEL,
+  FakeSpecConflictJudge,
+} from "./fake/spec-judge.js";

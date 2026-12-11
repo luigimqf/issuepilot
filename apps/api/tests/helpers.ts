@@ -22,11 +22,15 @@ import {
   type AssignedIntakeJobResult,
   type ClaudeMdRepositoryJobData,
   type IssueCommentJobData,
+  type IssueContextJobData,
+  type IssueContextJobResult,
   type IssueIntakeJobData,
   type IssueIntakeJobResult,
   type IssueSyncJobData,
   type KnowledgeIngestJobData,
   type RoleKey,
+  type RuleConflictJobData,
+  type RuleConflictJobResult,
   type RuleConsistencyJobData,
   type WebhookEventsJobData,
 } from "@issue-pilot/domain";
@@ -155,6 +159,39 @@ export class FakeWorkflowQueue implements WorkflowQueue {
     this.assignedIntakes.push(job);
     await this.onAssignedIntake?.(job);
     return this.assignedIntakeResult;
+  }
+
+  // ── Feature 011: contexto da spec e validação de conflito pedidos ao worker (ADR-0014) ──
+
+  readonly issueContexts: IssueContextJobData[] = [];
+  readonly conflictChecks: RuleConflictJobData[] = [];
+  /** O que o "worker" leu no issue tracker; o teste troca para simular Jira fora do ar etc. */
+  issueContextResult: IntakeRun<IssueContextJobResult> = {
+    status: "ok",
+    description: "",
+    comments: [],
+  };
+  /** Veredito do "worker"; uma função julga pelo texto recebido. */
+  conflictResult:
+    | IntakeRun<RuleConflictJobResult>
+    | ((job: RuleConflictJobData) => IntakeRun<RuleConflictJobResult>) = {
+    status: "ok",
+    conflicts: [],
+  };
+  /** O que acontece no banco enquanto a API espera o veredito (ex. outra sessão salva uma versão). */
+  onConflictCheck?: (job: RuleConflictJobData) => Promise<void>;
+
+  async runIssueContext(job: IssueContextJobData): Promise<IntakeRun<IssueContextJobResult>> {
+    this.issueContexts.push(job);
+    return this.issueContextResult;
+  }
+
+  async runRuleConflictCheck(job: RuleConflictJobData): Promise<IntakeRun<RuleConflictJobResult>> {
+    this.conflictChecks.push(job);
+    await this.onConflictCheck?.(job);
+    return typeof this.conflictResult === "function"
+      ? this.conflictResult(job)
+      : this.conflictResult;
   }
 }
 

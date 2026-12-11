@@ -13,24 +13,20 @@ import {
   type IssueStatus,
   type ListIssuesQuery,
 } from "@issue-pilot/contracts";
-import { identityRepo, issuesRepo, type DbClient, type IssueRow, type Tx } from "@issue-pilot/db";
-import { can, type EffectivePermission } from "@issue-pilot/domain";
+import { identityRepo, issuesRepo, specsRepo, type DbClient, type IssueRow } from "@issue-pilot/db";
+import { can } from "@issue-pilot/domain";
 import { ApiError } from "../../common/errors/api-error.js";
 import type { UserAuth } from "../../common/guards/auth.types.js";
 import type { WorkflowQueue } from "../../infra/queues.js";
 import { DB_CLIENT, WORKFLOW_QUEUE } from "../../infra/tokens.js";
 import { ConfigHealthService } from "../config-health/config-health.service.js";
 import { toUser } from "../identity/mappers.js";
-import { toIssue } from "./mappers.js";
+import { toSpec } from "../specs/mappers.js";
+import { findVisibleIssue, presentIssue, visibleProjectIds } from "./issue-access.js";
+import { editedSinceSpec, toIssue } from "./mappers.js";
 
 /** Estados em que a tarefa editada no tracker é revalidada. */
 const REVALIDABLE: ReadonlyArray<IssueRow["state"]> = ["needs_info", "ready"];
-
-/** Projetos que o usuário enxerga: `null` = todos (alguma atribuição no tenant inteiro). */
-function visibleProjectIds(permissions: readonly EffectivePermission[]): string[] | null {
-  if (permissions.some((permission) => permission.projectId === null)) return null;
-  return [...new Set(permissions.map((permission) => permission.projectId!))];
-}
 
 @Injectable()
 export class IssueQueryService {
@@ -65,8 +61,15 @@ export class IssueQueryService {
       const assignees = new Map(
         (await identityRepo.listUsersByIds(tx, assigneeIds)).map((user) => [user.id, toUser(user)]),
       );
+      // E a versão atual da spec de cada tarefa (para `externallyUpdatedSinceSpec`).
+      const specs = await specsRepo.currentVersionsByIssue(
+        tx,
+        rows.map((row) => row.id),
+      );
       return {
-        data: rows.map((row) => toIssue(row, assignees.get(row.assigneeUserId ?? "") ?? null)),
+        data: rows.map((row) =>
+          toIssue(row, assignees.get(row.assigneeUserId ?? "") ?? null, specs.get(row.id) ?? null),
+        ),
         meta: { page: query.page, pageSize: query.pageSize, total },
         sync: { status: sync.status },
       };
@@ -76,17 +79,31 @@ export class IssueQueryService {
   /** GET /issues/{issueKey} (getIssue; `/issue-pilot:show`). */
   async detail(auth: UserAuth, issueKey: string): Promise<IssueDetail> {
     return this.db.withTenant(auth.tenantId, async (tx) => {
-      const issue = await this.findVisible(tx, auth, issueKey);
-      // Spec, histórico de feedback e PR chegam com as features 011, 012 e 014.
-      return { ...(await this.present(tx, issue)), spec: null, feedback: [], pullRequest: null };
+      const issue = await findVisibleIssue(tx, auth, issueKey);
+      const spec = await specsRepo.findSpecByIssue(tx, issue.id);
+      // O histórico de feedback e o PR chegam com as features 012 e 014.
+      return {
+        ...(await presentIssue(tx, issue)),
+        spec: spec ? toSpec(issue.externalKey, spec) : null,
+        feedback: [],
+        pullRequest: null,
+      };
     });
   }
 
   /** GET /issues/{issueKey}/status (getIssueStatus; `/issue-pilot:status`). */
   async status(auth: UserAuth, issueKey: string): Promise<IssueStatus> {
-    const issue = await this.db.withTenant(auth.tenantId, (tx) =>
-      this.findVisible(tx, auth, issueKey),
-    );
+    const { issue, spec } = await this.db.withTenant(auth.tenantId, async (tx) => {
+      const found = await findVisibleIssue(tx, auth, issueKey);
+      const current = await specsRepo.currentVersionsByIssue(tx, [found.id]);
+      return { issue: found, spec: current.get(found.id) ?? null };
+    });
+    const notices: string[] = [];
+    if (issue.externalSyncStatus === "pending") notices.push(ISSUE_INTAKE_MESSAGES.syncPending);
+    // A tarefa foi editada no Jira depois da versão atual da spec (feature 011): o estado não muda.
+    if (spec && editedSinceSpec(issue, spec)) {
+      notices.push(ISSUE_INTAKE_MESSAGES.editedAfterSpec(spec.version));
+    }
     // Só informa: quem recusa rodar com pendência bloqueante é o `spec` (011) e o `dev` (013). É a saúde do
     // projeto inteiro: os itens do tenant e do projeto uma vez, os de cada repositório com o id dele.
     const blocking = await this.health.blockingChecksForProject(auth.tenantId, issue.projectId);
@@ -106,7 +123,7 @@ export class IssueQueryService {
         dorResult: issue.dorResult,
         dorMissingFields: issue.dorMissingFields,
       }),
-      notices: issue.externalSyncStatus === "pending" ? [ISSUE_INTAKE_MESSAGES.syncPending] : [],
+      notices,
       blockingHealthChecks: blocking,
     };
   }
@@ -114,7 +131,7 @@ export class IssueQueryService {
   /** POST /issues/{issueKey}/dor-validation (validateIssueReadiness). */
   async revalidate(auth: UserAuth, issueKey: string): Promise<Issue> {
     await this.db.withTenant(auth.tenantId, async (tx) => {
-      const issue = await this.findVisible(tx, auth, issueKey);
+      const issue = await findVisibleIssue(tx, auth, issueKey);
       if (!can(auth.permissions, "pipeline.execute", issue.projectId)) throw ApiError.forbidden();
       if (!REVALIDABLE.includes(issue.state)) {
         throw ApiError.conflict(ISSUE_INTAKE_MESSAGES.notRevalidable);
@@ -126,25 +143,7 @@ export class IssueQueryService {
       throw ApiError.serviceUnavailable(ISSUE_INTAKE_MESSAGES.revalidationUnavailable);
     }
     return this.db.withTenant(auth.tenantId, async (tx) =>
-      this.present(tx, await this.findVisible(tx, auth, issueKey)),
+      presentIssue(tx, await findVisibleIssue(tx, auth, issueKey)),
     );
-  }
-
-  /** A tarefa pela chave, se estiver num projeto que o usuário enxerga; senão, 404. */
-  private async findVisible(tx: Tx, auth: UserAuth, issueKey: string): Promise<IssueRow> {
-    const issue = await issuesRepo.findVisibleByKey(
-      tx,
-      issueKey,
-      visibleProjectIds(auth.permissions),
-    );
-    if (!issue) throw ApiError.notFound(ISSUE_INTAKE_MESSAGES.notFound);
-    return issue;
-  }
-
-  private async present(tx: Tx, issue: IssueRow): Promise<Issue> {
-    const assignee = issue.assigneeUserId
-      ? await identityRepo.findUserById(tx, issue.assigneeUserId)
-      : null;
-    return toIssue(issue, assignee ? toUser(assignee) : null);
   }
 }

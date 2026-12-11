@@ -27,6 +27,11 @@ export const MESSAGES = {
   commentQueued: (issueKey: string) =>
     `Comentário enviado para a tarefa ${issueKey}. Ele aparece no Jira em instantes.`,
   noChunks: "Nenhum trecho encontrado.",
+  // Feature 011 (ferramentas da spec): textos de apoio, fora da tabela da spec.
+  notGitRepository:
+    "Esta pasta não é um repositório Git. Abra o Claude Code na pasta do repositório da tarefa.",
+  claudeMdCommitUnknown:
+    "Não encontrei o commit do CLAUDE.md deste repositório. Rode /issue-pilot:doc para ver como resolver.",
 } as const;
 
 /** Ferramentas de leitura só exigem login; as de pipeline exigem `pipeline.execute` no projeto. */

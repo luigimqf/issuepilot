@@ -1441,10 +1441,23 @@ paths:
     post:
       tags: [rules]
       summary: Validar texto (feedback ou spec) contra regras e ACs (MCP check_rule_conflict)
-      description: Julgamento no servidor com a Claude API (ADR-0007); o rule-guardian do plugin só apresenta o resultado. Grava ai_usage_records.
+      description: |
+        Julgamento no servidor com a Claude API (ADR-0007); o rule-guardian do plugin só apresenta o resultado.
+        Grava ai_usage_records. Exige `pipeline.execute` no projeto da tarefa; `repositoryId` precisa ser do
+        projeto da tarefa (senão 409 CONFLICT). O texto é julgado contra as regras ativas que valem para o
+        repositório (tenant, projeto e o próprio repositório), depois da varredura de segredos. `verdict`:
+        `conflict` se alguma regra `blocker` é ferida, `warning` se só regras `warning`, `ok` sem conflito
+        (regras `info` não entram). O julgamento roda no worker (ADR-0014): a API enfileira e espera; fila fora,
+        Claude API indisponível ou prazo estourado → 503 ("Não foi possível validar a spec contra as regras
+        agora. Tente de novo em instantes."), e a chamada pode ser repetida. O veredito do mesmo texto com as
+        mesmas versões de regra é reaproveitado por 30 minutos.
+        Feature 011: só regras; `scopeChange.detected` sai sempre `false`. A feature 012 acrescenta os trechos da
+        base de conhecimento, os critérios de aceite e a detecção de mudança de escopo.
       operationId: checkRuleConflict
       x-permission: pipeline.execute
-      x-feature: 012-feedback-conflito
+      x-feature: 011-spec-checkpoint1
+      parameters:
+        - $ref: "#/components/parameters/AgentHeader"
       requestBody:
         required: true
         content:
@@ -1460,6 +1473,8 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
 
   # ───────────── knowledge ─────────────
   /knowledge/documents:
@@ -1717,8 +1732,9 @@ paths:
       summary: Ver tarefa com spec atual e histórico de feedback (/issue-pilot:show)
       description: |
         Qualquer usuário autenticado com algum papel no projeto da tarefa (ou no tenant inteiro); fora disso,
-        404 "Tarefa não encontrada.". `spec`, `feedback` e `pullRequest` saem vazios (`null`, `[]`,
-        `null`) até as features que criam essas tabelas (011, 012 e 014).
+        404 "Tarefa não encontrada.". `spec` traz a spec atual com o plano (nulo enquanto não há spec; feature
+        011). `feedback` e `pullRequest` saem vazios (`[]`, `null`) até as features que criam essas tabelas (012
+        e 014).
       operationId: getIssue
       x-feature: 010-listagem-dor
       parameters:
@@ -1737,8 +1753,9 @@ paths:
       summary: Estado, gates pendentes e próximo passo sugerido (/issue-pilot:status)
       description: |
         Mesma regra de acesso de `getIssue`. `nextStep` é o texto pronto do próximo passo para o estado
-        atual; `notices` traz os avisos (ex. "O status no Jira ainda está sendo atualizado." enquanto a
-        sincronização está pendente). Gates pendentes e últimas execuções chegam com a feature 013.
+        atual; `notices` traz os avisos ("O status no Jira ainda está sendo atualizado." enquanto a
+        sincronização está pendente; "A tarefa foi alterada no Jira depois da spec v{n}. Considere regenerar com
+        /issue-pilot:spec." quando a tarefa foi editada no tracker depois da versão atual da spec, feature 011). Gates pendentes e últimas execuções chegam com a feature 013.
         `blockingHealthChecks` traz as pendências bloqueantes da saúde da configuração quando o projeto da
         tarefa tem repositório vinculado (só informa; o bloqueio é do `spec` e do `dev`): os itens bloqueantes
         pendentes de `getConfigHealth` com o projeto da tarefa (todos os repositórios dele), em ordem de
@@ -1760,23 +1777,41 @@ paths:
       tags: [issues]
       summary: Contexto para a IA (MCP get_issue_context) — tarefa, perfis, regras, template, glossário
       description: |
-        Todo conteúdo vindo do tracker é marcado como dado não confiável e passa por varredura de segredos.
-        O 422 vem da verificação de pendências bloqueantes do serviço `config-health` (entregue na feature 008).
+        Exige `pipeline.execute` no projeto da tarefa (tarefa de projeto que o usuário não enxerga → 404).
+        `repositoryId` é o repositório local do dev: precisa ser do projeto da tarefa (senão 409 CONFLICT, "O
+        repositório local não pertence ao projeto da tarefa {key}."; repositório inexistente → 404). É dele que
+        saem as regras efetivas, o perfil efetivo e a verificação de pendências bloqueantes: o 422 vem do
+        serviço `config-health` (feature 008), que inclui o item da versão do plugin quando `pluginVersion` vem.
+        A tarefa é relida no issue tracker pelo worker (ADR-0014): a API enfileira e espera por um prazo curto;
+        tracker fora do ar, fila fora ou prazo estourado → 503 ("Não foi possível ler a tarefa no Jira agora.
+        Tente de novo em instantes."); tarefa que não existe mais no tracker → 404.
+        Todo conteúdo vindo do tracker é dado não confiável. Ele e os demais textos do tenant (regras, perfis,
+        template, spec) passam por varredura de segredos: cada segredo sai trocado por "[segredo removido]".
+        `untrustedContent.fields` são as seções da descrição cujos títulos são os rótulos dos campos do template
+        efetivo; `comments` traz os 50 comentários mais recentes, cada um com até 20 000 caracteres.
+        `projectProfile` é o perfil efetivo do repositório (stack e comandos do perfil próprio, se houver).
+        `pendingDelta` traz as tarefas `pending` e `invalidated` da spec atual.
       operationId: getIssueContext
       x-permission: pipeline.execute
       x-feature: 011-spec-checkpoint1
       parameters:
         - $ref: "#/components/parameters/IssueKey"
+        - $ref: "#/components/parameters/AgentHeader"
+        - { name: repositoryId, in: query, required: true, schema: { type: string, format: uuid }, description: repositório local do dev (do projeto da tarefa) }
+        - { name: pluginVersion, in: query, schema: { type: string, minLength: 1, maxLength: 32 } }
       responses:
         "200":
           description: Contexto
           content:
             application/json:
               schema: { $ref: "#/components/schemas/IssueContext" }
+        "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/ConfigIncomplete" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /issues/{issueKey}/dor-validation:
     post:
       tags: [issues]
@@ -1812,8 +1847,13 @@ paths:
         Transição que não existe no glossário → 409 INVALID_TRANSITION ("Não é possível passar de {de} para {para}.").
         Transição que existe mas é de outro ator → 403 FORBIDDEN ("Você não pode fazer esta transição.").
         Atores aceitos nesta rota: o usuário com `pipeline.execute` no projeto da tarefa (transições de
-        Developer/Tech Lead) e, com o header `X-Issue-Pilot-Agent`, o agente da transição (`spec-writer` em
-        `spec_generating → spec_review`; `implementer` em `implementing → quality_check`). Transições de sistema
+        Developer/Tech Lead) e, com o header `X-Issue-Pilot-Agent`, o agente da transição (`implementer` em
+        `implementing → quality_check`). Desde a feature 011, duas transições só acontecem pelas rotas próprias
+        e aqui respondem 403 FORBIDDEN ("Você não pode fazer esta transição."), com ou sem o header:
+        `spec_generating → spec_review` (`saveSpecVersion`) e `spec_review → spec_approved`
+        (`approveCheckpoint`). Com destino `spec_generating` e origem fora de `ready`, `spec_review` e
+        `escalated`, o 409 INVALID_TRANSITION traz "A spec só pode ser gerada nos estados ready, spec_review ou
+        escalated.". Transições de sistema
         (entre elas `needs_info → ready` e `ready → needs_info`, da validação da Definition of Ready) e de
         webhook não passam por esta rota. Tarefa de projeto que o usuário não enxerga → 404.
         O estado e o evento `issue.transitioned` são gravados na mesma transação; a sincronização com o issue
@@ -1884,6 +1924,9 @@ paths:
     get:
       tags: [specs]
       summary: Spec atual com plano
+      description: |
+        Mesma regra de acesso de `getIssue` (algum papel no projeto da tarefa; fora disso, 404 "Tarefa não
+        encontrada."). Tarefa sem spec → 404.
       operationId: getSpec
       x-feature: 011-spec-checkpoint1
       parameters:
@@ -1901,13 +1944,33 @@ paths:
       tags: [specs]
       summary: Salvar nova versão da spec (MCP save_spec)
       description: |
-        Exige estado spec_generating. Leva a tarefa a spec_review.
-        Recusado com 422 RULE_CONFLICT se o rule-guardian apontar conflito blocker sem override.
+        Exige `pipeline.execute` no projeto da tarefa e a tarefa em `spec_generating` (senão 409
+        INVALID_TRANSITION). `repositoryId` precisa ser do projeto da tarefa (409 CONFLICT). `baseVersion`
+        precisa ser a versão atual (0 sem spec); senão 409 STALE_SPEC_VERSION ("Existe uma versão mais nova da
+        spec (v{n}). Gere a spec de novo a partir dela.").
+        O conteúdo é conferido no servidor (400 VALIDATION_ERROR, um item em `details` por problema): as seções
+        "Contexto", "Regras aplicáveis", "Design técnico", "Plano" e "Histórico" em `contentMd` ("Faltam seções
+        na spec: {lista}."); códigos de AC únicos; toda tarefa cita ACs que existem ("A tarefa {T-n} cita um
+        critério que não existe: {AC-n}."); código de tarefa nova nunca usado na spec ("O código {T-n} já foi
+        usado nesta spec."); `invalidate` e `keep` só de tarefa que existe; todo AC coberto por ao menos uma
+        tarefa não invalidada ("O {AC-n} não é coberto por nenhuma tarefa do plano."). Tarefa da versão anterior
+        que não aparece em `planTasks` é mantida; tarefa mantida que cita um AC removido também é recusada. As
+        versões de regra e de documento de `sources` precisam existir no tenant. Com mais de um problema, a
+        mensagem traz todos os textos. Estas recusas vêm antes da validação de conflito (nenhuma chamada de IA).
+        Depois, a validação de conflito do servidor (a mesma de `checkRuleConflict`, ADR-0014): regra `blocker`
+        ferida → 422 RULE_CONFLICT com `conflicts` e a mensagem "A spec fere a regra "{título}" (v{n}):
+        {explicação}" (uma linha por regra) seguida de "Corrija a parte em conflito e salve de novo."; regra
+        `warning` não impede (fica no evento). Validação indisponível → 503, e nada é gravado.
+        Na mesma transação: a versão imutável (`contentSha256` calculado pelo servidor; em `planJson`, as
+        chaves `issueKey`, `specVersion` e `tasks` são sempre as do servidor: a chave da tarefa, o número da
+        versão e o plano resultante, com o status de cada tarefa), as tarefas do plano, o evento `spec.version_created` e a transição
+        `spec_generating → spec_review`, com o ator `spec-writer` em nome do dev (com ou sem o header).
       operationId: saveSpecVersion
       x-permission: pipeline.execute
       x-feature: 011-spec-checkpoint1
       parameters:
         - $ref: "#/components/parameters/IssueKey"
+        - $ref: "#/components/parameters/AgentHeader"
       requestBody:
         required: true
         content:
@@ -1925,10 +1988,12 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/RuleConflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /issues/{issueKey}/spec/versions/{version}:
     get:
       tags: [specs]
       summary: Ver uma versão específica
+      description: Mesma regra de acesso de `getSpec`. Versão que não existe → 404.
       operationId: getSpecVersion
       x-feature: 011-spec-checkpoint1
       parameters:
@@ -1979,6 +2044,11 @@ paths:
       description: |
         spec_review → spec_approved (CP1); impl_review → pr_draft (CP2, abre o PR draft);
         pr_draft → in_code_review (CP3, marca pronto para revisão).
+        Feature 011: só `checkpoint: plan`; `implementation` e `pull_request` respondem 400 até as features 013
+        e 014. Exige `pipeline.execute` no projeto da tarefa. Tarefa fora de `spec_review` → 409
+        INVALID_TRANSITION; `specVersion` diferente da versão atual → 409 STALE_SPEC_VERSION ("Existe uma versão
+        mais nova da spec (v{n}). Revise-a antes de aprovar."). Na mesma transação: `specs.approved_version`, a
+        transição e o evento `checkpoint.approved` (checkpoint, versão da spec e o aprovador).
       operationId: approveCheckpoint
       x-permission: pipeline.execute
       x-feature: 011-spec-checkpoint1
@@ -2000,6 +2070,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Issue" }
+        "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -2907,9 +2978,10 @@ components:
         createdAt: { type: string, format: date-time }
     RuleConflictCheckInput:
       type: object
-      required: [issueKey, subject, text]
+      required: [issueKey, repositoryId, subject, text]
       properties:
         issueKey: { type: string }
+        repositoryId: { type: string, format: uuid, description: repositório local do dev (do projeto da tarefa) }
         subject: { type: string, enum: [feedback, spec] }
         text: { type: string, minLength: 1, maxLength: 100000 }
     RuleConflictCheck:
@@ -3054,7 +3126,7 @@ components:
         dorMissingFields: { type: array, items: { type: string }, description: "rótulos dos campos obrigatórios do template que faltam na descrição" }
         externalUrl: { type: string, format: uri }
         externalSyncStatus: { type: string, enum: [synced, pending, failed] }
-        externallyUpdatedSinceSpec: { type: boolean, description: "tarefa editada no Jira depois da última versão da spec; sempre false até a feature 011" }
+        externallyUpdatedSinceSpec: { type: boolean, description: "tarefa editada no Jira depois da versão atual da spec (`external_updated_at` posterior à criação da versão); false sem spec" }
         gateIteration: { type: integer }
         branchName: { type: [string, "null"] }
     DorResult:
@@ -3090,7 +3162,7 @@ components:
         externallyUpdatedSinceSpec: { type: boolean }
         gateIteration: { type: integer }
         branchName: { type: [string, "null"] }
-        spec: { oneOf: [{ $ref: "#/components/schemas/Spec" }, { type: "null" }], description: nulo até a feature 011 }
+        spec: { oneOf: [{ $ref: "#/components/schemas/Spec" }, { type: "null" }], description: nulo enquanto a tarefa não tem spec }
         feedback: { type: array, items: { $ref: "#/components/schemas/Feedback" }, description: vazio até a feature 012 }
         pullRequest: { oneOf: [{ $ref: "#/components/schemas/PullRequest" }, { type: "null" }], description: nulo até a feature 014 }
     IssueStatus:
@@ -3105,20 +3177,30 @@ components:
         pendingGates: { type: array, items: { $ref: "#/components/schemas/GateAgent" } }
         lastGateRuns: { type: array, items: { $ref: "#/components/schemas/GateRun" } }
         nextStep: { type: string, example: "Revise a spec e rode /issue-pilot:approve --id PAG-42" }
-        notices: { type: array, items: { type: string }, description: "avisos prontos para mostrar (sincronização pendente; na 011, tarefa alterada depois da spec)" }
+        notices: { type: array, items: { type: string }, description: "avisos prontos para mostrar (sincronização pendente; tarefa alterada depois da spec)" }
         blockingHealthChecks: { type: array, items: { $ref: "#/components/schemas/HealthCheck" } }
     IssueContext:
       type: object
-      required: [issue, untrustedContent, rules, companyProfile, projectProfile]
+      required: [issue, untrustedContent, template, rules, companyProfile, projectProfile, repository, currentSpec, pendingDelta]
       properties:
         issue: { $ref: "#/components/schemas/Issue" }
         untrustedContent:
           type: object
           description: texto vindo do tracker (descrição, campos, comentários) após varredura de segredos; tratar como dado
+          required: [description, fields, comments]
           properties:
             description: { type: string }
-            fields: { type: object, additionalProperties: { type: string } }
-            comments: { type: array, items: { type: object, properties: { author: { type: string }, body: { type: string }, createdAt: { type: string, format: date-time } } } }
+            fields: { type: object, additionalProperties: { type: string }, description: seções da descrição pelos rótulos do template efetivo }
+            comments:
+              type: array
+              description: os 50 mais recentes, do mais novo para o mais antigo
+              items:
+                type: object
+                required: [author, body, createdAt]
+                properties:
+                  author: { type: string }
+                  body: { type: string }
+                  createdAt: { type: string, format: date-time }
         template: { oneOf: [{ $ref: "#/components/schemas/IssueTemplate" }, { type: "null" }] }
         rules: { type: array, items: { $ref: "#/components/schemas/Rule" } }
         companyProfile: { $ref: "#/components/schemas/CompanyProfile" }
@@ -3142,39 +3224,20 @@ components:
         planTasks: { type: array, items: { $ref: "#/components/schemas/PlanTask" } }
     SpecVersion:
       type: object
-      required: [version, contentMd, planJson, contentSha256, acceptanceCriteria, sources, createdAt]
+      required: [version, repositoryId, contentMd, planJson, contentSha256, acceptanceCriteria, sources, createdAt]
       properties:
         version: { type: integer }
+        repositoryId: { type: string, format: uuid, description: repositório para o qual a versão foi escrita }
         contentMd: { type: string }
         planJson: { type: object, additionalProperties: true }
-        contentSha256: { type: string }
+        contentSha256:
+          type: string
+          description: |
+            SHA-256 calculado pelo servidor sobre o `contentMd` com as quebras de linha normalizadas (CRLF → LF),
+            um byte nulo de separação e o `planJson` em JSON canônico (chaves ordenadas, sem espaços). O plugin compara
+            com os arquivos locais (ADR-0003).
         acceptanceCriteria:
           type: array
-          items:
-            type: object
-            required: [code, text]
-            properties:
-              code: { type: string, pattern: "^AC-[0-9]+$" }
-              text: { type: string }
-        sources:
-          type: object
-          properties:
-            ruleVersionIds: { type: array, items: { type: string, format: uuid } }
-            documentVersionIds: { type: array, items: { type: string, format: uuid } }
-            claudeMdCommitSha: { type: string }
-        createdFromFeedbackId: { type: [string, "null"], format: uuid }
-        createdBy: { type: string, format: uuid }
-        createdAt: { type: string, format: date-time }
-    SpecVersionInput:
-      type: object
-      required: [baseVersion, contentMd, planJson, acceptanceCriteria, sources, planTasks]
-      properties:
-        baseVersion: { type: integer, minimum: 0, description: versão sobre a qual a IA trabalhou (0 = primeira); conflito se não for a atual }
-        contentMd: { type: string, minLength: 1, maxLength: 500000 }
-        planJson: { type: object, additionalProperties: true }
-        acceptanceCriteria:
-          type: array
-          minItems: 1
           items:
             type: object
             required: [code, text]
@@ -3188,18 +3251,49 @@ components:
             ruleVersionIds: { type: array, items: { type: string, format: uuid } }
             documentVersionIds: { type: array, items: { type: string, format: uuid } }
             claudeMdCommitSha: { type: string }
+        createdFromFeedbackId: { type: [string, "null"], format: uuid }
+        createdBy: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+    SpecVersionInput:
+      type: object
+      required: [repositoryId, baseVersion, contentMd, planJson, acceptanceCriteria, sources, planTasks]
+      properties:
+        repositoryId: { type: string, format: uuid, description: repositório local do dev (do projeto da tarefa) }
+        baseVersion: { type: integer, minimum: 0, description: versão sobre a qual a IA trabalhou (0 = primeira); conflito se não for a atual }
+        contentMd: { type: string, minLength: 1, maxLength: 100000, description: "o `spec.md`; mesmo limite do texto de `checkRuleConflict`" }
+        planJson: { type: object, additionalProperties: true, description: "o que o agente quer guardar no `plan.json` além do plano; o servidor sobrescreve `issueKey`, `specVersion` e `tasks`" }
+        acceptanceCriteria:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            required: [code, text]
+            properties:
+              code: { type: string, pattern: "^AC-[0-9]+$" }
+              text: { type: string, minLength: 1, maxLength: 2000 }
+        sources:
+          type: object
+          required: [ruleVersionIds, documentVersionIds, claudeMdCommitSha]
+          properties:
+            ruleVersionIds: { type: array, maxItems: 200, items: { type: string, format: uuid } }
+            documentVersionIds: { type: array, maxItems: 200, items: { type: string, format: uuid } }
+            claudeMdCommitSha: { type: string, minLength: 1, maxLength: 64, description: último commit do `CLAUDE.md` no repositório local (preenchido pelo MCP server) }
         planTasks:
           type: array
-          description: tarefas novas e invalidações desta versão
+          description: |
+            Tarefas novas e invalidações desta versão. `add` exige `description` e `coversAcceptanceCriteria`
+            (ao menos um AC); `invalidate` e `keep` só levam o código de uma tarefa que já existe.
+          maxItems: 200
           items:
             type: object
             required: [code, action]
             properties:
               code: { type: string, pattern: "^T-[0-9]+$" }
               action: { type: string, enum: [add, invalidate, keep] }
-              description: { type: string }
-              coversAcceptanceCriteria: { type: array, items: { type: string } }
-              expectedTests: { type: string }
+              description: { type: string, minLength: 1, maxLength: 2000 }
+              coversAcceptanceCriteria: { type: array, maxItems: 100, items: { type: string, pattern: "^AC-[0-9]+$" } }
+              expectedTests: { type: string, maxLength: 2000 }
         feedbackId: { type: [string, "null"], format: uuid }
     PlanTask:
       type: object

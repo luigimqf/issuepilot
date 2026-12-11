@@ -95,6 +95,24 @@ describe("IA do servidor (ADR-0007 e ADR-0009)", () => {
     ).toEqual([expect.stringContaining("ADR-0009")]);
   });
 
+  it("a varredura de segredos vive no domínio: packages/ai e a API a importam de lá (feature 011)", async () => {
+    for (const file of ["packages/ai/src/exemplo.ts", "apps/api/src/exemplo.ts"]) {
+      expect(
+        await restrictedImports(
+          'import { redactSecrets } from "@issue-pilot/domain";\nexport { redactSecrets };\n',
+          file,
+        ),
+      ).toEqual([]);
+    }
+    // O domínio continua sem conhecer o pacote de IA.
+    expect(
+      await restrictedImports(
+        'import { redactSecrets } from "@issue-pilot/ai";\nexport { redactSecrets };\n',
+        "packages/domain/src/exemplo.ts",
+      ),
+    ).toHaveLength(1);
+  });
+
   it("o worker e packages/rules usam o pacote inteiro", async () => {
     for (const file of ["apps/worker/src/exemplo.ts", "packages/rules/src/exemplo.ts"]) {
       expect(
@@ -148,6 +166,21 @@ describe("apps/mcp-server só fala com a API (feature 007)", () => {
     expect(
       await restrictedImports(`${code}\nexport {};\n`, "apps/mcp-server/src/exemplo.ts"),
     ).toEqual([expect.stringContaining("@issue-pilot/contracts")]);
+  });
+
+  it("pode importar o subcaminho do hash da spec dos contratos, e nada parecido de outro pacote (feature 011)", async () => {
+    expect(
+      await restrictedImports(
+        'import { specContentSha256 } from "@issue-pilot/contracts/spec-hash";\nexport { specContentSha256 };\n',
+        "apps/mcp-server/src/exemplo.ts",
+      ),
+    ).toEqual([]);
+    expect(
+      await restrictedImports(
+        'import { x } from "@issue-pilot/contracts-extra";\nexport { x };\n',
+        "apps/mcp-server/src/exemplo.ts",
+      ),
+    ).toHaveLength(1);
   });
 
   it("pode importar os contratos e o SDK de MCP", async () => {

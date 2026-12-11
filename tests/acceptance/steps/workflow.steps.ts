@@ -46,6 +46,8 @@ async function seed(
 ): Promise<string> {
   const { tenant, projectId } = await setup(world);
   const id = await world.seedIssue(tenant, projectId, key, state, options);
+  // Em `spec_review` a tarefa tem spec (feature 011): é ela que o `approve` aprova.
+  if (state === "spec_review") await world.seedSpec(tenant, id);
   world.data.issueId = id;
   world.data.issueKey = key;
   world.data.initialState = state;
@@ -61,9 +63,54 @@ async function cliToken(world: World): Promise<string> {
   return world.data.agentToken as string;
 }
 
+/** `spec.md` mínimo com as cinco seções obrigatórias (feature 011). */
+const SPEC_MD = ["Contexto", "Regras aplicáveis", "Design técnico", "Plano", "Histórico"]
+  .map((title) => `## ${title}\n\nTexto.`)
+  .join("\n\n");
+
+/**
+ * Salvar a spec (`spec_generating → spec_review`) e aprovar o plano (`spec_review → spec_approved`) têm rota
+ * própria desde a feature 011; as outras transições passam pela rota genérica.
+ */
 async function transition(world: World, to: string, agent?: string) {
-  const { dev } = await setup(world);
-  return world.call("POST", `/issues/${world.data.issueKey as string}/transitions`, {
+  const { dev, tenant, projectId } = await setup(world);
+  const key = world.data.issueKey as string;
+  if (to === "spec_approved") {
+    return world.call("POST", `/issues/${key}/approvals`, {
+      token: dev.token,
+      body: { checkpoint: "plan", specVersion: 1 },
+    });
+  }
+  if (to === "spec_review" && agent === "spec-writer") {
+    const repositories = await world.call<{ data: Array<{ id: string }> }>(
+      "GET",
+      `/projects/${projectId}/repositories`,
+      { token: tenant.people.admin!.token },
+    );
+    const saved = await world.call("POST", `/issues/${key}/spec/versions`, {
+      token: await cliToken(world),
+      headers: { "x-issue-pilot-agent": agent },
+      body: {
+        repositoryId: repositories.body.data[0]!.id,
+        baseVersion: 0,
+        contentMd: SPEC_MD,
+        planJson: {},
+        acceptanceCriteria: [{ code: "AC-1", text: "Critério." }],
+        sources: { ruleVersionIds: [], documentVersionIds: [], claudeMdCommitSha: "e2e" },
+        planTasks: [
+          {
+            code: "T-1",
+            action: "add",
+            description: "Tarefa.",
+            coversAcceptanceCriteria: ["AC-1"],
+          },
+        ],
+      },
+    });
+    // A rota de salvar responde 201 com a spec; para os steps, vale como a transição feita.
+    return { ...saved, status: saved.status === 201 ? 200 : saved.status };
+  }
+  return world.call("POST", `/issues/${key}/transitions`, {
     token: agent ? await cliToken(world) : dev.token,
     body: { to },
     headers: agent ? { "x-issue-pilot-agent": agent } : undefined,
@@ -225,7 +272,7 @@ Then("só a label é aplicada no Jira e o status não muda", async ({ world }) =
 });
 
 Given("a tarefa com a label {string}", async ({ world }, label: string) => {
-  // A label chega ao Jira pela própria pipeline: `spec_generating → spec_review` (agente `spec-writer`).
+  // A label chega ao Jira pela própria pipeline: o `spec-writer` salva a spec (`spec_generating → spec_review`).
   await seed(world, "spec_generating", { previousState: "ready" });
   await map(world, "spec_review", { labels: [label] });
   await map(world, "spec_approved", { labels: ["ip:spec-approved"] });

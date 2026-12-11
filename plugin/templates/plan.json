@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "plan.json",
+  "description": "Plano da spec de uma tarefa do Issue-Pilot, gravado pelo save_spec em .issue-pilot/specs/<chave>/plan.json. A chave, a versão e as tarefas são escritas pelo servidor; outras chaves são anotações do agente. Não edite à mão: o arquivo é comparado com a versão registrada antes de aprovar.",
+  "type": "object",
+  "required": ["issueKey", "specVersion", "tasks"],
+  "properties": {
+    "issueKey": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]+-[0-9]+$",
+      "description": "Chave da tarefa no issue tracker (ex. PAG-42)."
+    },
+    "specVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Versão da spec a que este plano pertence."
+    },
+    "tasks": {
+      "type": "array",
+      "description": "Todas as tarefas do plano, inclusive as invalidadas, em ordem de código.",
+      "items": {
+        "type": "object",
+        "required": ["code", "description", "coversAcceptanceCriteria", "status"],
+        "properties": {
+          "code": { "type": "string", "pattern": "^T-[0-9]+$" },
+          "description": { "type": "string" },
+          "coversAcceptanceCriteria": {
+            "type": "array",
+            "items": { "type": "string", "pattern": "^AC-[0-9]+$" }
+          },
+          "expectedTests": { "type": ["string", "null"] },
+          "status": { "enum": ["pending", "done", "invalidated"] }
+        }
+      }
+    }
+  },
+  "additionalProperties": true
+}

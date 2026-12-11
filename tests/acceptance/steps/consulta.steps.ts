@@ -2,7 +2,7 @@
 // MCP server real (`rodo "/issue-pilot:…"` está em cli.steps.ts); "vejo {string}" confere a saída do CLI.
 import { expect } from "@playwright/test";
 import { loggedInToken, run } from "./cli.steps.js";
-import { Given, pending, Then, When } from "./fixtures.js";
+import { Given, Then, When } from "./fixtures.js";
 import {
   anaAccount,
   createTemplate,
@@ -11,6 +11,7 @@ import {
   OPT_IN_LABEL,
   poCreates,
   poEdits,
+  waitDelivery,
   waitState,
 } from "./intake.shared.js";
 
@@ -139,12 +140,24 @@ When(
   },
 );
 
-// Feature 011: a tabela de specs ainda não existe.
-Given("{string} em {string} com a v1", pending("feature 011", 2));
+// Feature 011: `"PAG-42" em "spec_review" com a v1` está em spec.steps.ts (a v1 nasce pelo fluxo real).
 When("o PO edita a descrição no Jira", async ({ world }) => {
-  await poEdits(world, world.data.issueKey as string, { description: "## Contexto\n\nMudou." }, [
-    "description",
-  ]);
+  const key = world.data.issueKey as string;
+  await poEdits(world, key, { description: "## Contexto\n\nMudou." }, ["description"]);
+  // O worker grava a edição (`external_updated_at`) ao fechar a entrega.
+  await waitDelivery(world, "processed");
 });
-Then("o estado não muda", pending("feature 011"));
-Then(/^o "\/issue-pilot:status --id (\S+)" mostra "([^"]*)"$/, pending("feature 011", 2));
+
+Then("o estado não muda", async ({ world }) => {
+  const { tenant } = await intakeSetup(world);
+  expect((await world.issueByKey(tenant, world.data.issueKey as string))?.state).toBe(
+    "spec_review",
+  );
+});
+
+Then(
+  /^o "\/issue-pilot:status --id (\S+)" mostra "([^"]*)"$/,
+  async ({ world }, key: string, text: string) => {
+    expect(await run(world, "get_issue_status", { issueKey: key })).toContain(text);
+  },
+);

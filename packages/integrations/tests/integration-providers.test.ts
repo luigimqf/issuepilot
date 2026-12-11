@@ -11,6 +11,7 @@ import {
   JiraAuthProvider,
   JiraIssueTrackerFactory,
   JIRA_REQUIRED_SCOPES,
+  markdownSections,
   missingMarkdownSections,
   type GitAuthProvider,
   type GitProvider,
@@ -388,6 +389,37 @@ describe("fake do GitHub: repositório fora da instalação", () => {
       fake.git.create({ installationId: "123" }).getFile("outra/coisa", "README.md", "main"),
       "not_found",
     );
+  });
+});
+
+describe("markdownSections (campos do contexto da spec, feature 011)", () => {
+  it("devolve o texto de cada seção pedida, pelo rótulo do template, sem maiúsculas nem acentos", () => {
+    const description = [
+      "Texto antes de qualquer título.",
+      "## contexto",
+      "O cliente quer pagar com Pix.",
+      "",
+      "### CRITERIOS DE ACEITE",
+      "- Gera o QR Code.",
+      "- Libera o pedido.",
+      "## Outra seção",
+      "Não é campo do template.",
+    ].join("\n");
+    expect(
+      markdownSections(description, ["Contexto", "Critérios de aceite", "Regras de negócio"]),
+    ).toEqual({
+      Contexto: "O cliente quer pagar com Pix.",
+      "Critérios de aceite": "- Gera o QR Code.\n- Libera o pedido.",
+    });
+  });
+
+  it("seção só com comentário fica de fora, como na Definition of Ready; sem rótulos, nada", () => {
+    const description = "## Contexto\n<!-- explique o problema -->\n\n## Passos\nAbrir o app.";
+    expect(markdownSections(description, ["Contexto", "Passos"])).toEqual({
+      Passos: "Abrir o app.",
+    });
+    expect(missingMarkdownSections(description, ["Contexto", "Passos"])).toEqual(["Contexto"]);
+    expect(markdownSections(description, [])).toEqual({});
   });
 });
 

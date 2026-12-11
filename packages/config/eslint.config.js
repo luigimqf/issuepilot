@@ -40,7 +40,8 @@ const storageAndPdfOnlyInKnowledge = {
 // O MCP server roda na máquina do dev e chama a API com o token dele (constitution.md §2): nenhum pacote
 // interno além dos contratos (schemas Zod) entra no bundle do plugin.
 const mcpServerOnlyContracts = {
-  regex: "^@issue-pilot/(?!contracts$)",
+  // Os contratos e os subcaminhos deles (`@issue-pilot/contracts/spec-hash`, o hash da spec: feature 011).
+  regex: "^@issue-pilot/(?!contracts(/|$))",
   message:
     "apps/mcp-server só importa @issue-pilot/contracts: o plugin fala com o backend só pela API (constitution.md §2).",
 };

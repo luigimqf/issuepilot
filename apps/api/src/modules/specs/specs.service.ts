@@ -1,0 +1,303 @@
+// Versões da spec, checkpoint 1 e validação de conflito (RF-017; feature 011).
+// A spec é escrita pela IA no Claude Code do dev (ADR-0002); aqui o servidor confere o conteúdo, pede o
+// veredito das regras ao worker (ADR-0007 e ADR-0014: a API enfileira e espera), grava a versão imutável e faz
+// as duas transições que só existem por estas rotas: `spec_generating → spec_review` (salvar) e
+// `spec_review → spec_approved` (aprovar o plano).
+import { Inject, Injectable } from "@nestjs/common";
+import {
+  SPEC_MESSAGES,
+  type ApprovalInput,
+  type Issue,
+  type RuleConflict,
+  type RuleConflictCheck,
+  type RuleConflictCheckInput,
+  type Spec,
+  type SpecVersion,
+  type SpecVersionInput,
+} from "@issue-pilot/contracts";
+import { specContentSha256 } from "@issue-pilot/contracts/spec-hash";
+import { appendEvent, issuesRepo, specsRepo, type DbClient, type IssueRow } from "@issue-pilot/db";
+import {
+  decidePlanApproval,
+  decideTransition,
+  invalidTransitionMessage,
+  ruleConflictVerdict,
+  validateSpecVersion,
+  type RuleConflictFinding,
+  type RuleConflictSubject,
+} from "@issue-pilot/domain";
+import { uuidv7 } from "uuidv7";
+import { ApiError } from "../../common/errors/api-error.js";
+import type { EventActor } from "../../common/guards/actor.js";
+import type { UserAuth } from "../../common/guards/auth.types.js";
+import type { WorkflowQueue } from "../../infra/queues.js";
+import { DB_CLIENT, WORKFLOW_QUEUE } from "../../infra/tokens.js";
+import { findExecutableIssue, findVisibleIssue, presentIssue } from "../workflow/issue-access.js";
+import { toSpec, toSpecVersion } from "./mappers.js";
+import { findIssueRepository } from "./spec-context.service.js";
+
+/** As fontes citam uma versão que não existe no tenant (texto de apoio; a tabela da spec não cobre o caso). */
+const UNKNOWN_SOURCES = "As fontes citam uma versão de regra ou de documento que não existe.";
+
+const invalidTransition = (from: IssueRow["state"], to: IssueRow["state"]) =>
+  ApiError.conflict(invalidTransitionMessage(from, to), "INVALID_TRANSITION");
+
+const toConflict = (finding: RuleConflictFinding): RuleConflict => ({
+  ruleVersionId: finding.ruleVersionId,
+  ruleTitle: finding.ruleTitle,
+  ruleVersion: finding.ruleVersion,
+  severity: finding.severity,
+  explanation: finding.explanation,
+});
+
+@Injectable()
+export class SpecsService {
+  constructor(
+    @Inject(DB_CLIENT) private readonly db: DbClient,
+    @Inject(WORKFLOW_QUEUE) private readonly queue: WorkflowQueue,
+  ) {}
+
+  /** GET /issues/{issueKey}/spec (getSpec). */
+  async current(auth: UserAuth, issueKey: string): Promise<Spec> {
+    return this.db.withTenant(auth.tenantId, async (tx) => {
+      const issue = await findVisibleIssue(tx, auth, issueKey);
+      const spec = await specsRepo.findSpecByIssue(tx, issue.id);
+      if (!spec) throw ApiError.notFound();
+      return toSpec(issue.externalKey, spec);
+    });
+  }
+
+  /** GET /issues/{issueKey}/spec/versions/{version} (getSpecVersion). */
+  async version(auth: UserAuth, issueKey: string, version: number): Promise<SpecVersion> {
+    return this.db.withTenant(auth.tenantId, async (tx) => {
+      const issue = await findVisibleIssue(tx, auth, issueKey);
+      const row = await specsRepo.findSpecVersion(tx, issue.id, version);
+      if (!row) throw ApiError.notFound();
+      return toSpecVersion(row);
+    });
+  }
+
+  /** POST /rule-conflict-checks (checkRuleConflict; MCP `check_rule_conflict`). */
+  async checkConflict(auth: UserAuth, input: RuleConflictCheckInput): Promise<RuleConflictCheck> {
+    const issue = await this.db.withTenant(auth.tenantId, async (tx) => {
+      const found = await findExecutableIssue(tx, auth, input.issueKey);
+      await findIssueRepository(tx, auth, found, input.repositoryId);
+      return found;
+    });
+    const conflicts = await this.judge(auth, issue, input.repositoryId, input.subject, input.text);
+    return {
+      verdict: ruleConflictVerdict(conflicts),
+      conflicts: conflicts.map(toConflict),
+      // A detecção de mudança de escopo chega com a feature 012.
+      scopeChange: { detected: false, affectedAcceptanceCriteria: [], explanation: null },
+    };
+  }
+
+  /** POST /issues/{issueKey}/spec/versions (saveSpecVersion; MCP `save_spec`). */
+  async save(auth: UserAuth, issueKey: string, input: SpecVersionInput): Promise<Spec> {
+    // Antes do veredito (que custa uma chamada de IA): acesso, estado, versão base, conteúdo e fontes.
+    const { issue, validation } = await this.db.withTenant(auth.tenantId, async (tx) => {
+      const found = await findExecutableIssue(tx, auth, issueKey);
+      await findIssueRepository(tx, auth, found, input.repositoryId);
+      if (found.state !== "spec_generating") throw invalidTransition(found.state, "spec_review");
+      const spec = await specsRepo.findSpecByIssue(tx, found.id);
+      const currentVersion = spec?.spec.currentVersion ?? 0;
+      if (input.baseVersion !== currentVersion) throw staleOnSave(currentVersion);
+      const checked = validateSpecVersion(input, spec?.tasks ?? []);
+      if (!checked.ok) {
+        throw ApiError.validation(
+          checked.errors.map((error) => error.message).join(" "),
+          checked.errors,
+        );
+      }
+      const missing = [
+        ...(await specsRepo.missingRuleVersionIds(tx, input.sources.ruleVersionIds)),
+        ...(await specsRepo.missingDocumentVersionIds(tx, input.sources.documentVersionIds)),
+      ];
+      if (missing.length > 0) {
+        throw ApiError.validation(UNKNOWN_SOURCES, [{ field: "sources", message: UNKNOWN_SOURCES }]);
+      }
+      return { issue: found, validation: checked };
+    });
+
+    const conflicts = await this.judge(auth, issue, input.repositoryId, "spec", input.contentMd);
+    const blockers = conflicts.filter((conflict) => conflict.severity === "blocker");
+    if (blockers.length > 0) {
+      throw new ApiError(
+        422,
+        "RULE_CONFLICT",
+        SPEC_MESSAGES.ruleConflict(blockers),
+        undefined,
+        undefined,
+        { conflicts: blockers.map(toConflict) },
+      );
+    }
+
+    const version = input.baseVersion + 1;
+    const { plan } = validation;
+    // O `plan.json` é do servidor: a chave, a versão e o plano resultante não vêm do cliente.
+    const planJson = {
+      ...input.planJson,
+      issueKey: issue.externalKey,
+      specVersion: version,
+      tasks: plan.tasks,
+    };
+    // O ator é o agente `spec-writer` em nome do dev, com ou sem o header: esta rota é o "salvar" dele.
+    const actor: EventActor = {
+      actorType: "agent",
+      actorId: "spec-writer",
+      onBehalfOfUserId: auth.userId,
+    };
+    const added = new Set(plan.added);
+    const saved = await this.db.withTenant(auth.tenantId, async (tx) => {
+      // Com a linha travada: outra sessão pode ter salvo enquanto esta esperava o veredito.
+      const locked = await issuesRepo.findById(tx, issue.id, { lock: "update" });
+      if (!locked || locked.state !== "spec_generating") {
+        throw invalidTransition(locked?.state ?? issue.state, "spec_review");
+      }
+      const decision = decideTransition({
+        from: locked.state,
+        to: "spec_review",
+        actor: { type: "agent", agent: "spec-writer" },
+      });
+      if (!decision.ok) throw invalidTransition(locked.state, "spec_review");
+      const inserted = await specsRepo.insertSpecVersion(tx, {
+        specId: uuidv7(),
+        versionId: uuidv7(),
+        tenantId: auth.tenantId,
+        issueId: issue.id,
+        baseVersion: input.baseVersion,
+        repositoryId: input.repositoryId,
+        contentMd: input.contentMd,
+        planJson,
+        contentSha256: specContentSha256(input.contentMd, planJson),
+        acceptanceCriteria: input.acceptanceCriteria,
+        sources: input.sources,
+        createdBy: auth.userId,
+        createdFromFeedbackId: input.feedbackId ?? null,
+        addedTasks: plan.tasks
+          .filter((task) => added.has(task.code))
+          .map((task) => ({
+            id: uuidv7(),
+            code: task.code,
+            description: task.description,
+            coversAcceptanceCriteria: task.coversAcceptanceCriteria,
+            expectedTests: task.expectedTests,
+          })),
+        invalidatedCodes: plan.invalidated,
+      });
+      if (!inserted) {
+        const current = await specsRepo.findSpecByIssue(tx, issue.id);
+        throw staleOnSave(current?.spec.currentVersion ?? 0);
+      }
+      await appendEvent(tx, {
+        tenantId: auth.tenantId,
+        eventType: "spec.version_created",
+        ...actor,
+        projectId: issue.projectId,
+        issueId: issue.id,
+        specVersion: version,
+        ruleVersionIds: input.sources.ruleVersionIds,
+        // Nunca o conteúdo da spec.
+        payload: {
+          repositoryId: input.repositoryId,
+          baseVersion: input.baseVersion,
+          tasksAdded: plan.added.length,
+          tasksInvalidated: plan.invalidated.length,
+          warningRuleVersionIds: conflicts
+            .filter((conflict) => conflict.severity === "warning")
+            .map((conflict) => conflict.ruleVersionId),
+        },
+      });
+      const row = await issuesRepo.applyTransition(tx, {
+        issue: locked,
+        to: "spec_review",
+        effects: decision.effects,
+        actor,
+        payload: { trigger: "spec_saved", specVersion: version },
+      });
+      if (!row) throw invalidTransition(locked.state, "spec_review");
+      return toSpec(issue.externalKey, (await specsRepo.findSpecByIssue(tx, issue.id))!);
+    });
+    // Depois do commit: o status e as labels do Jira seguem o mapeamento do tenant (worker).
+    await this.queue.enqueueSync({ tenantId: auth.tenantId, issueId: issue.id });
+    return saved;
+  }
+
+  /** POST /issues/{issueKey}/approvals (approveCheckpoint; `/issue-pilot:approve`). Só o checkpoint do plano. */
+  async approve(auth: UserAuth, issueKey: string, input: ApprovalInput): Promise<Issue> {
+    const approved = await this.db.withTenant(auth.tenantId, async (tx) => {
+      const found = await findExecutableIssue(tx, auth, issueKey);
+      const issue = (await issuesRepo.findById(tx, found.id, { lock: "update" })) ?? found;
+      const spec = await specsRepo.findSpecByIssue(tx, issue.id);
+      const decision = decidePlanApproval({
+        state: issue.state,
+        currentVersion: spec?.spec.currentVersion ?? null,
+        specVersion: input.specVersion,
+      });
+      if (!decision.ok) {
+        if (decision.error === "stale") throw staleOnApprove(decision.currentVersion);
+        throw invalidTransition(issue.state, "spec_approved");
+      }
+      // Quem aprova um checkpoint é sempre a pessoa, mesmo quando a chamada traz o header de um agente.
+      const transition = decideTransition({
+        from: issue.state,
+        to: "spec_approved",
+        actor: { type: "user" },
+      });
+      if (!transition.ok) throw invalidTransition(issue.state, "spec_approved");
+      const actor: EventActor = { actorType: "user", actorId: auth.userId };
+      if (!(await specsRepo.approveSpec(tx, issue.id, input.specVersion))) {
+        const current = await specsRepo.findSpecByIssue(tx, issue.id);
+        throw staleOnApprove(current?.spec.currentVersion ?? input.specVersion);
+      }
+      const row = await issuesRepo.applyTransition(tx, {
+        issue,
+        to: "spec_approved",
+        effects: transition.effects,
+        actor,
+        payload: { trigger: "checkpoint", checkpoint: input.checkpoint, specVersion: input.specVersion },
+      });
+      if (!row) throw invalidTransition(issue.state, "spec_approved");
+      await appendEvent(tx, {
+        tenantId: auth.tenantId,
+        eventType: "checkpoint.approved",
+        ...actor,
+        projectId: issue.projectId,
+        issueId: issue.id,
+        specVersion: input.specVersion,
+        payload: { checkpoint: input.checkpoint, approverId: auth.userId },
+      });
+      return presentIssue(tx, row);
+    });
+    await this.queue.enqueueSync({ tenantId: auth.tenantId, issueId: approved.id });
+    return approved;
+  }
+
+  /** Pede o veredito ao worker e espera. Sem resposta (fila, prazo ou IA indisponível) → 503. */
+  private async judge(
+    auth: UserAuth,
+    issue: IssueRow,
+    repositoryId: string,
+    subject: RuleConflictSubject,
+    text: string,
+  ): Promise<RuleConflictFinding[]> {
+    const result = await this.queue.runRuleConflictCheck({
+      tenantId: auth.tenantId,
+      issueId: issue.id,
+      repositoryId,
+      subject,
+      text,
+    });
+    if (result.status !== "ok") {
+      throw ApiError.serviceUnavailable(SPEC_MESSAGES.conflictCheckUnavailable);
+    }
+    return result.conflicts;
+  }
+}
+
+const staleOnSave = (current: number) =>
+  ApiError.conflict(SPEC_MESSAGES.staleOnSave(current), "STALE_SPEC_VERSION");
+
+const staleOnApprove = (current: number) =>
+  ApiError.conflict(SPEC_MESSAGES.staleOnApprove(current), "STALE_SPEC_VERSION");

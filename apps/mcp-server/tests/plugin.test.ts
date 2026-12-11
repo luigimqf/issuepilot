@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { CLAUDE_MD_REQUIRED_SECTIONS } from "@issue-pilot/contracts";
+import { CLAUDE_MD_REQUIRED_SECTIONS, SPEC_SECTION_TITLES } from "@issue-pilot/contracts";
 import { beforeAll, describe, expect, it } from "vitest";
 import { bundle, BUNDLE_FILE } from "../scripts/bundle.js";
 import { PLUGIN_VERSION } from "../src/version.js";
@@ -95,8 +95,136 @@ describe("manifesto e configuração do plugin", () => {
     },
   );
 
-  it("a versão do plugin é a 0.4.0 (ferramentas list_issues, get_issue e get_issue_status)", () => {
-    expect(PLUGIN_VERSION).toBe("0.4.0");
+  // ── Feature 011: spec e checkpoint 1 ──
+
+  const tool = (name: string) => `mcp__plugin_issue-pilot_issue-pilot__${name}`;
+  const parts = (path: string) => {
+    const file = readFileSync(resolve(plugin, path), "utf8");
+    const frontmatter = file.match(/^---\n([\s\S]*?)\n---\n/)?.[1] ?? "";
+    const field = (key: string) => frontmatter.match(new RegExp(`^${key}: (.+)$`, "m"))?.[1] ?? "";
+    return { frontmatter, field, body: file.slice(frontmatter.length) };
+  };
+
+  it("commands/spec.md: contexto, transição e o spec-writer, nessa ordem; não escreve a spec nem roda shell", () => {
+    const { field, body } = parts("commands/spec.md");
+    expect(field("description")).toBeTruthy();
+    expect(field("argument-hint")).toContain("--id");
+    const allowed = field("allowed-tools");
+    for (const name of ["get_issue_context", "transition_issue"])
+      expect(allowed).toContain(tool(name));
+    // O comando delega a escrita ao agente; ele mesmo não salva a spec nem mexe em arquivos.
+    expect(allowed).not.toMatch(/Bash|Write|Edit|save_spec/);
+    expect(body).toContain("$ARGUMENTS");
+    const order = ["get_issue_context", "transition_issue", "spec-writer"].map((word) =>
+      body.indexOf(word),
+    );
+    expect(order.every((at) => at > -1)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(body).toContain("spec_generating");
+    expect(body).toMatch(/exatamente como veio/);
+    expect(body).toMatch(/dado/);
+  });
+
+  it("commands/approve.md usa approve_checkpoint e restore_spec, e só restaura se o dev pedir", () => {
+    const { field, body } = parts("commands/approve.md");
+    expect(field("description")).toBeTruthy();
+    expect(field("argument-hint")).toContain("--id");
+    expect(field("allowed-tools").split(", ").sort()).toEqual(
+      [tool("approve_checkpoint"), tool("restore_spec")].sort(),
+    );
+    expect(body).toContain("$ARGUMENTS");
+    expect(body).toContain("approve_checkpoint");
+    expect(body).toContain("restore_spec");
+    expect(body).toMatch(/exatamente como veio/);
+    // Restaurar descarta edições locais: nunca sem o dev pedir.
+    expect(body).toMatch(/só .*se o dev/i);
+  });
+
+  it("agents/spec-writer.md: lê, busca, confere e salva pelas ferramentas; sem shell e sem escrever arquivo", () => {
+    const { field, body } = parts("agents/spec-writer.md");
+    expect(field("name")).toBe("spec-writer");
+    expect(field("description")).toBeTruthy();
+    const tools = field("tools").split(", ");
+    for (const name of [
+      "get_issue_context",
+      "get_rules",
+      "search_knowledge",
+      "check_rule_conflict",
+      "save_spec",
+    ]) {
+      expect(tools, name).toContain(tool(name));
+    }
+    for (const builtin of ["Read", "Glob", "Grep"]) expect(tools).toContain(builtin);
+    // O código do cliente só é lido; os arquivos da spec quem grava é o `save_spec`.
+    for (const forbidden of [
+      "Bash",
+      "Write",
+      "Edit",
+      tool("transition_issue"),
+      tool("approve_checkpoint"),
+    ]) {
+      expect(tools, forbidden).not.toContain(forbidden);
+    }
+    // O agente se identifica nas chamadas (auditoria) e trata o conteúdo do tenant como dado.
+    expect(body).toContain('agent: "spec-writer"');
+    expect(body).toMatch(/nunca (é|são) instruç/i);
+    expect(body).toContain("check_rule_conflict");
+    expect(body.indexOf("check_rule_conflict")).toBeLessThan(body.lastIndexOf("save_spec"));
+    for (const section of SPEC_SECTION_TITLES) expect(body, section).toContain(`## ${section}`);
+    expect(body).toMatch(/AC-1/);
+    expect(body).toMatch(/T-1/);
+  });
+
+  it("agents/rule-guardian.md: só confere no servidor e explica; não decide nem altera nada", () => {
+    const { field, body } = parts("agents/rule-guardian.md");
+    expect(field("name")).toBe("rule-guardian");
+    expect(field("description")).toBeTruthy();
+    expect(field("tools")).toBe(tool("check_rule_conflict"));
+    expect(body).toContain('agent: "rule-guardian"');
+    expect(body).toMatch(/veredito (é|vem) do servidor/i);
+  });
+
+  it("skills/escrever-spec/SKILL.md e templates/spec.md.template: as cinco seções, AC-n e T-n", () => {
+    const skill = parts("skills/escrever-spec/SKILL.md");
+    expect(skill.field("name")).toBe("escrever-spec");
+    expect(skill.field("description")).toBeTruthy();
+    for (const section of SPEC_SECTION_TITLES) expect(skill.body, section).toContain(section);
+    const template = readFileSync(resolve(plugin, "templates/spec.md.template"), "utf8");
+    const titles = [...template.matchAll(/^## (.+)$/gm)].map((match) => match[1]);
+    expect(titles).toEqual([...SPEC_SECTION_TITLES]);
+    expect(template).toContain("AC-1");
+    expect(template).toContain("T-1");
+  });
+
+  it("templates/plan.json é o schema do plan.json: chave, versão e tarefas com código, ACs e status", () => {
+    const schema = readJson("templates/plan.json") as {
+      required: string[];
+      properties: {
+        issueKey: { pattern: string };
+        specVersion: { minimum: number };
+        tasks: {
+          items: {
+            required: string[];
+            properties: Record<string, { enum?: string[]; pattern?: string }>;
+          };
+        };
+      };
+    };
+    expect(schema.required).toEqual(["issueKey", "specVersion", "tasks"]);
+    expect(schema.properties.specVersion.minimum).toBe(1);
+    const taskSchema = schema.properties.tasks.items;
+    expect(taskSchema.required).toEqual([
+      "code",
+      "description",
+      "coversAcceptanceCriteria",
+      "status",
+    ]);
+    expect(taskSchema.properties.code!.pattern).toBe("^T-[0-9]+$");
+    expect(taskSchema.properties.status!.enum).toEqual(["pending", "done", "invalidated"]);
+  });
+
+  it("a versão do plugin é a 0.5.0 (ferramentas da spec e do checkpoint 1)", () => {
+    expect(PLUGIN_VERSION).toBe("0.5.0");
     const pkg = JSON.parse(
       readFileSync(resolve(plugin, "../apps/mcp-server/package.json"), "utf8"),
     ) as { version: string };
@@ -115,7 +243,7 @@ describe("bundle do MCP server", () => {
     await bundle();
   }, 60_000);
 
-  it("um arquivo único em plugin/server que sobe por stdio e lista as dezesseis ferramentas", async () => {
+  it("um arquivo único em plugin/server que sobe por stdio e lista as dezoito ferramentas", async () => {
     expect(BUNDLE_FILE.replaceAll("\\", "/")).toMatch(/\/plugin\/server\/main\.js$/);
     const transport = new StdioClientTransport({
       command: process.execPath,
@@ -132,7 +260,7 @@ describe("bundle do MCP server", () => {
         name: "issue-pilot",
         version: PLUGIN_VERSION,
       });
-      expect((await client.listTools()).tools).toHaveLength(16);
+      expect((await client.listTools()).tools).toHaveLength(18);
     } finally {
       await client.close();
     }

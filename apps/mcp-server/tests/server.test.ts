@@ -164,11 +164,12 @@ async function harness(
 }
 
 describe("registro das ferramentas", () => {
-  it("as dez do documento, as duas do login e as duas da saúde, com descrição e esquema de entrada", async () => {
+  it("as dez do documento, as do login, da saúde, da consulta e as duas do checkpoint 1, com descrição e esquema de entrada", async () => {
     const h = await harness();
     const { tools } = await h.client.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual([
       "add_issue_comment",
+      "approve_checkpoint",
       "check_rule_conflict",
       "create_claude_md_draft",
       "get_config_health",
@@ -181,6 +182,7 @@ describe("registro das ferramentas", () => {
       "login_wait",
       "open_pull_request",
       "record_gate_result",
+      "restore_spec",
       "save_spec",
       "search_knowledge",
       "transition_issue",
@@ -346,7 +348,7 @@ describe("transition_issue e add_issue_comment (feature 009)", () => {
 describe("verificação comum a toda ferramenta", () => {
   it("sem token: pede o login e não chama a API", async () => {
     const h = await harness({ token: null });
-    for (const tool of ["list_issues", "get_issue_context", "get_rules", "save_spec"]) {
+    for (const tool of ["list_issues", "open_pull_request", "get_rules", "record_gate_result"]) {
       expect(await h.call(tool)).toEqual({ text: TEXT.notLoggedIn, isError: true });
     }
     expect(h.calls).toHaveLength(0);
@@ -367,7 +369,7 @@ describe("verificação comum a toda ferramenta", () => {
 
   it("Auditor numa ferramenta de pipeline: o papel não permite", async () => {
     const h = await harness({ routes: [session(AUDITOR)] });
-    expect(await h.call("save_spec", { issueKey: "PAG-42" })).toEqual({
+    expect(await h.call("open_pull_request", { issueKey: "PAG-42" })).toEqual({
       text: TEXT.noPipeline,
       isError: true,
     });
@@ -376,7 +378,7 @@ describe("verificação comum a toda ferramenta", () => {
   it("Developer de outro projeto numa ferramenta de pipeline: o papel não permite neste projeto", async () => {
     const other = me([{ permission: "pipeline.execute", projectId: OTHER_PROJECT }]);
     const h = await harness({ routes: [session(other)] });
-    expect(await h.call("save_spec", { issueKey: "PAG-42" })).toEqual({
+    expect(await h.call("open_pull_request", { issueKey: "PAG-42" })).toEqual({
       text: TEXT.noPipeline,
       isError: true,
     });
@@ -384,7 +386,7 @@ describe("verificação comum a toda ferramenta", () => {
 
   it("Developer com a permissão, em repositório não vinculado: pede o vínculo", async () => {
     const h = await harness({ routes: [session(DEVELOPER, false)] });
-    expect(await h.call("save_spec", { issueKey: "PAG-42" })).toEqual({
+    expect(await h.call("open_pull_request", { issueKey: "PAG-42" })).toEqual({
       text: TEXT.notLinked,
       isError: true,
     });
@@ -392,13 +394,7 @@ describe("verificação comum a toda ferramenta", () => {
 
   it("passada a verificação, as ferramentas das próximas features dizem que ainda não existem", async () => {
     const h = await harness({ routes: [session()] });
-    for (const tool of [
-      "get_issue_context",
-      "check_rule_conflict",
-      "save_spec",
-      "open_pull_request",
-      "record_gate_result",
-    ]) {
+    for (const tool of ["open_pull_request", "record_gate_result"]) {
       expect(await h.call(tool, { issueKey: "PAG-42" }), tool).toEqual({
         text: TEXT.unavailable,
         isError: true,
@@ -407,8 +403,34 @@ describe("verificação comum a toda ferramenta", () => {
   });
 
   it("ferramenta de leitura não exige pipeline.execute nem repositório vinculado", async () => {
+    // Sem regras na API simulada (404 nas outras rotas): a resposta é o erro da rota, não o da verificação.
     const h = await harness({ remote: null, routes: [session(AUDITOR)] });
-    expect(await h.call("get_issue_context")).toEqual({ text: TEXT.unavailable, isError: true });
+    const result = await h.call("get_rules");
+    expect(result.text).not.toBe(TEXT.noPipeline);
+    expect(result.text).not.toBe(TEXT.notLinked);
+    expect(h.calls.some((c) => c.path === "/rules")).toBe(true);
+  });
+
+  it("as ferramentas da spec são de pipeline: sem a permissão ou sem o vínculo, param na verificação comum", async () => {
+    const spec = { issueKey: "PAG-42" };
+    const check = { ...spec, subject: "spec", text: "# Spec" };
+    const auditor = await harness({ routes: [session(AUDITOR)] });
+    const unlinked = await harness({ routes: [session(DEVELOPER, false)] });
+    for (const [tool, args] of [
+      ["get_issue_context", spec],
+      ["check_rule_conflict", check],
+      ["approve_checkpoint", spec],
+      ["restore_spec", spec],
+    ] as const) {
+      expect(await auditor.call(tool, args), tool).toEqual({
+        text: TEXT.noPipeline,
+        isError: true,
+      });
+      expect(await unlinked.call(tool, args), tool).toEqual({
+        text: TEXT.notLinked,
+        isError: true,
+      });
+    }
   });
 
   it("API fora do ar: texto próprio, sem detalhes", async () => {
@@ -429,8 +451,8 @@ describe("verificação comum a toda ferramenta", () => {
 
   it("a sessão é conferida uma vez e reaproveitada nas chamadas seguintes", async () => {
     const h = await harness({ routes: [session()] });
-    await h.call("get_issue_context");
-    await h.call("get_issue_context");
+    await h.call("open_pull_request");
+    await h.call("open_pull_request");
     expect(h.calls.filter((c) => c.path === "/me")).toHaveLength(1);
   });
 });
@@ -474,7 +496,7 @@ describe("login por device flow", () => {
     expect(h.calls[0]).toMatchObject({
       method: "POST",
       path: "/cli/device-authorizations",
-      body: { clientLabel: "notebook-ana", pluginVersion: "0.4.0" },
+      body: { clientLabel: "notebook-ana", pluginVersion: "0.5.0" },
     });
     expect(h.calls[0]!.headers).not.toHaveProperty("authorization");
   });
@@ -650,7 +672,7 @@ describe("login por device flow", () => {
     const h = await harness({
       routes: [start, exchange(0, () => json(201, { ...issued, token: "ipcli_novo" })), session()],
     });
-    await h.call("get_issue_context");
+    await h.call("open_pull_request");
     await h.call("login_start");
     await h.call("login_wait");
     await h.call("get_rules");
@@ -894,7 +916,7 @@ describe("vínculo do repositório", () => {
       remote: "https://ana:ghp_segredo@github.com/acme/payments.git",
       routes: [session()],
     });
-    await h.call("save_spec", { issueKey: "PAG-42" });
+    await h.call("open_pull_request", { issueKey: "PAG-42" });
     const resolve = h.calls.find((c) => c.path === "/repositories/resolve")!;
     expect(resolve.query.get("remoteUrl")).toBe("https://github.com/acme/payments.git");
     expect(JSON.stringify(h.calls)).not.toContain("ghp_segredo");
@@ -1081,6 +1103,48 @@ describe("list_issues, get_issue e get_issue_status (feature 010)", () => {
         "</tarefa>",
       ].join("\n"),
     });
+  });
+
+  it("get_issue com spec (feature 011): a versão, se foi aprovada, e as tarefas do plano", async () => {
+    const planTask = (code: string, status: string) => ({
+      code,
+      description: `Tarefa ${code}`,
+      coversAcceptanceCriteria: ["AC-1", "AC-2"],
+      status,
+      introducedInVersion: 1,
+    });
+    const spec = (approvedVersion: number | null) => ({
+      issueKey: "PAG-42",
+      currentVersion: 2,
+      approvedVersion,
+      current: { version: 2 },
+      planTasks: [planTask("T-1", "pending"), planTask("T-2", "invalidated")],
+    });
+    for (const [approvedVersion, line] of [
+      [null, "Spec: v2 (aguardando aprovação)."],
+      // A v1 foi aprovada, mas a atual é a v2.
+      [1, "Spec: v2 (aguardando aprovação)."],
+      [2, "Spec: v2 (aprovada)."],
+    ] as const) {
+      const h = await harness({
+        routes: [
+          session(),
+          detail(() =>
+            json(200, { ...issue(), spec: spec(approvedVersion), feedback: [], pullRequest: null }),
+          ),
+        ],
+      });
+      const { text } = await h.call("get_issue", { issueKey: "PAG-42" });
+      const lines = text.split("\n");
+      const at = lines.indexOf(line);
+      expect(at, text).toBeGreaterThan(-1);
+      expect(lines.slice(at + 1, at + 3)).toEqual([
+        "T-1 [pending] Tarefa T-1 (AC-1, AC-2)",
+        "T-2 [invalidated] Tarefa T-2 (AC-1, AC-2)",
+      ]);
+      // A spec é conteúdo do tenant: fica dentro do bloco de dados.
+      expect(at).toBeLessThan(lines.indexOf("</tarefa>"));
+    }
   });
 
   it("get_issue: sem responsável, sem prioridade e com campos faltando", async () => {

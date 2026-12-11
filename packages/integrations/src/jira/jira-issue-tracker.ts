@@ -2,17 +2,19 @@
 // Webhooks dinâmicos: https://developer.atlassian.com/cloud/jira/platform/webhooks/#registering-a-webhook-using-the-rest-api--for-connect-and-oauth-2-0-apps-
 import { IntegrationError, isIntegrationError } from "../errors.js";
 import { HttpClient, type HttpOptions } from "../http.js";
-import type {
-  IssueFilters,
-  IssueTrackerConnection,
-  IssueTrackerProvider,
-  IssueTrackerProviderFactory,
-  RegisteredWebhooks,
-  TemplateValidation,
-  TrackerIssue,
-  TrackerStatus,
-  TrackerStatusCategory,
-  TrackerUser,
+import {
+  TRACKER_COMMENTS_DEFAULT_LIMIT,
+  type IssueFilters,
+  type IssueTrackerConnection,
+  type IssueTrackerProvider,
+  type IssueTrackerProviderFactory,
+  type RegisteredWebhooks,
+  type TemplateValidation,
+  type TrackerComment,
+  type TrackerIssue,
+  type TrackerStatus,
+  type TrackerStatusCategory,
+  type TrackerUser,
 } from "../issue-tracker/issue-tracker-provider.js";
 import { missingMarkdownSections } from "../issue-tracker/template-sections.js";
 import { adfToText, textToAdf } from "./adf.js";
@@ -256,6 +258,27 @@ export class JiraIssueTracker implements IssueTrackerProvider {
     if (!comment?.id)
       throw new IntegrationError("invalid_response", "Jira não devolveu o comentário.");
     return { id: comment.id };
+  }
+
+  async listComments(key: string, options: { limit?: number } = {}): Promise<TrackerComment[]> {
+    const limit = options.limit ?? TRACKER_COMMENTS_DEFAULT_LIMIT;
+    const page = await this.call<{
+      comments?: Array<{
+        id?: string;
+        author?: JiraUser | null;
+        body?: unknown;
+        created?: string;
+      }>;
+    }>("GET", this.issuePath(key, `/comment?orderBy=-created&maxResults=${limit}`));
+    return (page?.comments ?? [])
+      .filter((comment) => comment.id)
+      .slice(0, limit)
+      .map((comment) => ({
+        id: comment.id!,
+        author: comment.author?.displayName ?? "",
+        body: adfToText(comment.body),
+        createdAt: new Date(comment.created ?? 0),
+      }));
   }
 
   async transition(key: string, statusId: string): Promise<void> {

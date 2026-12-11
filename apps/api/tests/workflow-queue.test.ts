@@ -4,9 +4,12 @@ import { Logger } from "@nestjs/common";
 import {
   ASSIGNED_INTAKE_JOB,
   assignedIntakeDeduplicationId,
+  CONFLICTS_QUEUE,
   ISSUE_COMMENT_JOB,
+  ISSUE_CONTEXT_JOB,
   ISSUE_INTAKE_JOB,
   ISSUE_SYNC_JOB,
+  RULE_CONFLICT_JOB,
   WEBHOOK_EVENTS_JOB,
   WORKFLOW_QUEUE,
 } from "@issue-pilot/domain";
@@ -508,5 +511,245 @@ describe("BullWorkflowQueue.forRedis: um job das tarefas do dev por vez (Redis l
     } finally {
       await worker.close();
     }
+  }, 20_000);
+});
+
+// Feature 011 (ADR-0014): o contexto da spec e a validação de conflito também são pedidos ao worker, com
+// espera. O julgamento roda numa fila própria (`conflicts`).
+describe("BullWorkflowQueue: contexto da spec e validação de conflito com espera", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  interface Run {
+    name: string;
+    data: unknown;
+    opts: Record<string, unknown>;
+    waitMs: number;
+    queue: string | undefined;
+  }
+  const noQueue = () => {
+    throw new Error("a fila de enfileiramento não deveria ser usada");
+  };
+  const runnerOf = (answer: (run: Run) => Promise<unknown>) => {
+    const runs: Run[] = [];
+    const runner: JobRunner = {
+      run: (name, data, opts, waitMs, queue) => {
+        const run = { name, data, opts: opts as Record<string, unknown>, waitMs, queue };
+        runs.push(run);
+        return answer(run);
+      },
+    };
+    return {
+      runs,
+      queue: new BullWorkflowQueue(noQueue, {
+        contextWaitMs: 120,
+        conflictWaitMs: 180,
+        runner: () => runner,
+      }),
+    };
+  };
+  const contextJob = () => ({ tenantId: uuidv7(), issueId: uuidv7() });
+  const conflictJob = () => ({
+    tenantId: uuidv7(),
+    issueId: uuidv7(),
+    repositoryId: uuidv7(),
+    subject: "spec" as const,
+    text: "# Spec",
+  });
+  const conflict = {
+    ruleVersionId: uuidv7(),
+    ruleTitle: "Nunca registrar dados pessoais em logs",
+    ruleVersion: 3,
+    severity: "blocker",
+    explanation: "Loga o CPF.",
+  };
+
+  it("contexto: job na fila workflow, uma tentativa, resultado guardado por 60 s; o conteúdo volta inteiro", async () => {
+    const answer = {
+      status: "ok",
+      description: "## Contexto\n\nPix.",
+      comments: [{ author: "Bia", body: "Mudou.", createdAt: "2026-12-10T12:00:00.000Z" }],
+    };
+    const { runs, queue } = runnerOf(async () => answer);
+    const job = contextJob();
+    expect(await queue.runIssueContext(job)).toEqual(answer);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({ name: ISSUE_CONTEXT_JOB, data: job, waitMs: 120 });
+    expect(runs[0]!.queue ?? WORKFLOW_QUEUE).toBe(WORKFLOW_QUEUE);
+    expect(runs[0]!.opts).toEqual({
+      attempts: 1,
+      removeOnComplete: { age: 60 },
+      removeOnFail: { age: 60 },
+    });
+  });
+
+  it.each(["not_found", "tracker_unavailable"])("contexto: repassa %s", async (status) => {
+    const { queue } = runnerOf(async () => ({ status }));
+    expect(await queue.runIssueContext(contextJob())).toEqual({ status });
+  });
+
+  it("conflito: job na fila conflicts, com o prazo próprio, e os conflitos voltam", async () => {
+    const answer = { status: "ok", conflicts: [conflict] };
+    const { runs, queue } = runnerOf(async () => answer);
+    const job = conflictJob();
+    expect(await queue.runRuleConflictCheck(job)).toEqual(answer);
+    expect(runs[0]).toMatchObject({
+      name: RULE_CONFLICT_JOB,
+      data: job,
+      waitMs: 180,
+      queue: CONFLICTS_QUEUE,
+    });
+    expect(runs[0]!.opts).toMatchObject({ attempts: 1, removeOnComplete: { age: 60 } });
+    expect(runs[0]!.opts).not.toHaveProperty("jobId");
+    const none = runnerOf(async () => ({ status: "ok", conflicts: [] }));
+    expect(await none.queue.runRuleConflictCheck(job)).toEqual({ status: "ok", conflicts: [] });
+  });
+
+  it("conflito: `unavailable` do worker é repassado", async () => {
+    const { queue } = runnerOf(async () => ({ status: "unavailable" }));
+    expect(await queue.runRuleConflictCheck(conflictJob())).toEqual({ status: "unavailable" });
+  });
+
+  it("prazo estourado: timeout, sem rejeitar nem esperar o worker", async () => {
+    const { queue } = runnerOf(() => new Promise(() => undefined));
+    const started = Date.now();
+    expect(await queue.runIssueContext(contextJob())).toEqual({ status: "timeout" });
+    expect(await queue.runRuleConflictCheck(conflictJob())).toEqual({ status: "timeout" });
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it("fila fora ou resposta fora do formato: timeout; o log não leva a URL do Redis nem o texto da spec", async () => {
+    const error = vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    const broken = runnerOf(async () => {
+      throw new Error("connect ECONNREFUSED redis://usuario:senha-secreta@redis:6379");
+    });
+    const job = { ...conflictJob(), text: "texto-da-spec-que-nao-pode-vazar" };
+    expect(await broken.queue.runRuleConflictCheck(job)).toEqual({ status: "timeout" });
+    expect(await broken.queue.runIssueContext(contextJob())).toEqual({ status: "timeout" });
+    for (const answer of [
+      null,
+      "ok",
+      {},
+      { status: "qualquer" },
+      { status: "ok" },
+      { status: "ok", conflicts: "x" },
+      { status: "ok", conflicts: [{ ...conflict, severity: "grave" }] },
+      { status: "ok", conflicts: [{ ...conflict, ruleVersion: "3" }] },
+    ]) {
+      const odd = runnerOf(async () => answer);
+      expect(await odd.queue.runRuleConflictCheck(job), JSON.stringify(answer)).toEqual({
+        status: "timeout",
+      });
+    }
+    for (const answer of [
+      { status: "ok" },
+      { status: "ok", description: 7, comments: [] },
+      { status: "ok", description: "x", comments: [{ author: "a", body: 1, createdAt: "x" }] },
+    ]) {
+      const odd = runnerOf(async () => answer);
+      expect(await odd.queue.runIssueContext(contextJob()), JSON.stringify(answer)).toEqual({
+        status: "timeout",
+      });
+    }
+    const logged = JSON.stringify(error.mock.calls);
+    expect(logged).not.toContain("senha-secreta");
+    expect(logged).not.toContain("texto-da-spec-que-nao-pode-vazar");
+  });
+
+  it("sem quem espere (fila não configurada), tudo vira timeout", async () => {
+    const queue = new BullWorkflowQueue(noQueue);
+    expect(await queue.runIssueContext(contextJob())).toEqual({ status: "timeout" });
+    expect(await queue.runRuleConflictCheck(conflictJob())).toEqual({ status: "timeout" });
+  });
+
+  it("os prazos vêm do ambiente; o da validação fica abaixo dos 30 s do cliente do MCP server", () => {
+    const base = { DATABASE_URL: "postgres://localhost/x" };
+    expect(loadConfig(base).issueContextWaitMs).toBe(8_000);
+    expect(loadConfig(base).ruleConflictWaitMs).toBe(25_000);
+    expect(loadConfig({ ...base, ISSUE_CONTEXT_WAIT_MS: "1500" }).issueContextWaitMs).toBe(1_500);
+    expect(loadConfig({ ...base, RULE_CONFLICT_WAIT_MS: "29000" }).ruleConflictWaitMs).toBe(29_000);
+    for (const value of ["0", "-1", "abc", "30000", "60000"]) {
+      expect(() => loadConfig({ ...base, RULE_CONFLICT_WAIT_MS: value }), value).toThrow(
+        "RULE_CONFLICT_WAIT_MS",
+      );
+    }
+    expect(() => loadConfig({ ...base, ISSUE_CONTEXT_WAIT_MS: "0" })).toThrow(
+      "ISSUE_CONTEXT_WAIT_MS",
+    );
+  });
+});
+
+describe("BullWorkflowQueue.forRedis: fila conflicts de verdade (Redis local)", () => {
+  const prefix = `test-conflicts-${uuidv7()}`;
+  const redisUrl = process.env.REDIS_URL || "redis://localhost:6379";
+  let apiRedis: Redis;
+  let workerRedis: Redis;
+  let workers: Worker[];
+  let queue: BullWorkflowQueue;
+
+  beforeAll(async () => {
+    apiRedis = new Redis(redisUrl, { lazyConnect: true, maxRetriesPerRequest: 2 });
+    workerRedis = new Redis(redisUrl, { maxRetriesPerRequest: null });
+    workers = [
+      new Worker(
+        CONFLICTS_QUEUE,
+        async (job) => {
+          const { text } = job.data as { text: string };
+          if (text === "falha") throw new Error("falhou");
+          return { status: "ok", conflicts: [] };
+        },
+        { connection: workerRedis, prefix },
+      ),
+      new Worker(
+        WORKFLOW_QUEUE,
+        async () => ({ status: "ok", description: "Descrição lida.", comments: [] }),
+        { connection: workerRedis, prefix },
+      ),
+    ];
+    await Promise.all(workers.map((worker) => worker.waitUntilReady()));
+    queue = BullWorkflowQueue.forRedis(apiRedis, prefix, {
+      intakeWaitMs: 5_000,
+      contextWaitMs: 5_000,
+      conflictWaitMs: 5_000,
+    });
+  });
+
+  afterAll(async () => {
+    await queue.close();
+    await Promise.all(workers.map((worker) => worker.close()));
+    const keys = await workerRedis.keys(`${prefix}:*`);
+    if (keys.length > 0) await workerRedis.del(...keys);
+    apiRedis.disconnect();
+    workerRedis.disconnect();
+  });
+
+  const job = (text: string) => ({
+    tenantId: uuidv7(),
+    issueId: uuidv7(),
+    repositoryId: uuidv7(),
+    subject: "spec" as const,
+    text,
+  });
+
+  it("as duas filas respondem pela mesma instância, em pedidos seguidos e alternados", async () => {
+    expect(await queue.runRuleConflictCheck(job("# Spec"))).toEqual({
+      status: "ok",
+      conflicts: [],
+    });
+    expect(await queue.runIssueContext({ tenantId: uuidv7(), issueId: uuidv7() })).toEqual({
+      status: "ok",
+      description: "Descrição lida.",
+      comments: [],
+    });
+    expect(await queue.runRuleConflictCheck(job("# Spec 2"))).toEqual({
+      status: "ok",
+      conflicts: [],
+    });
+  }, 20_000);
+
+  it("job que falha no worker vira timeout, sem esperar o prazo inteiro", async () => {
+    vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    const started = Date.now();
+    expect(await queue.runRuleConflictCheck(job("falha"))).toEqual({ status: "timeout" });
+    expect(Date.now() - started).toBeLessThan(4_000);
   }, 20_000);
 });

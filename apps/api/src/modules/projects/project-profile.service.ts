@@ -35,6 +35,11 @@ const toState = (row: ProjectProfileRow | null): ProjectProfileState =>
       }
     : EMPTY_PROJECT_PROFILE;
 
+/** Linha do banco (ou nada) → `ProjectProfile` do contrato; usado também pelo contexto da spec (feature 011). */
+export const projectProfileOf = (row: ProjectProfileRow | null): ProjectProfile => ({
+  ...toState(row),
+});
+
 @Injectable()
 export class ProjectProfileService {
   constructor(@Inject(DB_CLIENT) private readonly db: DbClient) {}

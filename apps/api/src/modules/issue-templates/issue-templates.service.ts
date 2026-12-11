@@ -47,7 +47,8 @@ const PROBLEM_FIELD: Record<TemplateFieldProblem, string> = {
   duplicate_label: ".label",
 };
 
-const toTemplate = (row: IssueTemplateRow): IssueTemplate => ({
+/** Linha do banco → `IssueTemplate` do contrato; usado também pelo contexto da spec (feature 011). */
+export const toTemplate = (row: IssueTemplateRow): IssueTemplate => ({
   id: row.id,
   projectId: row.projectId,
   issueType: row.issueType,

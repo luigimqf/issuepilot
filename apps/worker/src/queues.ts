@@ -1,10 +1,17 @@
 import type { BackoffStrategy, Job, Processor } from "bullmq";
-import type { ClaudeMdRuleJudge, RuleConsistencyJudge, RuleSuggester } from "@issue-pilot/ai";
+import type {
+  ClaudeMdRuleJudge,
+  RuleConsistencyJudge,
+  RuleSuggester,
+  SpecConflictJudge,
+} from "@issue-pilot/ai";
 import type { DbClient } from "@issue-pilot/db";
 import {
   CLAUDE_MD_CONSISTENCY_CHECK_JOB,
   ASSIGNED_INTAKE_JOB,
+  CONFLICTS_QUEUE,
   ISSUE_COMMENT_JOB,
+  ISSUE_CONTEXT_JOB,
   ISSUE_INTAKE_JOB,
   ISSUE_SYNC_JOB,
   ISSUE_SYNC_SWEEP_JOB,
@@ -12,6 +19,7 @@ import {
   KNOWLEDGE_INGESTION_SWEEP_JOB,
   KNOWLEDGE_QUEUE,
   KNOWLEDGE_RULES_SUGGEST_JOB,
+  RULE_CONFLICT_JOB,
   RULE_CONSISTENCY_CHECK_JOB,
   RULE_CONSISTENCY_SWEEP_JOB,
   RULES_QUEUE,
@@ -33,6 +41,7 @@ import type {
   RedisLockClient,
 } from "@issue-pilot/integrations";
 import type { DocumentStorage, Embedder } from "@issue-pilot/knowledge";
+import type { RuleConflictCache } from "@issue-pilot/rules";
 import { reconcileJiraWebhooks } from "./integrations/jira-webhooks-reconcile.js";
 import { refreshDueJiraWebhooks } from "./integrations/jira-webhooks-refresh.js";
 import {
@@ -43,6 +52,8 @@ import {
 import { log } from "./logger.js";
 import { processClaudeMdConsistencyCheck } from "./rules/claude-md-consistency.js";
 import { processRuleConsistencyCheck, sweepPendingRuleConsistency } from "./rules/consistency.js";
+import { processIssueContext } from "./specs/issue-context.js";
+import { processRuleConflict } from "./specs/rule-conflict.js";
 import { purgeWebhookDeliveries } from "./workflow/deliveries-purge.js";
 import { processIssueComment } from "./workflow/issue-comment.js";
 import {
@@ -107,6 +118,12 @@ export interface WorkerDeps {
   enqueueIssueComment: (job: IssueCommentJobData) => Promise<void>;
   /** Retira um `issue.comment` enfileirado cujo pedido não foi registrado. */
   cancelIssueComment: (job: IssueCommentJobData) => Promise<void>;
+  /** Juiz de conflito da spec e do feedback com as regras (`@issue-pilot/ai`; feature 011). */
+  specConflict: SpecConflictJudge;
+  /** Onde o veredito do conflito fica guardado (o Redis do worker; ADR-0014). */
+  ruleConflictCache?: RuleConflictCache;
+  /** `RULE_CONFLICT_CACHE_TTL_SECONDS` (padrão: 30 minutos). */
+  ruleConflictCacheTtlSeconds?: number;
   /** Base da espera entre tentativas da sincronização (`ISSUE_SYNC_BACKOFF_BASE_MS`; padrão 1 min). */
   issueSyncBackoffBaseMs?: number;
   /** Tempo em `spec_generating` até o timeout (`SPEC_GENERATING_TIMEOUT_MINUTES`; padrão 2 h). */
@@ -281,6 +298,12 @@ export function createQueues(deps: WorkerDeps): QueueDefinition[] {
         if (job.name === ISSUE_INTAKE_JOB) {
           return processIssueIntake(intakeDeps, job.data);
         }
+        // Contexto da spec (feature 011): só lê a tarefa no tracker; o conteúdo nunca é logado.
+        if (job.name === ISSUE_CONTEXT_JOB) {
+          const result = await processIssueContext(deps, job.data);
+          log("info", "contexto da tarefa lido no tracker", { status: result.status });
+          return result;
+        }
         if (job.name === ASSIGNED_INTAKE_JOB) {
           return processAssignedIntake(intakeDeps, job.data);
         }
@@ -339,6 +362,37 @@ export function createQueues(deps: WorkerDeps): QueueDefinition[] {
           return summary;
         }
         log("warn", "job desconhecido na fila", { queue: WORKFLOW_QUEUE, job: job.name });
+      },
+    },
+    {
+      // Fila própria da validação de conflito (feature 011; ADR-0014): o dev espera a resposta, e na fila
+      // `rules` ela ficaria atrás das varreduras de consistência. Sem job agendado: só roda a pedido da API.
+      name: CONFLICTS_QUEUE,
+      concurrency: 4,
+      processor: async (job) => {
+        if (job.name !== RULE_CONFLICT_JOB) {
+          log("warn", "job desconhecido na fila", { queue: CONFLICTS_QUEUE, job: job.name });
+          return;
+        }
+        const result = await processRuleConflict(
+          {
+            db: deps.db,
+            judge: deps.specConflict,
+            cache: deps.ruleConflictCache,
+            cacheTtlSeconds: deps.ruleConflictCacheTtlSeconds,
+            onCacheError: (error) =>
+              log("warn", "cache do veredito de conflito indisponível", {
+                error: errorName(error),
+              }),
+          },
+          job.data,
+        );
+        // Só o resultado e a contagem: o texto e as explicações são conteúdo do tenant.
+        log("info", "validação de conflito", {
+          status: result.status,
+          conflicts: result.status === "ok" ? result.conflicts.length : 0,
+        });
+        return result;
       },
     },
   ];

@@ -1,7 +1,7 @@
-// Ferramentas das próximas features (011 a 014): registradas com a verificação comum (login, tenant ativo,
+// Ferramentas das próximas features (013 e 014): registradas com a verificação comum (login, tenant ativo,
 // permissão); a implementação de cada uma chega com a feature que a usa. `transition_issue` e
-// `add_issue_comment` saíram daqui na feature 009 (tools/workflow.ts) e `list_issues`, na 010
-// (tools/issues.ts).
+// `add_issue_comment` saíram daqui na feature 009 (tools/workflow.ts), `list_issues` na 010
+// (tools/issues.ts) e `get_issue_context`, `check_rule_conflict` e `save_spec` na 011 (tools/specs.ts).
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { MESSAGES, type ToolKind } from "../messages.js";
@@ -19,24 +19,6 @@ const PENDING_TOOLS: ReadonlyArray<{
   feature: string;
   description: string;
 }> = [
-  {
-    name: "get_issue_context",
-    kind: "read",
-    feature: "011",
-    description: "Contexto de uma tarefa para escrever a spec.",
-  },
-  {
-    name: "check_rule_conflict",
-    kind: "read",
-    feature: "011",
-    description: "Confere no servidor se um texto fere alguma regra da empresa.",
-  },
-  {
-    name: "save_spec",
-    kind: "pipeline",
-    feature: "011",
-    description: "Salva uma versão da spec da tarefa.",
-  },
   {
     name: "open_pull_request",
     kind: "pipeline",

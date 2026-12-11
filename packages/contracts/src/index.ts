@@ -10,3 +10,5 @@ export * from "./rules.js";
 export * from "./knowledge.js";
 export * from "./config-health.js";
 export * from "./issues.js";
+export * from "./specs.js";
+export * from "./issue-context.js";

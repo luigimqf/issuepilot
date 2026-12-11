@@ -5,6 +5,7 @@ import type { ApiClient } from "../api-client.js";
 import type { LocalEnvironment } from "../local-checks.js";
 import { errorText, type ToolKind } from "../messages.js";
 import type { Session } from "../session.js";
+import type { SpecFileStore } from "../spec-files.js";
 
 export interface ToolDeps {
   api: ApiClient;
@@ -18,6 +19,8 @@ export interface ToolDeps {
   projectDir: string;
   /** Leitura e escrita na máquina do dev (CLAUDE.md da raiz, executáveis do PATH). */
   local: LocalEnvironment;
+  /** Arquivos da spec no repositório local (`.issue-pilot/specs/`) e o último commit de um arquivo. */
+  specFiles: SpecFileStore;
 }
 
 export const text = (value: string, isError = false): CallToolResult => ({

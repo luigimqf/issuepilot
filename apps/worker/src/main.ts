@@ -12,6 +12,7 @@ import {
   KNOWLEDGE_RULES_SUGGEST_JOB_OPTIONS,
   knowledgeIngestJobId,
   knowledgeRulesSuggestJobId,
+  RULE_CONFLICT_CACHE_DEFAULT_TTL_SECONDS,
   RULE_CONSISTENCY_CHECK_JOB,
   RULE_CONSISTENCY_JOB_OPTIONS,
   ruleConsistencyJobId,
@@ -85,6 +86,12 @@ const issueSyncBackoffBaseMs = positiveIntEnv(
 const specGeneratingTimeoutMs =
   positiveIntEnv("SPEC_GENERATING_TIMEOUT_MINUTES", SPEC_GENERATING_TIMEOUT_MS / 60_000) * 60_000;
 
+// Por quanto tempo o veredito da validação de conflito do mesmo texto é reaproveitado (ADR-0014).
+const ruleConflictCacheTtlSeconds = positiveIntEnv(
+  "RULE_CONFLICT_CACHE_TTL_SECONDS",
+  RULE_CONFLICT_CACHE_DEFAULT_TTL_SECONDS,
+);
+
 // Recusa AI_PROVIDER=fake fora de NODE_ENV=test. A chave da Claude API só é exigida no primeiro uso.
 const ai = createAiClients(process.env);
 // Recusa STORAGE_PROVIDER=fake e EMBEDDINGS_PROVIDER=fake fora de NODE_ENV=test, como a API.
@@ -135,6 +142,15 @@ const queues = createQueues({
   cancelIssueComment: (job) => cancelIssueComment(workflowQueue, job),
   issueSyncBackoffBaseMs,
   specGeneratingTimeoutMs,
+  specConflict: ai.specConflict,
+  // O veredito fica no Redis do worker, com o prefixo das filas (o e2e não mistura com o compose).
+  ruleConflictCache: {
+    get: (key) => connection.get(`${prefix}:${key}`),
+    set: async (key, value, ttlSeconds) => {
+      await connection.set(`${prefix}:${key}`, value, "EX", ttlSeconds);
+    },
+  },
+  ruleConflictCacheTtlSeconds,
 });
 
 // Recusa WORKER_SCHEDULERS=off fora de NODE_ENV=test. O e2e desliga os agendados (ver schedulers.ts).

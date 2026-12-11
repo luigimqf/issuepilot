@@ -12,6 +12,10 @@ export const FAKE_JIRA_DEFAULT_SPACE = "default";
 export interface FakeJiraComment {
   id: string;
   body: string;
+  /** Nome de quem comentou (feature 011); ausente em comentário gravado antes dela. */
+  author?: string;
+  /** ISO 8601. */
+  createdAt?: string;
 }
 
 const SAFE_NAME = /^[A-Za-z0-9_-]+$/;

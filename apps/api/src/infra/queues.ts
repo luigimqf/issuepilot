@@ -10,7 +10,9 @@ import {
   CLAUDE_MD_CONSISTENCY_CHECK_JOB,
   CLAUDE_MD_CONSISTENCY_JOB_OPTIONS,
   claudeMdConsistencyJobId,
+  CONFLICTS_QUEUE,
   ISSUE_COMMENT_JOB,
+  ISSUE_CONTEXT_JOB,
   ISSUE_COMMENT_JOB_OPTIONS,
   ISSUE_INTAKE_JOB,
   ISSUE_INTAKE_JOB_OPTIONS,
@@ -22,10 +24,13 @@ import {
   KNOWLEDGE_INGEST_JOB_OPTIONS,
   KNOWLEDGE_QUEUE,
   knowledgeIngestJobId,
+  RULE_CONFLICT_JOB,
   RULE_CONSISTENCY_CHECK_JOB,
   RULE_CONSISTENCY_JOB_OPTIONS,
   ruleConsistencyJobId,
+  RULE_SEVERITIES,
   RULES_QUEUE,
+  SPEC_WAIT_JOB_OPTIONS,
   WEBHOOK_EVENTS_JOB,
   WEBHOOK_EVENTS_JOB_OPTIONS,
   webhookEventsJobId,
@@ -34,10 +39,14 @@ import {
   type AssignedIntakeJobResult,
   type ClaudeMdRepositoryJobData,
   type IssueCommentJobData,
+  type IssueContextJobData,
+  type IssueContextJobResult,
   type IssueIntakeJobData,
   type IssueIntakeJobResult,
   type IssueSyncJobData,
   type KnowledgeIngestJobData,
+  type RuleConflictJobData,
+  type RuleConflictJobResult,
   type RuleConsistencyJobData,
   type WebhookEventsJobData,
 } from "@issue-pilot/domain";
@@ -87,6 +96,16 @@ export interface WorkflowQueue {
   runIssueIntake(job: IssueIntakeJobData): Promise<IntakeRun<IssueIntakeJobResult>>;
   /** O mesmo para as tarefas atribuídas a um usuário (`GET /issues?assignee=me`). */
   runAssignedIntake(job: AssignedIntakeJobData): Promise<IntakeRun<AssignedIntakeJobResult>>;
+  /**
+   * Contexto da spec (feature 011, ADR-0014): pede ao worker a descrição e os comentários da tarefa no issue
+   * tracker (já sem segredos) e espera por `ISSUE_CONTEXT_WAIT_MS`. Nunca rejeita: qualquer falha é `timeout`.
+   */
+  runIssueContext(job: IssueContextJobData): Promise<IntakeRun<IssueContextJobResult>>;
+  /**
+   * Validação de conflito com as regras (feature 011, ADR-0014): o worker julga com a Claude API, na fila
+   * `conflicts`, e a API espera por `RULE_CONFLICT_WAIT_MS`. Nunca rejeita: qualquer falha é `timeout`.
+   */
+  runRuleConflictCheck(job: RuleConflictJobData): Promise<IntakeRun<RuleConflictJobResult>>;
 }
 
 /** Resultado do job, ou `timeout` quando ele não chegou a tempo. */
@@ -95,10 +114,23 @@ export type IntakeRun<T> = T | { status: "timeout" };
 /** Prazo padrão da espera pela entrada na pipeline (`ISSUE_INTAKE_WAIT_MS`). */
 export const ISSUE_INTAKE_DEFAULT_WAIT_MS = 8_000;
 
+/** Prazo padrão da espera pelo contexto da spec (`ISSUE_CONTEXT_WAIT_MS`). */
+export const ISSUE_CONTEXT_DEFAULT_WAIT_MS = 8_000;
+/** Prazo padrão da espera pela validação de conflito (`RULE_CONFLICT_WAIT_MS`). */
+export const RULE_CONFLICT_DEFAULT_WAIT_MS = 25_000;
 /** Enfileira um job e espera o valor que o worker devolveu (os testes passam um simulado). */
 export interface JobRunner {
-  /** Rejeita se o job falhar, se a fila não aceitar ou se passar de `waitMs`. */
-  run(name: string, data: unknown, opts: JobsOptions, waitMs: number): Promise<unknown>;
+  /**
+   * Rejeita se o job falhar, se a fila não aceitar ou se passar de `waitMs`. `queue` é a fila do job (padrão:
+   * `workflow`).
+   */
+  run(
+    name: string,
+    data: unknown,
+    opts: JobsOptions,
+    waitMs: number,
+    queue?: string,
+  ): Promise<unknown>;
   close?(): Promise<void>;
 }
 
@@ -109,29 +141,36 @@ export interface JobRunner {
  * e sem esse limite.
  */
 class BullJobRunner implements JobRunner {
-  private queue: Queue | null = null;
-  private events: QueueEvents | null = null;
-  private eventsRedis: Redis | null = null;
+  /** Uma fila e um `QueueEvents` (com conexão própria) por nome de fila: `workflow` e `conflicts`. */
+  private channels = new Map<string, { queue: Queue; events: QueueEvents; eventsRedis: Redis }>();
 
   constructor(
     private readonly redis: Redis,
     private readonly prefix: string,
   ) {}
 
-  async run(name: string, data: unknown, opts: JobsOptions, waitMs: number): Promise<unknown> {
+  async run(
+    name: string,
+    data: unknown,
+    opts: JobsOptions,
+    waitMs: number,
+    queueName: string = WORKFLOW_QUEUE,
+  ): Promise<unknown> {
     try {
-      this.queue ??= new Queue(WORKFLOW_QUEUE, { connection: this.redis, prefix: this.prefix });
-      if (!this.events) {
-        this.eventsRedis = this.redis.duplicate({ maxRetriesPerRequest: null });
-        this.events = new QueueEvents(WORKFLOW_QUEUE, {
-          connection: this.eventsRedis,
-          prefix: this.prefix,
-        });
+      let channel = this.channels.get(queueName);
+      if (!channel) {
+        const eventsRedis = this.redis.duplicate({ maxRetriesPerRequest: null });
+        channel = {
+          queue: new Queue(queueName, { connection: this.redis, prefix: this.prefix }),
+          events: new QueueEvents(queueName, { connection: eventsRedis, prefix: this.prefix }),
+          eventsRedis,
+        };
+        this.channels.set(queueName, channel);
       }
       // Sem isto, o job poderia terminar antes de o `QueueEvents` começar a ouvir.
-      await this.events.waitUntilReady();
-      const job = await this.queue.add(name, data, opts);
-      return await job.waitUntilFinished(this.events, waitMs);
+      await channel.events.waitUntilReady();
+      const job = await channel.queue.add(name, data, opts);
+      return await job.waitUntilFinished(channel.events, waitMs);
     } catch (error) {
       // A conexão do BullMQ não se recupera de uma inicialização que falhou: sem Redis, recria no próximo
       // pedido. (Prazo estourado com o Redis no ar não é motivo para recriar.)
@@ -141,13 +180,68 @@ class BullJobRunner implements JobRunner {
   }
 
   async close(): Promise<void> {
-    const [queue, events, eventsRedis] = [this.queue, this.events, this.eventsRedis];
-    this.queue = null;
-    this.events = null;
-    this.eventsRedis = null;
-    await Promise.allSettled([queue?.close(), events?.close()]);
-    eventsRedis?.disconnect();
+    const channels = [...this.channels.values()];
+    this.channels = new Map();
+    await Promise.allSettled(
+      channels.flatMap((channel) => [channel.queue.close(), channel.events.close()]),
+    );
+    for (const channel of channels) channel.eventsRedis.disconnect();
   }
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** O resultado do `issue.context` vem do Redis: confere o formato antes de servir. */
+function parseIssueContextResult(value: unknown): IssueContextJobResult | null {
+  if (!isRecord(value)) return null;
+  if (value.status === "not_found" || value.status === "tracker_unavailable") {
+    return { status: value.status };
+  }
+  if (value.status !== "ok" || typeof value.description !== "string") return null;
+  if (!Array.isArray(value.comments)) return null;
+  const comments = [];
+  for (const comment of value.comments) {
+    if (
+      !isRecord(comment) ||
+      typeof comment.author !== "string" ||
+      typeof comment.body !== "string" ||
+      typeof comment.createdAt !== "string" ||
+      Number.isNaN(Date.parse(comment.createdAt))
+    ) {
+      return null;
+    }
+    comments.push({ author: comment.author, body: comment.body, createdAt: comment.createdAt });
+  }
+  return { status: "ok", description: value.description, comments };
+}
+
+/** O resultado do `rule_conflict.check` vem do Redis: confere o formato antes de decidir por ele. */
+function parseRuleConflictResult(value: unknown): RuleConflictJobResult | null {
+  if (!isRecord(value)) return null;
+  if (value.status === "unavailable") return { status: "unavailable" };
+  if (value.status !== "ok" || !Array.isArray(value.conflicts)) return null;
+  const conflicts = [];
+  for (const conflict of value.conflicts) {
+    if (
+      !isRecord(conflict) ||
+      typeof conflict.ruleVersionId !== "string" ||
+      typeof conflict.ruleTitle !== "string" ||
+      typeof conflict.ruleVersion !== "number" ||
+      typeof conflict.explanation !== "string" ||
+      !(RULE_SEVERITIES as readonly unknown[]).includes(conflict.severity)
+    ) {
+      return null;
+    }
+    conflicts.push({
+      ruleVersionId: conflict.ruleVersionId,
+      ruleTitle: conflict.ruleTitle,
+      ruleVersion: conflict.ruleVersion,
+      severity: conflict.severity as (typeof RULE_SEVERITIES)[number],
+      explanation: conflict.explanation,
+    });
+  }
+  return { status: "ok", conflicts };
 }
 
 const ISSUE_INTAKE_STATUSES = ["ok", "not_found", "tracker_unavailable"] as const;
@@ -412,6 +506,10 @@ export interface WorkflowQueueOptions {
   timeoutMs?: number;
   /** Espera máxima pelo resultado da entrada na pipeline (`ISSUE_INTAKE_WAIT_MS`). */
   intakeWaitMs?: number;
+  /** Espera máxima pelo contexto da spec (`ISSUE_CONTEXT_WAIT_MS`). */
+  contextWaitMs?: number;
+  /** Espera máxima pela validação de conflito (`RULE_CONFLICT_WAIT_MS`). */
+  conflictWaitMs?: number;
   /** Quem enfileira e espera a entrada; sem ele, toda entrada devolve `timeout`. */
   runner?: () => JobRunner;
 }
@@ -422,6 +520,8 @@ export class BullWorkflowQueue implements WorkflowQueue {
   private readonly webhooks: BullEnqueuer<WebhookEventsJobData>;
   private readonly logger = new Logger("WorkflowQueue");
   private readonly intakeWaitMs: number;
+  private readonly contextWaitMs: number;
+  private readonly conflictWaitMs: number;
   private readonly createRunner: (() => JobRunner) | null;
   private runner: JobRunner | null = null;
 
@@ -435,6 +535,8 @@ export class BullWorkflowQueue implements WorkflowQueue {
     const logger = this.logger;
     const timeoutMs = options.timeoutMs ?? ENQUEUE_TIMEOUT_MS;
     this.intakeWaitMs = options.intakeWaitMs ?? ISSUE_INTAKE_DEFAULT_WAIT_MS;
+    this.contextWaitMs = options.contextWaitMs ?? ISSUE_CONTEXT_DEFAULT_WAIT_MS;
+    this.conflictWaitMs = options.conflictWaitMs ?? RULE_CONFLICT_DEFAULT_WAIT_MS;
     this.createRunner = options.runner ?? null;
     this.sync = new BullEnqueuer<IssueSyncJobData>(
       logger,
@@ -481,11 +583,82 @@ export class BullWorkflowQueue implements WorkflowQueue {
   }
 
   /** Fila `workflow` no Redis da API, com o prefixo do ambiente (`QUEUE_PREFIX`), o mesmo do worker. */
-  static forRedis(redis: Redis, prefix: string, intakeWaitMs?: number): BullWorkflowQueue {
+  static forRedis(
+    redis: Redis,
+    prefix: string,
+    /** Um número é só a espera da entrada na pipeline. */
+    waits:
+      number | Pick<WorkflowQueueOptions, "intakeWaitMs" | "contextWaitMs" | "conflictWaitMs"> = {},
+  ): BullWorkflowQueue {
     return new BullWorkflowQueue(() => new Queue(WORKFLOW_QUEUE, { connection: redis, prefix }), {
-      intakeWaitMs,
+      ...(typeof waits === "number" ? { intakeWaitMs: waits } : waits),
       runner: () => new BullJobRunner(redis, prefix),
     });
+  }
+
+  async runIssueContext(job: IssueContextJobData): Promise<IntakeRun<IssueContextJobResult>> {
+    const result = await this.runAndWait(
+      ISSUE_CONTEXT_JOB,
+      job,
+      SPEC_WAIT_JOB_OPTIONS,
+      this.contextWaitMs,
+      WORKFLOW_QUEUE,
+      `o contexto da tarefa ${job.issueId}`,
+    );
+    return parseIssueContextResult(result.value) ?? this.oddResult(result, "o contexto da tarefa");
+  }
+
+  async runRuleConflictCheck(job: RuleConflictJobData): Promise<IntakeRun<RuleConflictJobResult>> {
+    const result = await this.runAndWait(
+      RULE_CONFLICT_JOB,
+      job,
+      SPEC_WAIT_JOB_OPTIONS,
+      this.conflictWaitMs,
+      CONFLICTS_QUEUE,
+      // Nunca o texto julgado.
+      `a validação de conflito da tarefa ${job.issueId}`,
+    );
+    return (
+      parseRuleConflictResult(result.value) ?? this.oddResult(result, "a validação de conflito")
+    );
+  }
+
+  private oddResult(result: { answered: boolean }, what: string): { status: "timeout" } {
+    if (result.answered) this.logger.error(`Resposta fora do formato para ${what}.`);
+    return { status: "timeout" };
+  }
+
+  /**
+   * Enfileira na fila pedida e espera o worker. Qualquer falha (fila fora, job que falhou, prazo) devolve
+   * `answered: false`; o log leva só o tipo do erro.
+   */
+  private async runAndWait(
+    name: string,
+    data: unknown,
+    options: JobsOptions,
+    waitMs: number,
+    queueName: string,
+    what: string,
+  ): Promise<{ answered: boolean; value: unknown }> {
+    if (!this.createRunner) return { answered: false, value: null };
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      this.runner ??= this.createRunner();
+      // O prazo cobre o enfileiramento e a espera: a requisição do usuário nunca fica presa à fila.
+      const value = await Promise.race([
+        this.runner.run(name, data, { ...options }, waitMs, queueName),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new EnqueueTimeoutError()), waitMs);
+        }),
+      ]);
+      return { answered: true, value };
+    } catch (error) {
+      // Só o tipo do erro: a mensagem do cliente Redis pode trazer a URL com a senha.
+      this.logger.error(`Não foi possível concluir ${what}: ${describeForLog(error)}`);
+      return { answered: false, value: null };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   runIssueIntake(job: IssueIntakeJobData): Promise<IntakeRun<IssueIntakeJobResult>> {

@@ -8,18 +8,10 @@ import {
   type IssueCommentInput,
   type IssueTransitionInput,
 } from "@issue-pilot/contracts";
+import { appendEvent, issuesRepo, type DbClient, type IssueRow } from "@issue-pilot/db";
 import {
-  appendEvent,
-  identityRepo,
-  issuesRepo,
-  type DbClient,
-  type IssueRow,
-  type Tx,
-} from "@issue-pilot/db";
-import {
-  can,
   decideTransition,
-  hasAccessToProject,
+  hasDedicatedRoute,
   invalidTransitionMessage,
   TRANSITION_ACTOR_NOT_ALLOWED_MESSAGE,
   type TransitionActor,
@@ -30,8 +22,7 @@ import { actorOf } from "../../common/guards/actor.js";
 import type { UserAuth } from "../../common/guards/auth.types.js";
 import type { WorkflowQueue } from "../../infra/queues.js";
 import { DB_CLIENT, WORKFLOW_QUEUE } from "../../infra/tokens.js";
-import { toUser } from "../identity/mappers.js";
-import { toIssue } from "./mappers.js";
+import { findExecutableIssue, presentIssue } from "./issue-access.js";
 
 @Injectable()
 export class WorkflowService {
@@ -47,7 +38,12 @@ export class WorkflowService {
       ? { type: "agent", agent: auth.agent }
       : { type: "user" };
     const updated = await this.db.withTenant(auth.tenantId, async (tx) => {
-      const issue = await this.findExecutable(tx, auth, issueKey);
+      const issue = await findExecutableIssue(tx, auth, issueKey);
+      // Salvar a spec e aprovar o plano têm rota própria (feature 011): aqui elas não passam, nem com o
+      // header do agente (que é autodeclarado).
+      if (hasDedicatedRoute(issue.state, input.to)) {
+        throw ApiError.forbidden(TRANSITION_ACTOR_NOT_ALLOWED_MESSAGE);
+      }
       const decision = decideTransition({ from: issue.state, to: input.to, actor });
       if (!decision.ok) {
         if (decision.error === "actor_not_allowed") {
@@ -67,10 +63,7 @@ export class WorkflowService {
         const current = await issuesRepo.findById(tx, issue.id);
         throw invalidTransition(current?.state ?? issue.state, input.to);
       }
-      const assignee = row.assigneeUserId
-        ? await identityRepo.findUserById(tx, row.assigneeUserId)
-        : null;
-      return toIssue(row, assignee ? toUser(assignee) : null);
+      return presentIssue(tx, row);
     });
     // Depois do commit: o status e as labels do Jira seguem o mapeamento do tenant (worker).
     await this.queue.enqueueSync({ tenantId: auth.tenantId, issueId: updated.id });
@@ -80,7 +73,7 @@ export class WorkflowService {
   /** POST /issues/{issueKey}/comments (addIssueComment): o worker publica no issue tracker. */
   async comment(auth: UserAuth, issueKey: string, input: IssueCommentInput): Promise<void> {
     const issue = await this.db.withTenant(auth.tenantId, (tx) =>
-      this.findExecutable(tx, auth, issueKey),
+      findExecutableIssue(tx, auth, issueKey),
     );
     const job = {
       tenantId: auth.tenantId,
@@ -112,19 +105,6 @@ export class WorkflowService {
       await this.queue.cancelComment(job);
       throw error;
     }
-  }
-
-  /**
-   * A tarefa pela chave, com `pipeline.execute` no projeto dela. Tarefa inexistente ou de projeto que o
-   * usuário não enxerga → 404; projeto visível sem a permissão → 403.
-   */
-  private async findExecutable(tx: Tx, auth: UserAuth, issueKey: string): Promise<IssueRow> {
-    const issue = await issuesRepo.findByKey(tx, issueKey);
-    if (!issue || !hasAccessToProject(auth.permissions, issue.projectId)) {
-      throw ApiError.notFound(WORKFLOW_MESSAGES.issueNotFound);
-    }
-    if (!can(auth.permissions, "pipeline.execute", issue.projectId)) throw ApiError.forbidden();
-    return issue;
   }
 }
 

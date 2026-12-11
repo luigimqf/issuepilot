@@ -32,16 +32,18 @@ import type {
   ReviewComment,
   ReviewStatus,
 } from "../git/git-provider.js";
-import type {
-  IssueFilters,
-  IssueTrackerConnection,
-  IssueTrackerProvider,
-  IssueTrackerProviderFactory,
-  RegisteredWebhooks,
-  TemplateValidation,
-  TrackerIssue,
-  TrackerStatus,
-  TrackerUser,
+import {
+  TRACKER_COMMENTS_DEFAULT_LIMIT,
+  type IssueFilters,
+  type IssueTrackerConnection,
+  type IssueTrackerProvider,
+  type IssueTrackerProviderFactory,
+  type RegisteredWebhooks,
+  type TemplateValidation,
+  type TrackerComment,
+  type TrackerIssue,
+  type TrackerStatus,
+  type TrackerUser,
 } from "../issue-tracker/issue-tracker-provider.js";
 import { missingMarkdownSections } from "../issue-tracker/template-sections.js";
 import { FAKE_JIRA_DEFAULT_SPACE, FakeJiraSharedStore } from "./fake-jira-shared-store.js";
@@ -182,7 +184,14 @@ export class FakeIntegrationsState {
   now: () => Date;
   readonly webhooks: FakeWebhook[] = [];
   readonly issues = new Map<string, TrackerIssue>();
-  readonly comments: Array<{ siteId: string; key: string; id: string; body: string }> = [];
+  readonly comments: Array<{
+    siteId: string;
+    key: string;
+    id: string;
+    body: string;
+    author?: string;
+    createdAt?: Date;
+  }> = [];
   /** Status por projeto; projeto ausente usa os status do site. */
   readonly projectStatuses = new Map<string, TrackerStatus[]>();
   siteStatuses: TrackerStatus[] = [...FAKE_JIRA_STATUSES];
@@ -348,6 +357,9 @@ export class FakeIssueTrackerAuthProvider implements IssueTrackerAuthProvider {
   }
 }
 
+/** Conta da conexão do fake: quem `testConnection` devolve e quem assina os comentários feitos pela integração. */
+const FAKE_COMMENT_AUTHOR = "Admin Acme";
+
 export class FakeIssueTracker implements IssueTrackerProvider {
   constructor(
     private readonly state: FakeIntegrationsState,
@@ -414,7 +426,7 @@ export class FakeIssueTracker implements IssueTrackerProvider {
 
   async testConnection(): Promise<TrackerUser> {
     this.guard();
-    return { accountId: "fake-account", displayName: "Admin Acme", email: null };
+    return { accountId: "fake-account", displayName: FAKE_COMMENT_AUTHOR, email: null };
   }
 
   async listStatuses(projectKey?: string): Promise<TrackerStatus[]> {
@@ -453,9 +465,51 @@ export class FakeIssueTracker implements IssueTrackerProvider {
     this.issue(key);
     const id = randomUUID();
     const shared = this.shared();
-    if (shared) shared.addComment(key, { id, body });
-    else this.state.comments.push({ siteId: this.connection.siteId, key, id, body });
+    const createdAt = this.state.now();
+    // Quem comenta pela integração é a conta da conexão (a mesma de `testConnection`).
+    const author = FAKE_COMMENT_AUTHOR;
+    if (shared) shared.addComment(key, { id, body, author, createdAt: createdAt.toISOString() });
+    else {
+      this.state.comments.push({
+        siteId: this.connection.siteId,
+        key,
+        id,
+        body,
+        author,
+        createdAt,
+      });
+    }
     return { id };
+  }
+
+  async listComments(key: string, options: { limit?: number } = {}): Promise<TrackerComment[]> {
+    this.guard();
+    this.issue(key);
+    const shared = this.shared();
+    const all: TrackerComment[] = shared
+      ? shared.comments(key).map((comment) => ({
+          id: comment.id,
+          author: comment.author ?? "",
+          body: comment.body,
+          createdAt: new Date(comment.createdAt ?? 0),
+        }))
+      : this.state.comments
+          .filter((comment) => comment.siteId === this.connection.siteId && comment.key === key)
+          .map((comment) => ({
+            id: comment.id,
+            author: comment.author ?? "",
+            body: comment.body,
+            createdAt: comment.createdAt ?? new Date(0),
+          }));
+    // Mais novos primeiro; com a mesma data, o gravado por último vem antes.
+    return all
+      .map((comment, index) => ({ comment, index }))
+      .sort(
+        (a, b) =>
+          b.comment.createdAt.getTime() - a.comment.createdAt.getTime() || b.index - a.index,
+      )
+      .map(({ comment }) => comment)
+      .slice(0, options.limit ?? TRACKER_COMMENTS_DEFAULT_LIMIT);
   }
 
   async transition(key: string, statusId: string): Promise<void> {

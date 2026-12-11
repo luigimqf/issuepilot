@@ -41,8 +41,9 @@ const transition = (key: string, to: string, token: string, extra: Record<string
 describe("POST /issues/{issueKey}/transitions", () => {
   it("transição válida: estado, evento e job de sincronização", async () => {
     const acme = await newTenant();
-    const issue = await seedIssue(t.db, acme, "Pagamentos", "spec_review");
-    const res = await transition(issue.externalKey, "spec_approved", acme.users.dev!.token, {
+    // Aprovar o plano (`spec_review → spec_approved`) tem rota própria desde a feature 011.
+    const issue = await seedIssue(t.db, acme, "Pagamentos", "spec_approved");
+    const res = await transition(issue.externalKey, "implementing", acme.users.dev!.token, {
       reason: "Plano revisado.",
     });
     expect(res.status).toBe(200);
@@ -50,19 +51,19 @@ describe("POST /issues/{issueKey}/transitions", () => {
       id: issue.id,
       key: issue.externalKey,
       projectId: acme.projects.Pagamentos,
-      state: "spec_approved",
+      state: "implementing",
       externalSyncStatus: "pending",
       type: "feature",
     });
     const row = await findIssue(t.db, acme.id, issue.id);
-    expect(row).toMatchObject({ state: "spec_approved", externalSyncStatus: "pending" });
+    expect(row).toMatchObject({ state: "implementing", externalSyncStatus: "pending" });
     const events = (await eventsOf(t.db, acme.id, "issue.transitioned")).filter(
       (e) => e.issueId === issue.id,
     );
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
-      fromState: "spec_review",
-      toState: "spec_approved",
+      fromState: "spec_approved",
+      toState: "implementing",
       actorType: "user",
       actorId: acme.users.dev!.id,
       projectId: acme.projects.Pagamentos,
@@ -130,16 +131,62 @@ describe("POST /issues/{issueKey}/transitions", () => {
       actorId: "implementer",
       onBehalfOfUserId: acme.users.dev!.id,
     });
-    // O agente não faz as transições do dev (ex. aprovar).
+    // O agente não faz as transições do dev (ex. regenerar a spec).
     const review = await seedIssue(t.db, acme, "Pagamentos", "spec_review");
-    expect((await agentCall(review.externalKey, "spec_approved", "spec-writer")).status).toBe(403);
+    expect((await agentCall(review.externalKey, "spec_generating", "spec-writer")).status).toBe(
+      403,
+    );
     // Sem o header, o token de CLI é o próprio dev.
     const asDev = await call(t.baseUrl, "POST", `/issues/${review.externalKey}/transitions`, {
       token: cli.token,
-      body: { to: "spec_approved" },
+      body: { to: "spec_generating" },
     });
     expect(asDev.status).toBe(200);
   });
+
+  it("feature 011: salvar a spec e aprovar o plano só pelas rotas próprias; aqui, 403 com ou sem o header", async () => {
+    const acme = await newTenant();
+    const cli = await issueCliToken(t.baseUrl, acme.users.dev!.token);
+    const refused = { code: "FORBIDDEN", message: "Você não pode fazer esta transição." };
+    // O header do agente é autodeclarado: antes, bastava mandá-lo para levar a tarefa a `spec_review` sem spec.
+    const generating = await seedIssue(t.db, acme, "Pagamentos", "spec_generating");
+    for (const headers of [{ "X-Issue-Pilot-Agent": "spec-writer" }, undefined]) {
+      const res = await call(t.baseUrl, "POST", `/issues/${generating.externalKey}/transitions`, {
+        token: cli.token,
+        body: { to: "spec_review" },
+        headers,
+      });
+      expect(res.status).toBe(403);
+      expect(res.body).toEqual(refused);
+    }
+    const review = await seedIssue(t.db, acme, "Pagamentos", "spec_review");
+    for (const token of [cli.token, acme.users.dev!.token]) {
+      const res = await transition(review.externalKey, "spec_approved", token);
+      expect(res.status).toBe(403);
+      expect(res.body).toEqual(refused);
+    }
+    expect((await findIssue(t.db, acme.id, generating.id))!.state).toBe("spec_generating");
+    expect((await findIssue(t.db, acme.id, review.id))!.state).toBe("spec_review");
+    expect(
+      (await eventsOf(t.db, acme.id, "issue.transitioned")).filter((e) =>
+        [generating.id, review.id].includes(e.issueId ?? ""),
+      ),
+    ).toEqual([]);
+  });
+
+  it.each(["needs_info", "spec_generating", "spec_approved", "implementing", "done"] as const)(
+    "feature 011: pedir spec_generating a partir de %s responde o texto da spec",
+    async (from) => {
+      const acme = await newTenant();
+      const issue = await seedIssue(t.db, acme, "Pagamentos", from);
+      const res = await transition(issue.externalKey, "spec_generating", acme.users.dev!.token);
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({
+        code: "INVALID_TRANSITION",
+        message: "A spec só pode ser gerada nos estados ready, spec_review ou escalated.",
+      });
+    },
+  );
 
   it("efeitos: previous_state ao entrar em spec_generating", async () => {
     const acme = await newTenant();
@@ -263,17 +310,17 @@ describe("segunda revisão independente (feature 009)", () => {
   it("transição de tarefa com responsável: a resposta traz o assignee (User sem os papéis)", async () => {
     const acme = await newTenant();
     const dev = acme.users.dev!;
-    const issue = await seedIssue(t.db, acme, "Pagamentos", "spec_review", {
+    const issue = await seedIssue(t.db, acme, "Pagamentos", "spec_approved", {
       assigneeUserId: dev.id,
     });
-    const res = await transition(issue.externalKey, "spec_approved", dev.token);
+    const res = await transition(issue.externalKey, "implementing", dev.token);
     expect(res.status).toBe(200);
     const body = issueSchema.parse(res.body);
     expect(body.assignee).toMatchObject({ id: dev.id, status: "active" });
     expect(body.assignee).not.toHaveProperty("roleAssignments");
 
-    const free = await seedIssue(t.db, acme, "Pagamentos", "spec_review");
-    const res2 = await transition(free.externalKey, "spec_approved", dev.token);
+    const free = await seedIssue(t.db, acme, "Pagamentos", "spec_approved");
+    const res2 = await transition(free.externalKey, "implementing", dev.token);
     expect(issueSchema.parse(res2.body).assignee).toBeNull();
   });
 

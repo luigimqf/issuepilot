@@ -8,6 +8,7 @@ import {
   ISSUE_TYPES,
   issueKeySchema,
   issueStatusLine,
+  SPEC_MESSAGES,
   type Issue,
   type IssueDetail,
   type IssueList,
@@ -18,6 +19,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { ToolError } from "../messages.js";
 import { dataBlock, guarded, text, type ToolDeps } from "./shared.js";
+import { planTaskLine } from "./specs.js";
 
 const PAGE_SIZE = 100;
 
@@ -119,8 +121,8 @@ export function registerIssueTools(server: McpServer, deps: ToolDeps): void {
             `Responsável: ${issue.assignee?.name ?? "sem responsável"}`,
             `Endereço: ${issue.externalUrl}`,
             ...(missing.length > 0 ? [`Campos faltando: ${missing.join(", ")}`] : []),
-            // Spec, feedback e PR chegam com as features 011, 012 e 014.
-            "Spec: ainda não gerada.",
+            ...specLines(issue.spec),
+            // Feedback e PR chegam com as features 012 e 014.
             "Feedback: nenhum.",
             "Pull request: ainda não aberto.",
           ]),
@@ -155,4 +157,16 @@ export function registerIssueTools(server: McpServer, deps: ToolDeps): void {
         return text(lines.join("\n"));
       }),
   );
+}
+
+/** A spec no `/issue-pilot:show`: a versão, se foi aprovada, e as tarefas do plano. */
+function specLines(spec: IssueDetail["spec"]): string[] {
+  if (!spec) return ["Spec: ainda não gerada."];
+  const approved = spec.approvedVersion === spec.currentVersion;
+  return [
+    approved
+      ? SPEC_MESSAGES.showApproved(spec.currentVersion)
+      : SPEC_MESSAGES.showPending(spec.currentVersion),
+    ...spec.planTasks.map(planTaskLine),
+  ];
 }
