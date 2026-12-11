@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ApiClient } from "./api-client.js";
 import { ConfigError, loadConfig, type McpConfig } from "./config.js";
+import { IssueContextCache } from "./context-cache.js";
 import { readOrigin } from "./git.js";
 import { createLocalEnvironment, type LocalEnvironment } from "./local-checks.js";
 import { Session } from "./session.js";
@@ -54,6 +55,7 @@ export function createServer(overrides: Partial<ServerDeps> = {}): McpServer {
     projectDir: config.projectDir,
     local: overrides.local ?? createLocalEnvironment(),
     specFiles: overrides.specFiles ?? createSpecFileStore(),
+    contexts: new IssueContextCache(now),
   };
 
   const server = new McpServer({ name: "issue-pilot", version: PLUGIN_VERSION });

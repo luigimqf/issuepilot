@@ -28,6 +28,8 @@ export interface AppConfig {
     deviceFlowPerIpPerMinute: number;
     deviceApprovalPerUserPerMinute: number;
     knowledgeSearchPerUserPerMinute: number;
+    /** Validações de conflito com as regras por usuário (cada texto novo é uma chamada paga à Claude API). */
+    ruleConflictPerUserPerMinute: number;
     /** Prefixo das chaves do limitador no Redis (os testes usam um por execução). */
     keyPrefix: string;
   };
@@ -116,6 +118,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
         "KNOWLEDGE_SEARCH_RATE_LIMIT_PER_USER_PER_MINUTE",
         30,
       ),
+      ruleConflictPerUserPerMinute: intEnv(env, "RULE_CONFLICT_RATE_LIMIT_PER_USER_PER_MINUTE", 20),
       keyPrefix: env.RATE_LIMIT_KEY_PREFIX || "",
     },
     trustProxyHops: intEnv(env, "TRUST_PROXY_HOPS", 0, 0),

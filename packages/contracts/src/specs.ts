@@ -3,8 +3,8 @@
 import { z } from "zod";
 import { ruleSeveritySchema } from "./rules.js";
 
-export const ACCEPTANCE_CRITERION_CODE_PATTERN = "^AC-[0-9]+$";
-export const PLAN_TASK_CODE_PATTERN = "^T-[0-9]+$";
+export const ACCEPTANCE_CRITERION_CODE_PATTERN = "^AC-[1-9][0-9]*$";
+export const PLAN_TASK_CODE_PATTERN = "^T-[1-9][0-9]*$";
 const acCode = z.string().regex(new RegExp(ACCEPTANCE_CRITERION_CODE_PATTERN));
 const taskCode = z.string().regex(new RegExp(PLAN_TASK_CODE_PATTERN));
 
@@ -126,7 +126,7 @@ export type RuleConflictCheckInput = z.infer<typeof ruleConflictCheckInputSchema
 export const ruleConflictSchema = z.object({
   ruleVersionId: z.uuid(),
   ruleTitle: z.string(),
-  ruleVersion: z.int().optional(),
+  ruleVersion: z.int(),
   severity: ruleSeveritySchema,
   explanation: z.string(),
 });
@@ -181,11 +181,11 @@ export const SPEC_MESSAGES = {
   ruleConflictClosing: "Corrija a parte em conflito e salve de novo.",
   /** Mensagem do 422 do `save_spec`: uma linha por regra e o fecho. */
   ruleConflict: (
-    conflicts: ReadonlyArray<{ ruleTitle: string; ruleVersion?: number; explanation: string }>,
+    conflicts: ReadonlyArray<{ ruleTitle: string; ruleVersion: number; explanation: string }>,
   ) =>
     [
       ...conflicts.map((c) =>
-        SPEC_MESSAGES.ruleConflictLine(c.ruleTitle, c.ruleVersion ?? 0, c.explanation),
+        SPEC_MESSAGES.ruleConflictLine(c.ruleTitle, c.ruleVersion, c.explanation),
       ),
       SPEC_MESSAGES.ruleConflictClosing,
     ].join("\n"),
@@ -197,9 +197,23 @@ export const SPEC_MESSAGES = {
   unknownCriterion: (task: string, ac: string) =>
     `A tarefa ${task} cita um critério que não existe: ${ac}.`,
   taskCodeReused: (task: string) => `O código ${task} já foi usado nesta spec.`,
+  duplicateCriterion: (ac: string) => `O critério ${ac} aparece mais de uma vez.`,
+  duplicateTask: (task: string) => `A tarefa ${task} aparece mais de uma vez.`,
+  addIncomplete: (task: string) =>
+    `A tarefa nova ${task} precisa de descrição, de ao menos um critério de aceite e dos testes esperados.`,
+  unknownTask: (task: string) => `A tarefa ${task} não existe nesta spec.`,
+  alreadyInvalidated: (task: string) => `A tarefa ${task} já foi invalidada.`,
+  unknownSources: "As fontes citam uma versão de regra ou de documento que não existe.",
+  notGitRepository:
+    "Esta pasta não é um repositório Git. Abra o Claude Code na pasta do repositório da tarefa.",
+  claudeMdCommitUnknown:
+    "Não encontrei o commit do CLAUDE.md deste repositório. Rode /issue-pilot:doc para ver como resolver.",
   trackerUnavailable: "Não foi possível ler a tarefa no Jira agora. Tente de novo em instantes.",
   conflictCheckUnavailable:
     "Não foi possível validar a spec contra as regras agora. Tente de novo em instantes.",
+  /** 429 de `POST /rule-conflict-checks` e do `save_spec` (cada validação nova é uma chamada paga à IA). */
+  conflictCheckRateLimited:
+    "Muitas validações contra as regras em pouco tempo. Tente de novo em instantes.",
   showApproved: (version: number) => `Spec: v${version} (aprovada).`,
   showPending: (version: number) => `Spec: v${version} (aguardando aprovação).`,
   showTask: (task: { code: string; status: string; description: string; acs: readonly string[] }) =>
@@ -209,3 +223,45 @@ export const SPEC_MESSAGES = {
   restored: (version: number, key: string) =>
     `Spec v${version} restaurada em .issue-pilot/specs/${key}/.`,
 } as const;
+
+/** O que a validação de conflito lê de uma versão de spec (o corpo do `save_spec`). */
+export interface SpecConflictTextInput {
+  contentMd: string;
+  acceptanceCriteria: ReadonlyArray<{ code: string; text: string }>;
+  planTasks: ReadonlyArray<{
+    code: string;
+    action: string;
+    description?: string;
+    coversAcceptanceCriteria?: readonly string[];
+    expectedTests?: string;
+  }>;
+}
+
+/**
+ * Texto que a validação de conflito julga numa versão de spec: o `spec.md` e, depois dele, os critérios de
+ * aceite e as tarefas novas do plano como o servidor os grava (o `plan.json` é o que a implementação segue).
+ * A API monta este texto no `save_spec`, e o MCP server monta o mesmo na pré-checagem (`check_rule_conflict`),
+ * para o veredito guardado no worker servir às duas chamadas. Mudar o formato só custa uma chamada a mais
+ * enquanto os dois lados não forem atualizados.
+ */
+export function specConflictText(input: SpecConflictTextInput): string {
+  const added = input.planTasks.filter((task) => task.action === "add");
+  return [
+    input.contentMd.replace(/\r\n/g, "\n").trimEnd(),
+    "",
+    "---",
+    "Critérios de aceite desta versão:",
+    ...input.acceptanceCriteria.map((criterion) => `- ${criterion.code}: ${criterion.text}`),
+    ...(added.length > 0
+      ? [
+          "",
+          "Tarefas novas do plano nesta versão:",
+          ...added.map((task) => {
+            const covers = (task.coversAcceptanceCriteria ?? []).join(", ");
+            const tests = task.expectedTests ? ` Testes: ${task.expectedTests}` : "";
+            return `- ${task.code} (${covers}): ${task.description ?? ""}${tests}`;
+          }),
+        ]
+      : []),
+  ].join("\n");
+}

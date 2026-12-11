@@ -1,7 +1,7 @@
 # Feature 011 — Geração da spec e checkpoint 1
 
 - **Requisitos do PRD:** RF-017 (e a parte de CP1 do `approve`)
-- **Status:** implementada em 2026-12-11, com o roteiro manual (Claude Code, Claude API e Jira reais) feito e aprovado pelo Luigi no mesmo dia (T34; resultado no Registro de `tasks.md`). A pergunta P9 e os textos de apoio seguem em "Perguntas em aberto" e em "O que mudou na execução"
+- **Status:** implementada em 2026-12-11, com o roteiro manual (Claude Code, Claude API e Jira reais) feito e aprovado pelo Luigi no mesmo dia (T34; resultado no Registro de `tasks.md`). Revisão independente no mesmo dia: os três bloqueios e as ressalvas foram corrigidos ("Decisões registradas", entrada da revisão); P9 fechada e textos de apoio aprovados. Terceira revisão independente: o bloqueio foi corrigido (entrada na seção)
 - **Aprovada por / em:** Luigi, 2026-12-11
 
 ## Objetivo
@@ -15,7 +15,7 @@ Com `/issue-pilot:spec --id`, a IA (agente `spec-writer`, no Claude Code do dev)
 - Templates `plugin/templates/spec.md.template` e `plan.json` (schema) com as seções: Contexto (`AC-n`), Regras aplicáveis (com citação), Design técnico, Plano (`T-n`), Histórico.
 - Ferramentas MCP `get_issue_context`, `search_knowledge`, `get_rules`, `check_rule_conflict` (P1), `save_spec` e `approve_checkpoint` (P7).
 - `POST /rule-conflict-checks` julgando o texto contra as regras ativas efetivas do repositório (P1); trechos da base de conhecimento, ACs e mudança de escopo chegam com a 012.
-- Agente `plugin/agents/rule-guardian.md` validando toda nova versão de spec antes do `save_spec` (detalhe do julgamento em Q6).
+- Agente `plugin/agents/rule-guardian.md`, que confere um texto no servidor (`check_rule_conflict`) e explica o veredito. Na geração da spec, a conferência antes do `save_spec` é feita pelo próprio `spec-writer` (Q6 e P9).
 - Versionamento: `spec_versions` imutável com `content_sha256`, `plan_tasks` com `T-n` nunca reaproveitado.
 - Detecção de divergência entre arquivo local e última versão (ADR-0003).
 - Comando `plugin/commands/approve.md` com o caso CP1 (`spec_review → spec_approved`).
@@ -71,6 +71,13 @@ Funcionalidade: Spec e checkpoint 1
     Quando rodo "/issue-pilot:spec --id PAG-42"
     Então a v2 é criada e a tarefa volta a "spec_review"
 
+  Cenário: Retomar a geração interrompida
+    Dado "PAG-42" em "spec_generating", sem pendências bloqueantes
+    Quando rodo "/issue-pilot:spec --id PAG-42"
+    Então a versão 1 é salva no backend
+    E a tarefa vai para "spec_review"
+    E vejo "Spec v1 pronta para revisão. Aprove com /issue-pilot:approve --id PAG-42 ou envie feedback."
+
   Cenário: Arquivo local editado à mão
     Dado que editei ".issue-pilot/specs/PAG-42/spec.md" depois da v1
     Quando rodo "/issue-pilot:approve --id PAG-42"
@@ -114,6 +121,7 @@ Funcionalidade: Spec e checkpoint 1
 | Código reaproveitado (400) | O código {T-n} já foi usado nesta spec. |
 | Jira indisponível no contexto (503) | Não foi possível ler a tarefa no Jira agora. Tente de novo em instantes. |
 | Validação indisponível (503) | Não foi possível validar a spec contra as regras agora. Tente de novo em instantes. |
+| Limite de validações (429; correção da segunda revisão, a confirmar) | Muitas validações contra as regras em pouco tempo. Tente de novo em instantes. |
 | `show` — spec aprovada (aprovado com o plano) | Spec: v{n} (aprovada). |
 | `show` — spec aguardando (aprovado com o plano) | Spec: v{n} (aguardando aprovação). |
 | `show` — tarefa do plano (aprovado com o plano) | {T-n} [{status}] {descrição} ({ACs}) |
@@ -121,11 +129,19 @@ Funcionalidade: Spec e checkpoint 1
 | Spec restaurada (aprovado com o plano) | Spec v{n} restaurada em .issue-pilot/specs/{key}/. |
 | Checagem sem conflito (aprovado com o plano) | Nenhum conflito com as regras da empresa. |
 | Checagem — regra de aviso (aprovado com o plano) | A spec conflita com a regra de aviso "{título}" (v{n}): {explicação} |
+| Critério repetido (400; aprovado na revisão) | O critério {AC-n} aparece mais de uma vez. |
+| Tarefa repetida (400; aprovado na revisão) | A tarefa {T-n} aparece mais de uma vez. |
+| Tarefa nova incompleta (400; aprovado na revisão) | A tarefa nova {T-n} precisa de descrição, de ao menos um critério de aceite e dos testes esperados. |
+| Tarefa inexistente (400; aprovado na revisão) | A tarefa {T-n} não existe nesta spec. |
+| Tarefa já invalidada (400; aprovado na revisão) | A tarefa {T-n} já foi invalidada. |
+| Fonte inexistente (400; aprovado na revisão) | As fontes citam uma versão de regra ou de documento que não existe. |
+| Pasta fora de repositório Git (CLI; aprovado na revisão) | Esta pasta não é um repositório Git. Abra o Claude Code na pasta do repositório da tarefa. |
+| Commit do CLAUDE.md desconhecido (CLI; aprovado na revisão) | Não encontrei o commit do CLAUDE.md deste repositório. Rode /issue-pilot:doc para ver como resolver. |
 
 ## Decisões registradas
 
 - Q3: `/issue-pilot:spec` aceita `ready`, `spec_review` e `escalated`.
-- Q6: a validação de conflito da spec roda no servidor (Claude API, ADR-0007) dentro de `save_spec`; o `rule-guardian` do plugin chama `check_rule_conflict` antes, para a IA corrigir sem desperdiçar uma versão.
+- Q6: a validação de conflito da spec roda no servidor (Claude API, ADR-0007) dentro de `save_spec`; antes dele, a spec é conferida com `check_rule_conflict`, para a IA corrigir sem desperdiçar uma versão. Quem confere na geração é o próprio `spec-writer` (P9); o `rule-guardian` é o agente que confere e explica um texto avulso (o feedback da 012).
 - Os arquivos de `.issue-pilot/specs/` entram no PR da tarefa.
 - `spec_generating` sem `save_spec` por 2 h volta ao estado anterior (feature 009).
 - Varredura de segredos no contexto servido pela API (`get_issue_context`, `search_knowledge`) e antes de qualquer chamada de IA no servidor.
@@ -156,17 +172,38 @@ Funcionalidade: Spec e checkpoint 1
   - **Contexto:** `projectProfile` = convenções do projeto + parte técnica efetiva do repositório; `pendingDelta` = tarefas que não estão `done`; todo texto do tenant passa pela varredura de segredos na API (`redactSecrets` foi para `packages/domain`), e o do tracker já vem redigido do worker; credencial revogada e integração desconectada também respondem 503.
   - **Ferramentas MCP:** as cinco são de pipeline (`get_issue_context` e `check_rule_conflict` estavam registradas como leitura na 007, mas as rotas exigem `pipeline.execute`). Além de `approve_checkpoint`, entrou `restore_spec` (aprovada com o plano). O `save_spec` confere `GET /spec` quando a resposta não chega e trata como sucesso se o servidor salvou aquela versão.
   - **Aceite:** os cenários que começam "com a v1/v2" geram as versões pelo fluxo real (não há spec gravada por SQL em RF-017). Os cenários de RF-014 que aprovavam o plano pela rota genérica passaram a usar `POST /issues/{issueKey}/approvals`, com uma spec gravada no banco (`World.seedSpec`), e o que salva a spec usa `POST .../spec/versions`.
-  - **Textos de apoio fora da tabela, não aprovados** (a confirmar ou ajustar):
-    - conteúdo da spec (400): "O critério {AC-n} aparece mais de uma vez.", "A tarefa {T-n} aparece mais de uma vez.", "A tarefa nova {T-n} precisa de descrição e de ao menos um critério de aceite.", "A tarefa {T-n} não existe nesta spec.", "A tarefa {T-n} já foi invalidada.", "As fontes citam uma versão de regra ou de documento que não existe.";
-    - MCP server: "Esta pasta não é um repositório Git. Abra o Claude Code na pasta do repositório da tarefa." e "Não encontrei o commit do CLAUDE.md deste repositório. Rode /issue-pilot:doc para ver como resolver.".
   - **Limites conhecidos:**
-    - duas sessões gerando ao mesmo tempo: a segunda vê o texto de estado errado (a tarefa já está em `spec_generating`);
+    - duas sessões gerando ao mesmo tempo: as duas seguem (a segunda retoma a geração), e a que salva depois recebe "Existe uma versão mais nova da spec (v{n}). Gere a spec de novo a partir dela." ou o texto de estado errado;
+    - retomar não reinicia o prazo de 2 h de `spec_generating`: ele conta da primeira entrada no estado;
     - a spec com segredo é redigida só para a IA; o texto salvo é o do dev;
     - o formato real dos comentários do Jira e o tempo do veredito só são conferidos no roteiro manual;
     - o `spec-writer` e o `rule-guardian` são arquivos de instrução: os testes conferem a estrutura deles e as ferramentas, não o texto que o modelo escreve.
+
+- Revisão independente (2026-12-11; Luigi pediu a correção dos bloqueios e das ressalvas e aprovou os textos de apoio):
+  - **Retomar a geração:** com a tarefa em `spec_generating` (geração anterior interrompida: o `spec-writer` desistiu num conflito, a sessão caiu), o `/issue-pilot:spec` não chama `transition_issue` e retoma a geração (cenário "Retomar a geração interrompida"). A máquina de estados não muda: `spec_generating → spec_generating` continua recusada na rota de transições. O `get_issue_context` avisa o agente quando a tarefa já está em `spec_generating`.
+  - **Texto julgado no `save_spec`:** o `spec.md` seguido dos critérios de aceite e das tarefas novas do plano (`specConflictText`, em `packages/contracts`): o `plan.json` é o que a implementação segue e também passa pelo veredito. A ferramenta `check_rule_conflict` aceita os critérios e as tarefas e monta o mesmo texto, para a pré-checagem e o `save_spec` custarem uma chamada.
+  - **Testes esperados obrigatórios:** a tarefa nova (`add`) precisa de descrição, de ao menos um critério e dos testes esperados (cenário "Conteúdo mínimo da spec").
+  - **Conflito no `save_spec`:** o 422 chega ao agente dentro do bloco de dados, como na pré-checagem (a explicação é escrita pelo modelo a partir de conteúdo do tenant). `RuleConflict.ruleVersion` passou a obrigatório no contrato.
+  - **Contexto buscado uma vez:** o MCP server guarda o contexto da tarefa por 1 minuto; o `transition_issue` atualiza o estado guardado e o `save_spec` o descarta. O comando e o `spec-writer` chamam `get_issue_context` em sequência e só o primeiro vai ao servidor.
+  - **Repositório conferido de novo** na transação que grava a versão (podia ser desvinculado durante a espera pelo veredito).
+
+- Segunda revisão independente (2026-12-11; Luigi pediu a correção dos bloqueios e das ressalvas):
+  - **Aprovar depois de "versão desatualizada":** o `/issue-pilot:approve` oferece trazer a versão mais nova para os arquivos locais (`restore_spec`, só com o sim do dev) e não aprova; o dev revisa e roda o `approve` de novo. Antes, o comando proibia restaurar nesse caso, e cada `approve` mandava a versão antiga do `plan.json` local e recebia o mesmo 409.
+  - **Segredos nos comentários:** o worker redige o comentário inteiro e só depois o corta em 20 000 caracteres (um segredo que atravessava o corte perdia o fim e passava pela varredura).
+  - **Retomada no contexto:** com a tarefa em `spec_generating`, o `get_issue_context` diz ao agente que não chame `transition_issue` e que salve a spec (a geração anterior é retomada). O aviso é para o agente, não para o dev.
+  - **Códigos sem zero à esquerda:** `AC-n` e `T-n` com `n` a partir de 1 e sem zero à esquerda (`T-01` passava como código novo ao lado de `T-1`).
+  - **Limite por usuário da validação de conflito** (429, texto "Limite de validações" da tabela; 20 por minuto, pré-checagem e `save_spec` juntos): cada texto novo é uma chamada paga à Claude API.
+  - **Job que ninguém espera:** estourado o prazo da API, o job do conflito que ainda não começou sai da fila (o do contexto também), e o worker descarta, sem chamar a IA, o que pegar depois do prazo (ADR-0014).
+  - **`save_spec` sem resposta:** a ferramenta também confere a versão salva quando a nova tentativa recebe 409 de versão base ou de estado (a primeira tinha salvo), e descarta o contexto guardado em qualquer recusa que não seja conflito com regra.
+  - Menores: o repositório fica travado em `share` na transação que grava a versão; a linha do status no `approve` fora de `spec_review` e o nome do repositório no contexto vão em bloco de dados; comentário do Jira com data inválida não derruba o contexto; o cache do veredito usa conexão própria no worker; o BOM do UTF-8 no `plan.json` local não conta como diferença.
+
+- Terceira revisão independente (2026-12-11; Luigi pediu a correção do bloqueio):
+  - **Aviso "alterada no Jira depois da spec" sem edição:** o `updated` do Jira muda também na troca de status e de labels (a nossa sincronização, logo depois do `save_spec`) e a cada comentário, e a entrada da 010 gravava esse valor em `external_updated_at` a cada passagem, inclusive no `/issue-pilot:list`. Resultado: o `status` avisava que a tarefa tinha sido alterada sem ninguém ter editado nada. Agora a entrada guarda o hash do conteúdo que a spec lê da tarefa (título, descrição, tipo e prioridade; `issues.external_content_sha256`) e só move `external_updated_at` quando ele muda. Responsável, status, labels e comentários não contam como edição. Tarefa sem hash gravado (anterior à correção) usa a data do tracker uma vez, como antes, e passa a ter o hash. O fake do Jira passou a mudar `updatedAt` na transição, nas labels e nos comentários, como o Jira.
 
 ## Perguntas em aberto
 
 <!-- O agente NÃO deve implementar nada que dependa de um item desta lista. -->
 
-- [ ] **P9 — Papel do `rule-guardian` no `/issue-pilot:spec` (levantada na execução, 2026-12-11).** A Q6 diz que o `rule-guardian` chama `check_rule_conflict` antes do `save_spec`. No Claude Code, um subagente não inicia outro subagente, e o texto da spec está com o `spec-writer`. Como ficou: o `spec-writer` chama `check_rule_conflict` ele mesmo e depois o `save_spec` com o mesmo texto; o `rule-guardian` existe como agente separado, que só confere e explica (para o feedback da 012). Alternativa fiel à letra: o comando orquestra `spec-writer` (devolve o rascunho) → `rule-guardian` → `save_spec`; o texto inteiro passa quatro vezes pelo modelo do dev e pode sair diferente entre a conferência e o salvamento (aí o cache do veredito não serve e o servidor paga duas chamadas). Recomendação do agente: manter como ficou e ajustar a redação da Q6. O veredito continua sendo do servidor nos dois desenhos.
+- [ ] **P10 — Comentários restritos do Jira no contexto (levantada na segunda revisão, 2026-12-11).** O `get_issue_context` traz os 50 comentários mais recentes lidos com a conta da integração, inclusive os restritos a um papel ou grupo do Jira (`visibility`), que o dev pode não enxergar no Jira. Opções: (a) deixar como está (o dev já tem `pipeline.execute` no projeto; o comentário vira contexto da IA dele); (b) pular os comentários com `visibility`; (c) trazê-los marcados como restritos. Recomendação do agente: (b), por ser o mais conservador. Nada foi mudado.
+
+- [x] **P9 — Papel do `rule-guardian` no `/issue-pilot:spec` (levantada na execução, 2026-12-11).** A Q6 diz que o `rule-guardian` chama `check_rule_conflict` antes do `save_spec`. No Claude Code, um subagente não inicia outro subagente, e o texto da spec está com o `spec-writer`. Como ficou: o `spec-writer` chama `check_rule_conflict` ele mesmo e depois o `save_spec` com o mesmo texto; o `rule-guardian` existe como agente separado, que só confere e explica (para o feedback da 012). Alternativa fiel à letra: o comando orquestra `spec-writer` (devolve o rascunho) → `rule-guardian` → `save_spec`; o texto inteiro passa quatro vezes pelo modelo do dev e pode sair diferente entre a conferência e o salvamento (aí o cache do veredito não serve e o servidor paga duas chamadas). Recomendação do agente: manter como ficou e ajustar a redação da Q6. O veredito continua sendo do servidor nos dois desenhos. **Fechada em 2026-12-11** (Luigi, ao pedir a correção dos bloqueios da revisão independente): fica como está implementado, e a Q6 foi reescrita.

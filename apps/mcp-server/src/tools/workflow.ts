@@ -42,6 +42,7 @@ export function registerWorkflowTools(server: McpServer, deps: ToolDeps): void {
             agent,
             body: { to, ...(reason ? { reason } : {}) },
           });
+          deps.contexts.updateState(issue);
           return text(MESSAGES.transitioned(issue.key, issue.state));
         } catch (error) {
           // 403 da transição (é de outro ator) não é falta de permissão na pipeline: vale o texto da API.

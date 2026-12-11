@@ -179,6 +179,11 @@ describe("catálogo da spec: domínio = contrato (feature 011)", () => {
     expect(d.uncoveredCriterion("AC-2")).toBe(c.uncoveredCriterion("AC-2"));
     expect(d.unknownCriterion("T-1", "AC-9")).toBe(c.unknownCriterion("T-1", "AC-9"));
     expect(d.taskCodeReused("T-3")).toBe(c.taskCodeReused("T-3"));
+    expect(d.duplicateCriterion("AC-1")).toBe(c.duplicateCriterion("AC-1"));
+    expect(d.duplicateTask("T-1")).toBe(c.duplicateTask("T-1"));
+    expect(d.addIncomplete("T-2")).toBe(c.addIncomplete("T-2"));
+    expect(d.unknownTask("T-7")).toBe(c.unknownTask("T-7"));
+    expect(d.alreadyInvalidated("T-3")).toBe(c.alreadyInvalidated("T-3"));
     expect(domain.SPEC_WRONG_STATE_MESSAGE).toBe(c.wrongState);
   });
 

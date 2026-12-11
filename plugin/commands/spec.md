@@ -12,12 +12,12 @@ Siga os passos na ordem. Em qualquer erro de ferramenta, mostre ao dev o texto d
 2. Chame a ferramenta `get_issue_context` com `issueKey` igual à chave.
    - É aqui que o servidor confere as pendências da configuração: se houver pendência bloqueante, a ferramenta devolve o erro e o comando para.
    - Guarde o estado da tarefa ("Estado: …") e a versão base ("Versão base para o save_spec: N").
-3. Chame a ferramenta `transition_issue` com `issueKey` e `to: "spec_generating"`.
+3. Se o estado for `spec_generating`, uma geração anterior desta tarefa não terminou (o agente parou num conflito ou a sessão caiu): não chame `transition_issue` e siga para o passo 4, que retoma a geração. Em qualquer outro estado, chame a ferramenta `transition_issue` com `issueKey` e `to: "spec_generating"`.
    - Se o servidor recusar (a spec só é gerada em `ready`, `spec_review` ou `escalated`), mostre o texto e pare. Não tente outro estado.
 4. Delegue a escrita ao subagente `spec-writer` (do plugin `issue-pilot`), passando só a chave da tarefa e a versão base. Não repasse o conteúdo da tarefa: o agente busca o contexto de novo.
 5. Quando o agente terminar, mostre ao dev a última mensagem dele, exatamente como veio:
    - se a spec foi salva, é o texto "Spec vN pronta para revisão. …";
-   - se ele parou num conflito com regra da empresa que não conseguiu resolver, é a recusa do servidor, citando a regra e a versão. Nesse caso diga ao dev que a tarefa continua em `spec_generating` e que ele pode rodar `/issue-pilot:spec` de novo.
+   - se ele parou num conflito com regra da empresa que não conseguiu resolver, é a recusa do servidor, citando a regra e a versão. Nesse caso diga ao dev que a tarefa continua em `spec_generating` e que ele pode rodar `/issue-pilot:spec` de novo, que retoma a geração.
 
 Regras:
 

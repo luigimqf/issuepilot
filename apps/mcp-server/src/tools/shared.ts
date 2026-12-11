@@ -2,6 +2,7 @@
 import { agentNameSchema } from "@issue-pilot/contracts";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { ApiClient } from "../api-client.js";
+import type { IssueContextCache } from "../context-cache.js";
 import type { LocalEnvironment } from "../local-checks.js";
 import { errorText, type ToolKind } from "../messages.js";
 import type { Session } from "../session.js";
@@ -21,6 +22,8 @@ export interface ToolDeps {
   local: LocalEnvironment;
   /** Arquivos da spec no repositório local (`.issue-pilot/specs/`) e o último commit de um arquivo. */
   specFiles: SpecFileStore;
+  /** Contexto da tarefa lido há pouco (`get_issue_context`), para o comando e o `spec-writer` lerem uma vez. */
+  contexts: IssueContextCache;
 }
 
 export const text = (value: string, isError = false): CallToolResult => ({

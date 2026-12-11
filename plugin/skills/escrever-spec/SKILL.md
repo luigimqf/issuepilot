@@ -45,7 +45,7 @@ O modelo completo está em `templates/spec.md.template`, na pasta do plugin.
 
 - Tarefas pequenas, na ordem de execução. Cada uma com: o que fazer, os critérios que cobre e os testes esperados.
 - Todo critério é coberto por ao menos uma tarefa. O servidor confere.
-- No `save_spec`, cada tarefa nova vai com `action: "add"`.
+- No `save_spec`, cada tarefa nova vai com `action: "add"`, a descrição, os critérios (`coversAcceptanceCriteria`) e os testes esperados (`expectedTests`). O servidor recusa a tarefa nova sem algum deles.
 
 ## Nova versão sobre uma spec que já existe (delta)
 
@@ -57,6 +57,6 @@ O modelo completo está em `templates/spec.md.template`, na pasta do plugin.
 
 ## Antes de salvar
 
-- Confira com `check_rule_conflict` e corrija o que o servidor apontar.
-- Envie ao `save_spec` exatamente o texto conferido.
+- Confira com `check_rule_conflict`, enviando a spec, os critérios e as mudanças do plano, e corrija o que o servidor apontar. As tarefas do plano também passam pelo veredito.
+- Envie ao `save_spec` exatamente o que foi conferido.
 - Não grave os arquivos: quem grava `.issue-pilot/specs/<chave>/spec.md` e `plan.json` é o `save_spec`.

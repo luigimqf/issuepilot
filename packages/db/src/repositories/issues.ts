@@ -37,6 +37,7 @@ export type IssueInsert = Pick<
       | "dorResult"
       | "dorMissingFields"
       | "externalUpdatedAt"
+      | "externalContentSha256"
     >
   > & { externalSyncStatus?: ExternalSyncStatusValue };
 
@@ -247,6 +248,7 @@ export type IssueMirrorPatch = Partial<
     | "assigneeUserId"
     | "externalUrl"
     | "externalUpdatedAt"
+    | "externalContentSha256"
     | "dorResult"
     | "dorMissingFields"
   >

@@ -1,6 +1,12 @@
 // Feature 011 (RF-017): salvar versão da spec (`save_spec`) e aprovar o plano (checkpoint 1).
 // A validação de conflito roda no worker (ADR-0014): aqui a fila é simulada e o teste diz o veredito.
-import { issueSchema, SPEC_MESSAGES, specSchema, specVersionSchema } from "@issue-pilot/contracts";
+import {
+  issueSchema,
+  SPEC_MESSAGES,
+  specConflictText,
+  specSchema,
+  specVersionSchema,
+} from "@issue-pilot/contracts";
 import { specContentSha256 } from "@issue-pilot/contracts/spec-hash";
 import type { RuleConflictJobData } from "@issue-pilot/domain";
 import { uuidv7 } from "uuidv7";
@@ -100,16 +106,74 @@ describe("POST /issues/{issueKey}/spec/versions", () => {
       externalSyncStatus: "pending",
     });
     expect(t.workflowQueue.syncFor(issue.id)).toHaveLength(1);
-    // O veredito foi pedido para o texto da spec, no repositório informado.
+    // O veredito foi pedido para a spec com os critérios e as tarefas novas, no repositório informado.
     expect(t.workflowQueue.conflictChecks).toEqual([
       {
         tenantId: f.tenant.id,
         issueId: issue.id,
         repositoryId: f.repositoryId,
         subject: "spec",
-        text: contentMd(),
+        text: specConflictText({
+          contentMd: contentMd(),
+          acceptanceCriteria: versionBody(f).acceptanceCriteria,
+          planTasks: [task("T-1", ["AC-1"]), task("T-2", ["AC-2"])],
+        }),
       },
     ]);
+  });
+
+  it("o veredito também julga as tarefas novas do plano: tarefa que fere regra e não está no spec.md é recusada", async () => {
+    const f = await healthyTenant(t);
+    const issue = await generating(t, f);
+    const sentence = "Gravar o CPF do cliente no log de auditoria.";
+    // O "worker" aponta conflito quando a frase aparece no texto julgado.
+    t.workflowQueue.conflictResult = (job) =>
+      job.text.includes(sentence)
+        ? { status: "ok", conflicts: [conflictOf(f)] }
+        : { status: "ok", conflicts: [] };
+    const body = versionBody(f, {
+      planTasks: [task("T-1", ["AC-1"]), task("T-2", ["AC-2"], sentence)],
+    });
+    expect(body.contentMd).not.toContain(sentence);
+    const res = await save(t, f, issue.externalKey, body);
+    expect(res.status).toBe(422);
+    expect(res.body.code).toBe("RULE_CONFLICT");
+    expect(t.workflowQueue.conflictChecks[0]!.text).toContain(`- T-2 (AC-2): ${sentence}`);
+    expect((await getSpec(f, issue.externalKey)).status).toBe(404);
+  });
+
+  it("400 para tarefa nova sem testes esperados, com o texto aprovado", async () => {
+    const f = await healthyTenant(t);
+    const issue = await generating(t, f);
+    const { expectedTests: _tests, ...withoutTests } = task("T-2", ["AC-2"]);
+    const res = await save(
+      t,
+      f,
+      issue.externalKey,
+      // T-1 cobre os dois critérios: a única recusa é a da tarefa sem testes.
+      versionBody(f, { planTasks: [task("T-1", ["AC-1", "AC-2"]), withoutTests] }),
+    );
+    expect(res.status).toBe(400);
+    expect(res.body.message).toBe(
+      "A tarefa nova T-2 precisa de descrição, de ao menos um critério de aceite e dos testes esperados.",
+    );
+    expect(t.workflowQueue.conflictChecks).toEqual([]);
+  });
+
+  it("repositório desvinculado enquanto a API espera o veredito: 404 e nada é gravado", async () => {
+    const f = await healthyTenant(t);
+    const issue = await generating(t, f);
+    t.workflowQueue.onConflictCheck = async () => {
+      await ok(
+        call(t.baseUrl, "DELETE", `/repositories/${f.repositoryId}`, { token: f.admin }),
+        204,
+      );
+    };
+    const res = await save(t, f, issue.externalKey, versionBody(f));
+    expect(res.status).toBe(404);
+    expect((await findIssue(t.db, f.tenant.id, issue.id))!.state).toBe("spec_generating");
+    expect((await getSpec(f, issue.externalKey)).status).toBe(404);
+    expect(await eventsFor(f, "spec.version_created", issue.id)).toEqual([]);
   });
 
   it("o cliente não escolhe a chave, a versão nem as tarefas do plan.json", async () => {
@@ -280,6 +344,20 @@ describe("POST /issues/{issueKey}/spec/versions", () => {
       versionBody(f, { contentMd: "x".repeat(100_001) }),
     );
     expect(tooLong.status).toBe(400);
+    // Código com zero à esquerda: `T-01` seria outro texto para `T-1` e furaria "código nunca reaproveitado".
+    for (const overrides of [
+      { planTasks: [task("T-1", ["AC-1"]), task("T-01", ["AC-2"])] },
+      {
+        acceptanceCriteria: [
+          { code: "AC-1", text: "Gera o QR Code." },
+          { code: "AC-01", text: "Libera o pedido." },
+        ],
+      },
+      { planTasks: [task("T-1", ["AC-1"]), task("T-2", ["AC-02"])] },
+    ]) {
+      const res = await save(t, f, issue.externalKey, versionBody(f, overrides));
+      expect(res.status, JSON.stringify(overrides)).toBe(400);
+    }
     // Nada foi gravado nem julgado, e a tarefa continua gerando.
     expect(t.workflowQueue.conflictChecks).toEqual([]);
     expect((await findIssue(t.db, f.tenant.id, issue.id))!.state).toBe("spec_generating");

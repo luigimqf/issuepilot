@@ -277,7 +277,7 @@ export class JiraIssueTracker implements IssueTrackerProvider {
         id: comment.id!,
         author: comment.author?.displayName ?? "",
         body: adfToText(comment.body),
-        createdAt: new Date(comment.created ?? 0),
+        createdAt: commentDate(comment.created),
       }));
   }
 
@@ -354,4 +354,13 @@ export class JiraIssueTrackerFactory implements IssueTrackerProviderFactory {
   create(connection: IssueTrackerConnection): IssueTrackerProvider {
     return new JiraIssueTracker(connection, this.options);
   }
+}
+
+/**
+ * Data de um comentário do Jira. Ausente ou fora do formato vira a época (1970): uma data inválida derrubaria
+ * quem a serializa (`toISOString`), e o comentário em si continua útil.
+ */
+function commentDate(value: string | undefined): Date {
+  const date = new Date(value ?? 0);
+  return Number.isNaN(date.getTime()) ? new Date(0) : date;
 }

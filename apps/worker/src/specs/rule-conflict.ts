@@ -5,6 +5,7 @@
 import type { SpecConflictJudge } from "@issue-pilot/ai";
 import type { DbClient } from "@issue-pilot/db";
 import {
+  isRuleConflictJobExpired,
   RULE_CONFLICT_SUBJECTS,
   type RuleConflictJobData,
   type RuleConflictJobResult,
@@ -18,6 +19,8 @@ export interface RuleConflictJobDeps {
   cache?: RuleConflictCache;
   cacheTtlSeconds?: number;
   onCacheError?: (error: unknown) => void;
+  /** Relógio (os testes o trocam). */
+  now?: () => number;
 }
 
 function isJobData(data: unknown): data is RuleConflictJobData {
@@ -28,7 +31,9 @@ function isJobData(data: unknown): data is RuleConflictJobData {
     isUuid(data.repositoryId) &&
     (RULE_CONFLICT_SUBJECTS as readonly unknown[]).includes(data.subject) &&
     typeof data.text === "string" &&
-    data.text !== ""
+    data.text !== "" &&
+    (data.expiresAt === undefined ||
+      (typeof data.expiresAt === "number" && Number.isFinite(data.expiresAt)))
   );
 }
 
@@ -37,5 +42,7 @@ export async function processRuleConflict(
   data: RuleConflictJobData,
 ): Promise<RuleConflictJobResult> {
   if (!isJobData(data)) return { status: "unavailable" };
+  // Ninguém espera mais (a API desistiu, ou o worker ficou parado e a fila acumulou): sem chamada paga.
+  if (isRuleConflictJobExpired(data, (deps.now ?? Date.now)())) return { status: "unavailable" };
   return checkRuleConflict(deps, data);
 }

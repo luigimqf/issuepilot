@@ -138,6 +138,13 @@ describe("manifesto e configuração do plugin", () => {
     expect(body).toMatch(/exatamente como veio/);
     // Restaurar descarta edições locais: nunca sem o dev pedir.
     expect(body).toMatch(/só .*se o dev/i);
+    // Versão desatualizada: os arquivos locais são da versão antiga e o `approve_checkpoint` aprova a versão
+    // do `plan.json` local; sem trazer a versão nova, cada `approve` recebe o mesmo 409.
+    const stale = body.split("\n").find((line) => line.includes("versão mais nova"));
+    expect(stale).toBeDefined();
+    expect(stale).toContain("restore_spec");
+    expect(stale).toMatch(/só se o dev/);
+    expect(stale).toMatch(/não aprove/);
   });
 
   it("agents/spec-writer.md: lê, busca, confere e salva pelas ferramentas; sem shell e sem escrever arquivo", () => {
@@ -219,7 +226,7 @@ describe("manifesto e configuração do plugin", () => {
       "coversAcceptanceCriteria",
       "status",
     ]);
-    expect(taskSchema.properties.code!.pattern).toBe("^T-[0-9]+$");
+    expect(taskSchema.properties.code!.pattern).toBe("^T-[1-9][0-9]*$");
     expect(taskSchema.properties.status!.enum).toEqual(["pending", "done", "invalidated"]);
   });
 

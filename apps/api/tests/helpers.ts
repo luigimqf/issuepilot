@@ -255,6 +255,7 @@ export async function createTestApp(
               deviceFlowPerIpPerMinute: 100_000,
               deviceApprovalPerUserPerMinute: 100_000,
               knowledgeSearchPerUserPerMinute: 100_000,
+              ruleConflictPerUserPerMinute: 100_000,
               keyPrefix: `test-${uuidv7()}:`,
             },
           };

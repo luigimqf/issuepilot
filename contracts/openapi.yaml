@@ -1450,7 +1450,9 @@ paths:
         (regras `info` não entram). O julgamento roda no worker (ADR-0014): a API enfileira e espera; fila fora,
         Claude API indisponível ou prazo estourado → 503 ("Não foi possível validar a spec contra as regras
         agora. Tente de novo em instantes."), e a chamada pode ser repetida. O veredito do mesmo texto com as
-        mesmas versões de regra é reaproveitado por 30 minutos.
+        mesmas versões de regra é reaproveitado por 30 minutos. Limite por usuário
+        (`RULE_CONFLICT_RATE_LIMIT_PER_USER_PER_MINUTE`, 20 por minuto, contado junto com o `saveSpecVersion`) →
+        429 ("Muitas validações contra as regras em pouco tempo. Tente de novo em instantes.").
         Feature 011: só regras; `scopeChange.detected` sai sempre `false`. A feature 012 acrescenta os trechos da
         base de conhecimento, os critérios de aceite e a detecção de mudança de escopo.
       operationId: checkRuleConflict
@@ -1474,6 +1476,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
 
   # ───────────── knowledge ─────────────
@@ -1957,10 +1960,12 @@ paths:
         que não aparece em `planTasks` é mantida; tarefa mantida que cita um AC removido também é recusada. As
         versões de regra e de documento de `sources` precisam existir no tenant. Com mais de um problema, a
         mensagem traz todos os textos. Estas recusas vêm antes da validação de conflito (nenhuma chamada de IA).
-        Depois, a validação de conflito do servidor (a mesma de `checkRuleConflict`, ADR-0014): regra `blocker`
+        Depois, a validação de conflito do servidor (a mesma de `checkRuleConflict`, ADR-0014), sobre o `contentMd`
+        seguido dos critérios de aceite e das tarefas novas (`add`) do plano: regra `blocker`
         ferida → 422 RULE_CONFLICT com `conflicts` e a mensagem "A spec fere a regra "{título}" (v{n}):
         {explicação}" (uma linha por regra) seguida de "Corrija a parte em conflito e salve de novo."; regra
-        `warning` não impede (fica no evento). Validação indisponível → 503, e nada é gravado.
+        `warning` não impede (fica no evento). Validação indisponível → 503, e nada é gravado. A validação conta no
+        mesmo limite por usuário de `checkRuleConflict` (429), depois das recusas de conteúdo.
         Na mesma transação: a versão imutável (`contentSha256` calculado pelo servidor; em `planJson`, as
         chaves `issueKey`, `specVersion` e `tasks` são sempre as do servidor: a chave da tarefa, o número da
         versão e o plano resultante, com o status de cada tarefa), as tarefas do plano, o evento `spec.version_created` e a transição
@@ -1988,6 +1993,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/RuleConflict" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /issues/{issueKey}/spec/versions/{version}:
     get:
@@ -2016,7 +2022,7 @@ paths:
       x-feature: 013-implementacao-gates
       parameters:
         - $ref: "#/components/parameters/IssueKey"
-        - { name: code, in: path, required: true, schema: { type: string, pattern: "^T-[0-9]+$" } }
+        - { name: code, in: path, required: true, schema: { type: string, pattern: "^T-[1-9][0-9]*$" } }
       requestBody:
         required: true
         content:
@@ -3000,7 +3006,7 @@ components:
             explanation: { type: [string, "null"] }
     RuleConflict:
       type: object
-      required: [ruleVersionId, ruleTitle, severity, explanation]
+      required: [ruleVersionId, ruleTitle, ruleVersion, severity, explanation]
       properties:
         ruleVersionId: { type: string, format: uuid }
         ruleTitle: { type: string }
@@ -3126,7 +3132,7 @@ components:
         dorMissingFields: { type: array, items: { type: string }, description: "rótulos dos campos obrigatórios do template que faltam na descrição" }
         externalUrl: { type: string, format: uri }
         externalSyncStatus: { type: string, enum: [synced, pending, failed] }
-        externallyUpdatedSinceSpec: { type: boolean, description: "tarefa editada no Jira depois da versão atual da spec (`external_updated_at` posterior à criação da versão); false sem spec" }
+        externallyUpdatedSinceSpec: { type: boolean, description: "conteúdo da tarefa (título, descrição, tipo ou prioridade) editado no Jira depois da versão atual da spec (`external_updated_at` posterior à criação da versão); troca de status, labels, responsável e comentários não contam; false sem spec" }
         gateIteration: { type: integer }
         branchName: { type: [string, "null"] }
     DorResult:
@@ -3242,7 +3248,7 @@ components:
             type: object
             required: [code, text]
             properties:
-              code: { type: string, pattern: "^AC-[0-9]+$" }
+              code: { type: string, pattern: "^AC-[1-9][0-9]*$" }
               text: { type: string }
         sources:
           type: object
@@ -3270,7 +3276,7 @@ components:
             type: object
             required: [code, text]
             properties:
-              code: { type: string, pattern: "^AC-[0-9]+$" }
+              code: { type: string, pattern: "^AC-[1-9][0-9]*$" }
               text: { type: string, minLength: 1, maxLength: 2000 }
         sources:
           type: object
@@ -3282,24 +3288,25 @@ components:
         planTasks:
           type: array
           description: |
-            Tarefas novas e invalidações desta versão. `add` exige `description` e `coversAcceptanceCriteria`
-            (ao menos um AC); `invalidate` e `keep` só levam o código de uma tarefa que já existe.
+            Tarefas novas e invalidações desta versão. `add` exige `description`, `coversAcceptanceCriteria`
+            (ao menos um AC) e `expectedTests` ("A tarefa nova {T-n} precisa de descrição, de ao menos um critério de
+            aceite e dos testes esperados."); `invalidate` e `keep` só levam o código de uma tarefa que já existe.
           maxItems: 200
           items:
             type: object
             required: [code, action]
             properties:
-              code: { type: string, pattern: "^T-[0-9]+$" }
+              code: { type: string, pattern: "^T-[1-9][0-9]*$" }
               action: { type: string, enum: [add, invalidate, keep] }
               description: { type: string, minLength: 1, maxLength: 2000 }
-              coversAcceptanceCriteria: { type: array, maxItems: 100, items: { type: string, pattern: "^AC-[0-9]+$" } }
+              coversAcceptanceCriteria: { type: array, maxItems: 100, items: { type: string, pattern: "^AC-[1-9][0-9]*$" } }
               expectedTests: { type: string, maxLength: 2000 }
         feedbackId: { type: [string, "null"], format: uuid }
     PlanTask:
       type: object
       required: [code, description, coversAcceptanceCriteria, status, introducedInVersion]
       properties:
-        code: { type: string, pattern: "^T-[0-9]+$" }
+        code: { type: string, pattern: "^T-[1-9][0-9]*$" }
         description: { type: string }
         coversAcceptanceCriteria: { type: array, items: { type: string } }
         expectedTests: { type: [string, "null"] }

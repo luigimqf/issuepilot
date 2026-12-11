@@ -10,6 +10,8 @@ export class ApiRequestError extends Error {
     readonly code: string,
     readonly apiMessage: string,
     readonly retryAfterSeconds?: number,
+    /** O corpo do erro (ex. `conflicts` do 422 `RULE_CONFLICT`). Nunca vai para log. */
+    readonly body?: unknown,
   ) {
     // Sem dados da requisição: esta mensagem pode ir para o stderr.
     super(`A API respondeu ${status} (${code}).`);
@@ -78,6 +80,7 @@ export class ApiClient {
       error.success ? error.data.code : "INTERNAL_ERROR",
       error.success ? error.data.message : "",
       Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
+      parsed,
     );
   }
 }

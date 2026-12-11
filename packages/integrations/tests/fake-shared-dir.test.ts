@@ -73,6 +73,27 @@ describe("fake do Jira com pasta compartilhada", () => {
     ]);
   });
 
+  it("como o Jira, transição, labels e comentário mudam o updatedAt da tarefa (feature 011)", async () => {
+    const store = new FakeJiraSharedStore(dir, FAKE_JIRA_SITE.id, "acme1");
+    store.writeIssue(issue());
+    let clock = new Date("2026-12-11T10:00:00.000Z");
+    const worker = new FakeIntegrations({
+      ...CALLBACKS,
+      sharedDir: dir,
+      now: () => clock,
+    }).issueTracker.create({ siteId: FAKE_JIRA_SITE.id, accessToken: "fake-access:ok.acme1:1" });
+    const updatedAt = async () => (await worker.getIssue("PAG-42")).updatedAt.toISOString();
+
+    await worker.transition("PAG-42", "10001");
+    expect(await updatedAt()).toBe("2026-12-11T10:00:00.000Z");
+    clock = new Date("2026-12-11T10:01:00.000Z");
+    await worker.setLabels("PAG-42", ["issue-pilot", "ip:spec_review"]);
+    expect(await updatedAt()).toBe("2026-12-11T10:01:00.000Z");
+    clock = new Date("2026-12-11T10:02:00.000Z");
+    await worker.addComment("PAG-42", "Spec v1 pronta.");
+    expect(await updatedAt()).toBe("2026-12-11T10:02:00.000Z");
+  });
+
   it("o comentário gravado por um processo é lido pelo outro, mais recentes primeiro (feature 011)", async () => {
     const store = new FakeJiraSharedStore(dir, FAKE_JIRA_SITE.id, "acme1");
     store.writeIssue(issue());

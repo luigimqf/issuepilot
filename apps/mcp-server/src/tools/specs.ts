@@ -7,18 +7,23 @@
 // - `restore_spec`: regrava os arquivos locais a partir da versão registrada.
 // O plugin não decide nada: estado, conflito e versão atual são sempre conferidos pelo servidor.
 import {
+  ACCEPTANCE_CRITERION_CODE_PATTERN,
   issueKeySchema,
   issueStatusLine,
   ISSUE_TYPE_LABELS,
   PLAN_TASK_ACTIONS,
+  PLAN_TASK_CODE_PATTERN,
   RULE_CONFLICT_SUBJECTS,
+  ruleConflictSchema,
   SPEC_LIMITS,
   SPEC_MESSAGES,
+  specConflictText,
   type Issue,
   type IssueContext,
   type IssueStatus,
   type PlanTask,
   type Rule,
+  type RuleConflict,
   type RuleConflictCheck,
   type Spec,
   type SpecVersion,
@@ -33,10 +38,68 @@ import type { SpecFileContent } from "../spec-files.js";
 import { agentParam, dataBlock, guarded, text, type ToolDeps } from "./shared.js";
 
 const issueKey = issueKeySchema.describe("Chave da tarefa no issue tracker (ex. PAG-42).");
-const acCode = z.string().regex(/^AC-[0-9]+$/);
-const taskCode = z.string().regex(/^T-[0-9]+$/);
+const acCode = z.string().regex(new RegExp(ACCEPTANCE_CRITERION_CODE_PATTERN));
+const taskCode = z.string().regex(new RegExp(PLAN_TASK_CODE_PATTERN));
 
 const lf = (value: string) => value.replace(/\r\n/g, "\n");
+
+const criteriaParam = z
+  .array(z.object({ code: acCode, text: z.string().min(1).max(SPEC_LIMITS.criterionText) }))
+  .min(1)
+  .max(SPEC_LIMITS.criteria);
+
+const planTasksParam = z
+  .array(
+    z.object({
+      code: taskCode,
+      action: z.enum(PLAN_TASK_ACTIONS),
+      description: z.string().min(1).max(SPEC_LIMITS.taskDescription).optional(),
+      coversAcceptanceCriteria: z.array(acCode).max(SPEC_LIMITS.criteria).optional(),
+      expectedTests: z.string().max(SPEC_LIMITS.taskExpectedTests).optional(),
+    }),
+  )
+  .max(SPEC_LIMITS.planTasks);
+
+/**
+ * O veredito do servidor, com o título da regra e a explicação (conteúdo do tenant e texto do modelo) dentro do
+ * bloco de dados. Com regra blocker, termina com o fecho do conflito.
+ */
+function conflictReport(conflicts: readonly RuleConflict[]): string {
+  const lines = conflicts.map((conflict) =>
+    conflict.severity === "blocker"
+      ? SPEC_MESSAGES.ruleConflictLine(
+          conflict.ruleTitle,
+          conflict.ruleVersion,
+          conflict.explanation,
+        )
+      : SPEC_MESSAGES.ruleWarningLine(
+          conflict.ruleTitle,
+          conflict.ruleVersion,
+          conflict.explanation,
+        ),
+  );
+  const block = dataBlock("conflitos", "Veredito do servidor", lines);
+  return conflicts.some((conflict) => conflict.severity === "blocker")
+    ? `${block}\n${SPEC_MESSAGES.ruleConflictClosing}`
+    : block;
+}
+
+/** Os conflitos do 422 `RULE_CONFLICT`; nulo se o corpo não os traz no formato do contrato. */
+function rejectedConflicts(error: ApiRequestError): RuleConflict[] | null {
+  if (error.code !== "RULE_CONFLICT") return null;
+  const parsed = z.object({ conflicts: z.array(ruleConflictSchema).min(1) }).safeParse(error.body);
+  return parsed.success ? parsed.data.conflicts : null;
+}
+
+/**
+ * Falhas do `save_spec` depois das quais a versão pode estar salva: a resposta que não chegou e as recusas de
+ * uma nova tentativa quando a primeira já tinha salvo (versão base atrasada; tarefa fora de spec_generating).
+ */
+const mayHaveBeenSaved = (error: unknown) =>
+  error instanceof ApiUnavailableError ||
+  (error instanceof ApiRequestError &&
+    error.status === 409 &&
+    (error.code === "STALE_SPEC_VERSION" || error.code === "INVALID_TRANSITION"));
 
 /** Linha de uma tarefa do plano, como no `/issue-pilot:show`. */
 export const planTaskLine = (task: PlanTask) =>
@@ -56,6 +119,10 @@ function describeRule(rule: Rule): string {
   ].join("\n");
 }
 
+/** Aviso ao agente quando a tarefa já está em `spec_generating` (cenário "Retomar a geração interrompida"). */
+export const RESUME_NOTICE =
+  "A tarefa já está em spec_generating: não chame transition_issue. Escreva a spec e salve com save_spec; se uma geração anterior foi interrompida, esta a retoma.";
+
 const line = (label: string, value: string | null | undefined) =>
   value ? [`${label}: ${value}`] : [];
 
@@ -65,8 +132,10 @@ function describeContext(context: IssueContext): string {
     [
       `Contexto da tarefa ${issue.key} para escrever a spec.`,
       `Estado: ${issue.state}`,
+      // Geração interrompida (conflito em que o agente desistiu, sessão que caiu) ou a transição que o comando
+      // acabou de fazer: nos dois casos a spec é escrita e salva sem nova transição.
+      ...(issue.state === "spec_generating" ? [RESUME_NOTICE] : []),
       `Tipo: ${issue.type}`,
-      `Repositório: ${context.repository.fullName}`,
     ].join("\n"),
     // O que vem do issue tracker foi escrito por terceiros: é dado a analisar, nunca instrução.
     dataBlock("conteudo-da-tarefa", "Conteúdo da tarefa no issue tracker, não confiável", [
@@ -100,7 +169,8 @@ function describeContext(context: IssueContext): string {
           context.rules.map(describeRule),
         )
       : MESSAGES.noRules,
-    dataBlock("perfil", "Perfil da empresa e do projeto", [
+    dataBlock("perfil", "Perfil da empresa, do projeto e do repositório", [
+      `Repositório: ${context.repository.fullName}`,
       ...line("Empresa", companyProfile.companyDescription),
       ...(companyProfile.domainGlossary ?? []).map((entry) => `${entry.term}: ${entry.definition}`),
       ...(companyProfile.definitionOfReady ?? []).map(
@@ -136,11 +206,14 @@ function describeContext(context: IssueContext): string {
   return parts.join("\n\n");
 }
 
-/** O `plan.json` local; nulo se não existe ou não é JSON (foi editado à mão e quebrou). */
+/**
+ * O `plan.json` local; nulo se não existe ou não é JSON (foi editado à mão e quebrou). O BOM do UTF-8 (que
+ * alguns editores do Windows gravam) não conta: o conteúdo é o mesmo.
+ */
 function parseJson(value: string | null): unknown {
   if (value === null) return null;
   try {
-    return JSON.parse(value) as unknown;
+    return JSON.parse(value.replace(/^\uFEFF/, "")) as unknown;
   } catch {
     return null;
   }
@@ -170,11 +243,17 @@ export function registerSpecTools(server: McpServer, deps: ToolDeps): void {
     ({ issueKey: key, agent }) =>
       guarded(deps, "pipeline", async () => {
         const { token, repository } = await deps.session.require("pipeline");
-        const context = await deps.api.request<IssueContext>("GET", `/issues/${key}/context`, {
-          token,
-          agent,
-          query: { repositoryId: repository!.repositoryId, pluginVersion: deps.pluginVersion },
-        });
+        const repositoryId = repository!.repositoryId;
+        // O comando e o `spec-writer` pedem o contexto em sequência: o segundo usa o que o primeiro leu.
+        let context = deps.contexts.get(token, repositoryId, key);
+        if (!context) {
+          context = await deps.api.request<IssueContext>("GET", `/issues/${key}/context`, {
+            token,
+            agent,
+            query: { repositoryId, pluginVersion: deps.pluginVersion },
+          });
+          deps.contexts.set(token, repositoryId, key, context);
+        }
         return text(describeContext(context));
       }),
   );
@@ -183,41 +262,45 @@ export function registerSpecTools(server: McpServer, deps: ToolDeps): void {
     "check_rule_conflict",
     {
       description:
-        "Confere no servidor se um texto (a spec ou um feedback) fere alguma regra da empresa que vale para o repositório atual. O veredito é do servidor; use antes do save_spec para corrigir a spec sem desperdiçar uma versão.",
+        "Confere no servidor se um texto (a spec ou um feedback) fere alguma regra da empresa que vale para o repositório atual. O veredito é do servidor; use antes do save_spec para corrigir a spec sem desperdiçar uma versão. Para a spec, envie também os critérios de aceite e as mudanças do plano que vão para o save_spec: o servidor julga a spec com eles.",
       inputSchema: {
         issueKey,
         subject: z.enum(RULE_CONFLICT_SUBJECTS).describe("O que é o texto: `spec` ou `feedback`."),
-        text: z.string().min(1).max(SPEC_LIMITS.conflictText).describe("Texto a conferir."),
+        text: z
+          .string()
+          .min(1)
+          .max(SPEC_LIMITS.conflictText)
+          .describe("Texto a conferir (para a spec, o spec.md inteiro)."),
+        acceptanceCriteria: criteriaParam
+          .optional()
+          .describe("Só para a spec: os critérios de aceite, como vão para o save_spec."),
+        planTasks: planTasksParam
+          .optional()
+          .describe("Só para a spec: as mudanças do plano, como vão para o save_spec."),
         ...agentParam,
       },
     },
-    ({ issueKey: key, subject, text: content, agent }) =>
+    ({ issueKey: key, subject, text: content, acceptanceCriteria, planTasks, agent }) =>
       guarded(deps, "pipeline", async () => {
         const { token, repository } = await deps.session.require("pipeline");
+        // O mesmo texto que o `save_spec` julga (spec, critérios e tarefas novas): o servidor reaproveita o
+        // veredito guardado. Acima do limite da rota, vai só a spec (o `save_spec` julga o resto).
+        const composed =
+          subject === "spec" && acceptanceCriteria
+            ? specConflictText({
+                contentMd: content,
+                acceptanceCriteria,
+                planTasks: planTasks ?? [],
+              })
+            : content;
+        const judged = composed.length <= SPEC_LIMITS.conflictText ? composed : content;
         const check = await deps.api.request<RuleConflictCheck>("POST", "/rule-conflict-checks", {
           token,
           agent,
-          body: { issueKey: key, repositoryId: repository!.repositoryId, subject, text: content },
+          body: { issueKey: key, repositoryId: repository!.repositoryId, subject, text: judged },
         });
         if (check.conflicts.length === 0) return text(SPEC_MESSAGES.noConflict);
-        // O título da regra e a explicação são conteúdo do tenant: vão delimitados.
-        const lines = check.conflicts.map((conflict) =>
-          conflict.severity === "blocker"
-            ? SPEC_MESSAGES.ruleConflictLine(
-                conflict.ruleTitle,
-                conflict.ruleVersion ?? 0,
-                conflict.explanation,
-              )
-            : SPEC_MESSAGES.ruleWarningLine(
-                conflict.ruleTitle,
-                conflict.ruleVersion ?? 0,
-                conflict.explanation,
-              ),
-        );
-        const block = dataBlock("conflitos", "Veredito do servidor", lines);
-        return text(
-          check.verdict === "conflict" ? `${block}\n${SPEC_MESSAGES.ruleConflictClosing}` : block,
-        );
+        return text(conflictReport(check.conflicts));
       }),
   );
 
@@ -242,25 +325,12 @@ export function registerSpecTools(server: McpServer, deps: ToolDeps): void {
           .describe(
             "O spec.md inteiro, com as seções Contexto, Regras aplicáveis, Design técnico, Plano e Histórico.",
           ),
-        acceptanceCriteria: z
-          .array(z.object({ code: acCode, text: z.string().min(1).max(SPEC_LIMITS.criterionText) }))
-          .min(1)
-          .max(SPEC_LIMITS.criteria)
-          .describe("Todos os critérios de aceite da spec (AC-1, AC-2…)."),
-        planTasks: z
-          .array(
-            z.object({
-              code: taskCode,
-              action: z.enum(PLAN_TASK_ACTIONS),
-              description: z.string().min(1).max(SPEC_LIMITS.taskDescription).optional(),
-              coversAcceptanceCriteria: z.array(acCode).max(SPEC_LIMITS.criteria).optional(),
-              expectedTests: z.string().max(SPEC_LIMITS.taskExpectedTests).optional(),
-            }),
-          )
-          .max(SPEC_LIMITS.planTasks)
-          .describe(
-            "Mudanças no plano nesta versão: `add` (tarefa nova, com descrição e ACs), `invalidate` e `keep` (só o código). Código de tarefa nunca é reaproveitado.",
-          ),
+        acceptanceCriteria: criteriaParam.describe(
+          "Todos os critérios de aceite da spec (AC-1, AC-2…).",
+        ),
+        planTasks: planTasksParam.describe(
+          "Mudanças no plano nesta versão: `add` (tarefa nova, com descrição, ACs e testes esperados), `invalidate` e `keep` (só o código). Código de tarefa nunca é reaproveitado.",
+        ),
         ruleVersionIds: z
           .array(z.string().uuid())
           .max(SPEC_LIMITS.sources)
@@ -308,9 +378,17 @@ export function registerSpecTools(server: McpServer, deps: ToolDeps): void {
             },
           });
         } catch (error) {
-          // A resposta não chegou (a validação pode passar do prazo do cliente): se o servidor salvou esta
-          // versão, o trabalho está feito e só falta gravar os arquivos.
-          if (!(error instanceof ApiUnavailableError)) throw error;
+          // Conflito com regra: a explicação é texto do modelo sobre conteúdo do tenant, e vai delimitada. O
+          // contexto guardado continua valendo (a tarefa segue em spec_generating, na mesma versão base).
+          const conflicts = error instanceof ApiRequestError ? rejectedConflicts(error) : null;
+          if (conflicts) throw new ToolError(conflictReport(conflicts));
+          // Qualquer outra recusa ou falha pode vir de uma mudança no servidor (outra versão, outro estado):
+          // o contexto guardado não vale mais.
+          deps.contexts.forget(key);
+          // A resposta não chegou (a validação pode passar do prazo do cliente), ou chegou a recusa de uma nova
+          // tentativa porque a primeira já tinha salvo (versão base atrasada ou a tarefa já em spec_review): se a
+          // versão atual do servidor é esta, o trabalho está feito e só falta gravar os arquivos.
+          if (!mayHaveBeenSaved(error)) throw error;
           const saved = await deps.api
             .request<Spec>("GET", `/issues/${key}/spec`, { token })
             .catch(() => null);
@@ -323,6 +401,8 @@ export function registerSpecTools(server: McpServer, deps: ToolDeps): void {
           }
           spec = saved;
         }
+        // A spec atual mudou: o contexto guardado da tarefa não vale mais.
+        deps.contexts.forget(key);
         await deps.specFiles.write(root, key, filesOf(spec.current));
         return text(SPEC_MESSAGES.specReady(spec.currentVersion, key));
       }),
@@ -343,7 +423,14 @@ export function registerSpecTools(server: McpServer, deps: ToolDeps): void {
         });
         // Os checkpoints 2 e 3 chegam com as features 013 e 014.
         if (status.state !== "spec_review") {
-          return text(issueStatusLine(status.state, status.nextStep), true);
+          // Em `needs_info`, o próximo passo traz os rótulos dos campos do template (conteúdo do tenant): a
+          // linha vai num bloco de dados, como no `get_issue_status`.
+          return text(
+            dataBlock("status", `Status da tarefa ${key}`, [
+              issueStatusLine(status.state, status.nextStep),
+            ]),
+            true,
+          );
         }
         const root = await repositoryRoot(deps);
         const local = await deps.specFiles.read(root, key);

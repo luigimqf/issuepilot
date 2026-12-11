@@ -45,7 +45,16 @@ export interface RuleConflictJobData {
   subject: RuleConflictSubject;
   /** Texto julgado (a spec ou o feedback). Conteúdo do tenant: nunca vai para log. */
   text: string;
+  /**
+   * Até quando alguém espera o veredito (epoch em ms; a API põe o fim da espera). Passado o prazo, o worker
+   * descarta o job sem chamar a IA: a API já respondeu 503, e o dev repete o pedido.
+   */
+  expiresAt?: number;
 }
+
+/** O job do conflito chegou depois de a API desistir de esperar. */
+export const isRuleConflictJobExpired = (job: Pick<RuleConflictJobData, "expiresAt">, now: number) =>
+  job.expiresAt !== undefined && now > job.expiresAt;
 
 export interface RuleConflictFinding {
   ruleVersionId: string;

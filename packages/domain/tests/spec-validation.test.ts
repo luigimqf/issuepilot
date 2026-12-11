@@ -24,7 +24,13 @@ const draft = (overrides: Partial<SpecVersionDraft> = {}): SpecVersionDraft => (
       coversAcceptanceCriteria: ["AC-1"],
       expectedTests: "aceite AC-1",
     },
-    { code: "T-2", action: "add", description: "Liberação", coversAcceptanceCriteria: ["AC-2"] },
+    {
+      code: "T-2",
+      action: "add",
+      description: "Liberação",
+      coversAcceptanceCriteria: ["AC-2"],
+      expectedTests: "teste",
+    },
   ],
   ...overrides,
 });
@@ -63,7 +69,7 @@ describe("validateSpecVersion — primeira versão", () => {
             code: "T-2",
             description: "Liberação",
             coversAcceptanceCriteria: ["AC-2"],
-            expectedTests: null,
+            expectedTests: "teste",
             status: "pending",
           },
         ],
@@ -100,7 +106,13 @@ describe("validateSpecVersion — primeira versão", () => {
     const result = validateSpecVersion(
       draft({
         planTasks: [
-          { code: "T-1", action: "add", description: "x", coversAcceptanceCriteria: ["AC-1"] },
+          {
+            code: "T-1",
+            action: "add",
+            description: "x",
+            coversAcceptanceCriteria: ["AC-1"],
+            expectedTests: "teste",
+          },
         ],
       }),
       [],
@@ -118,8 +130,15 @@ describe("validateSpecVersion — primeira versão", () => {
             action: "add",
             description: "x",
             coversAcceptanceCriteria: ["AC-1", "AC-2"],
+            expectedTests: "teste",
           },
-          { code: "T-2", action: "add", description: "y", coversAcceptanceCriteria: ["AC-9"] },
+          {
+            code: "T-2",
+            action: "add",
+            description: "y",
+            coversAcceptanceCriteria: ["AC-9"],
+            expectedTests: "teste",
+          },
         ],
       }),
       [],
@@ -127,7 +146,7 @@ describe("validateSpecVersion — primeira versão", () => {
     expect(messages(result)).toEqual(["A tarefa T-2 cita um critério que não existe: AC-9."]);
   });
 
-  it("critério e tarefa repetidos; tarefa nova sem descrição ou sem critério", () => {
+  it("critério e tarefa repetidos; tarefa nova sem descrição, sem critério ou sem testes esperados", () => {
     const result = validateSpecVersion(
       draft({
         acceptanceCriteria: [
@@ -135,10 +154,41 @@ describe("validateSpecVersion — primeira versão", () => {
           { code: "AC-1", text: "b" },
         ],
         planTasks: [
-          { code: "T-1", action: "add", description: "x", coversAcceptanceCriteria: ["AC-1"] },
-          { code: "T-1", action: "add", description: "y", coversAcceptanceCriteria: ["AC-1"] },
-          { code: "T-2", action: "add", coversAcceptanceCriteria: ["AC-1"] },
-          { code: "T-3", action: "add", description: "z", coversAcceptanceCriteria: [] },
+          {
+            code: "T-1",
+            action: "add",
+            description: "x",
+            coversAcceptanceCriteria: ["AC-1"],
+            expectedTests: "teste",
+          },
+          {
+            code: "T-1",
+            action: "add",
+            description: "y",
+            coversAcceptanceCriteria: ["AC-1"],
+            expectedTests: "teste",
+          },
+          {
+            code: "T-2",
+            action: "add",
+            coversAcceptanceCriteria: ["AC-1"],
+            expectedTests: "teste",
+          },
+          {
+            code: "T-3",
+            action: "add",
+            description: "z",
+            coversAcceptanceCriteria: [],
+            expectedTests: "teste",
+          },
+          { code: "T-4", action: "add", description: "w", coversAcceptanceCriteria: ["AC-1"] },
+          {
+            code: "T-5",
+            action: "add",
+            description: "v",
+            coversAcceptanceCriteria: ["AC-1"],
+            expectedTests: "  ",
+          },
         ],
       }),
       [],
@@ -148,7 +198,12 @@ describe("validateSpecVersion — primeira versão", () => {
       M.duplicateTask("T-1"),
       M.addIncomplete("T-2"),
       M.addIncomplete("T-3"),
+      M.addIncomplete("T-4"),
+      M.addIncomplete("T-5"),
     ]);
+    expect(M.addIncomplete("T-4")).toBe(
+      "A tarefa nova T-4 precisa de descrição, de ao menos um critério de aceite e dos testes esperados.",
+    );
   });
 
   it("invalidar ou manter tarefa que não existe", () => {
@@ -160,6 +215,7 @@ describe("validateSpecVersion — primeira versão", () => {
             action: "add",
             description: "x",
             coversAcceptanceCriteria: ["AC-1", "AC-2"],
+            expectedTests: "teste",
           },
           { code: "T-7", action: "invalidate" },
           { code: "T-8", action: "keep" },
@@ -188,6 +244,7 @@ describe("validateSpecVersion — versão sobre versão (delta)", () => {
             action: "add",
             description: "Refazer",
             coversAcceptanceCriteria: ["AC-2"],
+            expectedTests: "teste",
           },
         ],
       }),
@@ -210,7 +267,13 @@ describe("validateSpecVersion — versão sobre versão (delta)", () => {
       const result = validateSpecVersion(
         draft({
           planTasks: [
-            { code, action: "add", description: "De novo", coversAcceptanceCriteria: ["AC-2"] },
+            {
+              code,
+              action: "add",
+              description: "De novo",
+              coversAcceptanceCriteria: ["AC-2"],
+              expectedTests: "teste",
+            },
           ],
         }),
         v1,
@@ -261,7 +324,13 @@ describe("validateSpecVersion — versão sobre versão (delta)", () => {
     const result = validateSpecVersion(
       draft({
         planTasks: [
-          { code: "T-10", action: "add", description: "x", coversAcceptanceCriteria: ["AC-1"] },
+          {
+            code: "T-10",
+            action: "add",
+            description: "x",
+            coversAcceptanceCriteria: ["AC-1"],
+            expectedTests: "teste",
+          },
         ],
       }),
       many,

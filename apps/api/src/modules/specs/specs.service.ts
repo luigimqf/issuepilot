@@ -6,6 +6,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import {
   SPEC_MESSAGES,
+  specConflictText,
   type ApprovalInput,
   type Issue,
   type RuleConflict,
@@ -30,14 +31,13 @@ import { uuidv7 } from "uuidv7";
 import { ApiError } from "../../common/errors/api-error.js";
 import type { EventActor } from "../../common/guards/actor.js";
 import type { UserAuth } from "../../common/guards/auth.types.js";
+import { RateLimiter } from "../../common/rate-limit/rate-limiter.js";
+import type { AppConfig } from "../../config.js";
 import type { WorkflowQueue } from "../../infra/queues.js";
-import { DB_CLIENT, WORKFLOW_QUEUE } from "../../infra/tokens.js";
+import { APP_CONFIG, DB_CLIENT, WORKFLOW_QUEUE } from "../../infra/tokens.js";
 import { findExecutableIssue, findVisibleIssue, presentIssue } from "../workflow/issue-access.js";
 import { toSpec, toSpecVersion } from "./mappers.js";
 import { findIssueRepository } from "./spec-context.service.js";
-
-/** As fontes citam uma versão que não existe no tenant (texto de apoio; a tabela da spec não cobre o caso). */
-const UNKNOWN_SOURCES = "As fontes citam uma versão de regra ou de documento que não existe.";
 
 const invalidTransition = (from: IssueRow["state"], to: IssueRow["state"]) =>
   ApiError.conflict(invalidTransitionMessage(from, to), "INVALID_TRANSITION");
@@ -55,6 +55,8 @@ export class SpecsService {
   constructor(
     @Inject(DB_CLIENT) private readonly db: DbClient,
     @Inject(WORKFLOW_QUEUE) private readonly queue: WorkflowQueue,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+    private readonly limiter: RateLimiter,
   ) {}
 
   /** GET /issues/{issueKey}/spec (getSpec). */
@@ -115,12 +117,22 @@ export class SpecsService {
         ...(await specsRepo.missingDocumentVersionIds(tx, input.sources.documentVersionIds)),
       ];
       if (missing.length > 0) {
-        throw ApiError.validation(UNKNOWN_SOURCES, [{ field: "sources", message: UNKNOWN_SOURCES }]);
+        throw ApiError.validation(SPEC_MESSAGES.unknownSources, [
+          { field: "sources", message: SPEC_MESSAGES.unknownSources },
+        ]);
       }
       return { issue: found, validation: checked };
     });
 
-    const conflicts = await this.judge(auth, issue, input.repositoryId, "spec", input.contentMd);
+    // O veredito cobre o `spec.md` e também os critérios e as tarefas novas, que vão para o `plan.json` (é ele
+    // que a implementação segue). A pré-checagem do MCP server monta o mesmo texto: o veredito guardado serve.
+    const conflicts = await this.judge(
+      auth,
+      issue,
+      input.repositoryId,
+      "spec",
+      specConflictText(input),
+    );
     const blockers = conflicts.filter((conflict) => conflict.severity === "blocker");
     if (blockers.length > 0) {
       throw new ApiError(
@@ -155,6 +167,10 @@ export class SpecsService {
       if (!locked || locked.state !== "spec_generating") {
         throw invalidTransition(locked?.state ?? issue.state, "spec_review");
       }
+      // O repositório pode ter sido desvinculado (ou mudado de projeto) durante a espera pelo veredito. A linha
+      // fica travada em `share` até o commit: um desvínculo concorrente espera, e a versão não aponta para um
+      // repositório apagado (`spec_versions.repository_id` não tem FK).
+      await findIssueRepository(tx, auth, locked, input.repositoryId, { lock: "share" });
       const decision = decideTransition({
         from: locked.state,
         to: "spec_review",
@@ -274,7 +290,11 @@ export class SpecsService {
     return approved;
   }
 
-  /** Pede o veredito ao worker e espera. Sem resposta (fila, prazo ou IA indisponível) → 503. */
+  /**
+   * Pede o veredito ao worker e espera. Sem resposta (fila, prazo ou IA indisponível) → 503. Antes, o limite
+   * por usuário (429): cada texto novo é uma chamada paga à Claude API, e o veredito guardado só vale para o
+   * mesmo texto. Vem depois das recusas baratas (acesso, estado, conteúdo), que não gastam o limite.
+   */
   private async judge(
     auth: UserAuth,
     issue: IssueRow,
@@ -282,6 +302,12 @@ export class SpecsService {
     subject: RuleConflictSubject,
     text: string,
   ): Promise<RuleConflictFinding[]> {
+    await this.limiter.hit(
+      "rule-conflict",
+      auth.userId,
+      this.config.rateLimits.ruleConflictPerUserPerMinute,
+      SPEC_MESSAGES.conflictCheckRateLimited,
+    );
     const result = await this.queue.runRuleConflictCheck({
       tenantId: auth.tenantId,
       issueId: issue.id,

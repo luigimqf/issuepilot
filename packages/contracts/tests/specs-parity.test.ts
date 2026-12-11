@@ -50,6 +50,36 @@ describe("paridade Zod ↔ OpenAPI (spec e checkpoint 1, feature 011)", () => {
     expect(input.safeParse({ checkpoint: "plan", specVersion: 0 }).success).toBe(false);
   });
 
+  it("códigos AC-n e T-n sem zero à esquerda, iguais no Zod e no contrato", () => {
+    const ac = new RegExp(contracts.ACCEPTANCE_CRITERION_CODE_PATTERN);
+    const taskCode = new RegExp(contracts.PLAN_TASK_CODE_PATTERN);
+    for (const code of ["AC-1", "AC-10", "AC-100"]) expect(ac.test(code), code).toBe(true);
+    for (const code of ["AC-0", "AC-01", "AC-", "AC-1a"]) expect(ac.test(code), code).toBe(false);
+    for (const code of ["T-1", "T-20"]) expect(taskCode.test(code), code).toBe(true);
+    for (const code of ["T-0", "T-01", "T-007"]) expect(taskCode.test(code), code).toBe(false);
+    const input = loadOpenApi().components.schemas.SpecVersionInput as unknown as {
+      properties: {
+        acceptanceCriteria: { items: { properties: { code: { pattern: string } } } };
+        planTasks: {
+          items: {
+            properties: {
+              code: { pattern: string };
+              coversAcceptanceCriteria: { items: { pattern: string } };
+            };
+          };
+        };
+      };
+    };
+    const { acceptanceCriteria, planTasks } = input.properties;
+    expect(acceptanceCriteria.items.properties.code.pattern).toBe(
+      contracts.ACCEPTANCE_CRITERION_CODE_PATTERN,
+    );
+    expect(planTasks.items.properties.code.pattern).toBe(contracts.PLAN_TASK_CODE_PATTERN);
+    expect(planTasks.items.properties.coversAcceptanceCriteria.items.pattern).toBe(
+      contracts.ACCEPTANCE_CRITERION_CODE_PATTERN,
+    );
+  });
+
   it("os limites do texto julgado são os mesmos na checagem e na spec", () => {
     expect(contracts.SPEC_LIMITS.contentMd).toBe(100_000);
     const text = "x".repeat(100_001);

@@ -514,7 +514,8 @@ Espelho de uma tarefa do issue tracker com o estado interno da pipeline. A tabel
 | dor_missing_fields | text[] | sim | padrão `[]`; rótulos dos campos obrigatórios do template que faltam na descrição |
 | dor_result | text | não | resultado da última validação da DoR: `passed` / `missing_fields` / `no_template` (check); nulo em tarefa gravada antes da 010 |
 | previous_state | issue_state | não | estado antes de `spec_generating` (para o timeout de 2 h); gravado ao entrar em `spec_generating`. Nulo no timeout = volta para `ready` |
-| external_updated_at | timestamptz | não | última edição da tarefa no Jira (campo `updated` lido na entrada); a 011 compara com a versão da spec para `externallyUpdatedSinceSpec` |
+| external_updated_at | timestamptz | não | última edição do conteúdo da tarefa no Jira: o campo `updated` lido na entrada, gravado só quando `external_content_sha256` muda (troca de status, labels, responsável e comentários também mudam o `updated` do Jira, e não contam); a 011 compara com a versão da spec para `externallyUpdatedSinceSpec` |
+| external_content_sha256 | text | não | SHA-256 do conteúdo da tarefa que a spec lê (título, descrição, tipo e prioridade do tracker), gravado pela entrada; nulo em tarefa gravada antes da correção da 011 (a primeira entrada grava o hash e a data do tracker) |
 | branch_name | text | não | |
 | gate_iteration | int | sim | padrão 0; zera ao entrar em `implementing` vindo de checkpoint (`spec_approved`, `impl_review` ou `in_code_review`) |
 | external_sync_status | text | sim | `synced` / `pending` / `failed` (check); padrão `pending`. Toda transição volta a `pending` |

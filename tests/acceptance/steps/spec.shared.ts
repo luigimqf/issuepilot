@@ -1,6 +1,7 @@
 // Preparação e simulação comuns de RF-017 (feature 011). O `/issue-pilot:spec` é um comando do plugin cujo
 // texto é escrito por um modelo; aqui o agente `spec-writer` é simulado com as ferramentas reais do MCP
-// server, na ordem do comando: get_issue_context → transition_issue → check_rule_conflict → save_spec.
+// server, na ordem do comando: get_issue_context → transition_issue (só fora de `spec_generating`) →
+// check_rule_conflict → save_spec.
 import { expect } from "@playwright/test";
 import { FAKE_GITHUB_REPOSITORIES } from "@issue-pilot/integrations";
 import { CliSession } from "../../support/mcp-client.js";
@@ -194,16 +195,24 @@ export async function runSpecCommand(
   });
   world.data.contextOutput = context.text;
   if (context.isError) return;
-  const moved = await callTool(world, "transition_issue", { issueKey: key, to: "spec_generating" });
-  if (moved.isError) return;
+  // Em `spec_generating`, uma geração anterior não terminou: o comando a retoma sem transição.
+  if (!/^Estado: spec_generating$/m.test(context.text)) {
+    const moved = await callTool(world, "transition_issue", {
+      issueKey: key,
+      to: "spec_generating",
+    });
+    if (moved.isError) return;
+  }
   const { fixture, baseVersion } = await fixtureFor(world, key, options.variant);
-  // O `rule-guardian` confere antes de salvar; a simulação segue para o `save_spec` de qualquer forma, para
-  // o cenário ver o que o servidor decide.
+  // O `spec-writer` confere antes de salvar, com os critérios e o plano; a simulação segue para o
+  // `save_spec` de qualquer forma, para o cenário ver o que o servidor decide.
   const checked = await callTool(world, "check_rule_conflict", {
     issueKey: key,
     subject: "spec",
     text: fixture.contentMd,
-    agent: "rule-guardian",
+    acceptanceCriteria: fixture.acceptanceCriteria,
+    planTasks: fixture.planTasks,
+    agent: "spec-writer",
   });
   world.data.conflictOutput = checked.text;
   await callTool(world, "save_spec", saveArgs(key, fixture, baseVersion));

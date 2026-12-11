@@ -1,6 +1,6 @@
 // Textos do CLI (specs/features/007-login-cli-mcp/spec.md › Textos da interface). O MCP server escolhe o
 // texto pelo código de erro da API; nos demais erros, mostra a mensagem da própria API (pt-BR).
-import { CLI_MESSAGES, CONFIG_HEALTH_MESSAGES } from "@issue-pilot/contracts";
+import { CLI_MESSAGES, CONFIG_HEALTH_MESSAGES, SPEC_MESSAGES } from "@issue-pilot/contracts";
 import { ApiRequestError, ApiUnavailableError } from "./api-client.js";
 
 export const MESSAGES = {
@@ -27,11 +27,9 @@ export const MESSAGES = {
   commentQueued: (issueKey: string) =>
     `Comentário enviado para a tarefa ${issueKey}. Ele aparece no Jira em instantes.`,
   noChunks: "Nenhum trecho encontrado.",
-  // Feature 011 (ferramentas da spec): textos de apoio, fora da tabela da spec.
-  notGitRepository:
-    "Esta pasta não é um repositório Git. Abra o Claude Code na pasta do repositório da tarefa.",
-  claudeMdCommitUnknown:
-    "Não encontrei o commit do CLAUDE.md deste repositório. Rode /issue-pilot:doc para ver como resolver.",
+  // Feature 011 (ferramentas da spec): tabela "Textos da interface" da spec 011.
+  notGitRepository: SPEC_MESSAGES.notGitRepository,
+  claudeMdCommitUnknown: SPEC_MESSAGES.claudeMdCommitUnknown,
 } as const;
 
 /** Ferramentas de leitura só exigem login; as de pipeline exigem `pipeline.execute` no projeto. */

@@ -107,6 +107,30 @@ describe("issue.context", () => {
     expect(result.comments.at(-1)!.body).toBe("c6");
   });
 
+  it("segredo que atravessa o limite de 20 000 caracteres sai redigido (a varredura vem antes do corte)", async () => {
+    const t = await seedWorkflowTenant(ctx);
+    const issue = await seedWorkflowIssue(ctx, t, "ready");
+    const keyBody = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC".repeat(10);
+    const pem = `-----BEGIN PRIVATE KEY-----\n${keyBody}\n-----END PRIVATE KEY-----`;
+    // A chave começa 100 caracteres antes do limite: o `-----END …-----` fica depois do corte.
+    const padding = "a".repeat(ISSUE_CONTEXT_LIMITS.commentBody - 100);
+    const token = `${"b ".repeat((ISSUE_CONTEXT_LIMITS.commentBody - 20) / 2)}${SECRET}`;
+    comment(t, issue.externalKey, `${padding}${pem} fim`, "Dev", "2026-12-10T12:00:00.000Z");
+    comment(t, issue.externalKey, token, "Dev", "2026-12-10T12:01:00.000Z");
+    const result = await processIssueContext(
+      { ...ctx },
+      { tenantId: t.tenantId, issueId: issue.id },
+    );
+    if (result.status !== "ok") throw new Error(result.status);
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain("BEGIN PRIVATE KEY");
+    expect(serialized).not.toContain("MIIEvQIBADANBgkq");
+    expect(serialized).not.toContain("ghp_abcdefghij");
+    for (const item of result.comments) {
+      expect(item.body.length).toBeLessThanOrEqual(ISSUE_CONTEXT_LIMITS.commentBody);
+    }
+  });
+
   it("tarefa que não existe mais no Jira, ou desconhecida no banco: not_found", async () => {
     const t = await seedWorkflowTenant(ctx);
     const gone = await seedWorkflowIssue(ctx, t, "ready", { tracker: null });

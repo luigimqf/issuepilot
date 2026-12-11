@@ -62,8 +62,10 @@ export async function findIssueRepository(
   auth: UserAuth,
   issue: { projectId: string; externalKey: string },
   repositoryId: string,
+  /** `share` na transação que grava: o desvínculo (que trava a linha em `update`) espera o commit. */
+  options: { lock?: "share" } = {},
 ): Promise<RepositoryRow> {
-  const repository = await repositoriesRepo.findRepository(tx, repositoryId);
+  const repository = await repositoriesRepo.findRepository(tx, repositoryId, options);
   if (!repository || !hasAccessToProject(auth.permissions, repository.projectId)) {
     throw ApiError.notFound();
   }

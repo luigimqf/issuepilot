@@ -357,6 +357,25 @@ describe("checkRuleConflict", () => {
     expect(await usageOf(f)).toHaveLength(2);
   });
 
+  it("lote que falha depois de outro que deu certo: `unavailable`, com o consumo dos dois gravado e sem cache", async () => {
+    const f = await createFixture();
+    for (let index = 0; index < SPEC_CONFLICT_MAX_RULES + 1; index += 1) {
+      await createRule(f, `Regra ${String(index).padStart(2, "0")}`);
+    }
+    const judge = new FakeSpecConflictJudge();
+    const { cache, store } = memoryCache();
+    judge.failNext(
+      (input) => new AiOutputError("refusal", "recusa simulada", [judge.usageOf(input)]),
+      { successesBefore: 1 },
+    );
+    expect(await checkRuleConflict({ db, judge, cache }, job(f, CLEAN))).toEqual({
+      status: "unavailable",
+    });
+    // O primeiro lote respondeu e o segundo foi recusado: as duas chamadas foram cobradas.
+    expect(await usageOf(f)).toHaveLength(2);
+    expect(store.size).toBe(0);
+  });
+
   it("tarefa ou repositório que não existem: `unavailable`, sem chamada", async () => {
     const f = await createFixture();
     await createRule(f, LOGS.ruleTitle);

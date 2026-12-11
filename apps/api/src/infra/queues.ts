@@ -122,7 +122,9 @@ export const RULE_CONFLICT_DEFAULT_WAIT_MS = 25_000;
 export interface JobRunner {
   /**
    * Rejeita se o job falhar, se a fila não aceitar ou se passar de `waitMs`. `queue` é a fila do job (padrão:
-   * `workflow`).
+   * `workflow`). Com `removeOnTimeout`, o job que ainda não começou sai da fila quando a espera acaba (os jobs
+   * da spec, que carregam conteúdo do tenant e não servem a mais ninguém; a entrada na pipeline fica, porque o
+   * pedido seguinte do dev espera o mesmo job).
    */
   run(
     name: string,
@@ -130,6 +132,7 @@ export interface JobRunner {
     opts: JobsOptions,
     waitMs: number,
     queue?: string,
+    removeOnTimeout?: boolean,
   ): Promise<unknown>;
   close?(): Promise<void>;
 }
@@ -155,6 +158,7 @@ class BullJobRunner implements JobRunner {
     opts: JobsOptions,
     waitMs: number,
     queueName: string = WORKFLOW_QUEUE,
+    removeOnTimeout = false,
   ): Promise<unknown> {
     try {
       let channel = this.channels.get(queueName);
@@ -170,7 +174,15 @@ class BullJobRunner implements JobRunner {
       // Sem isto, o job poderia terminar antes de o `QueueEvents` começar a ouvir.
       await channel.events.waitUntilReady();
       const job = await channel.queue.add(name, data, opts);
-      return await job.waitUntilFinished(channel.events, waitMs);
+      try {
+        return await job.waitUntilFinished(channel.events, waitMs);
+      } catch (error) {
+        // Ninguém espera mais o resultado: o job que ainda não começou sai da fila, com os dados (conteúdo do
+        // tenant, como o texto da spec). Job já rodando está travado pelo worker e não sai; o do conflito
+        // também carrega o prazo (`expiresAt`), e o worker o descarta sem chamar a IA.
+        if (removeOnTimeout) await job.remove().catch(() => undefined);
+        throw error;
+      }
     } catch (error) {
       // A conexão do BullMQ não se recupera de uma inicialização que falhou: sem Redis, recria no próximo
       // pedido. (Prazo estourado com o Redis no ar não é motivo para recriar.)
@@ -611,7 +623,8 @@ export class BullWorkflowQueue implements WorkflowQueue {
   async runRuleConflictCheck(job: RuleConflictJobData): Promise<IntakeRun<RuleConflictJobResult>> {
     const result = await this.runAndWait(
       RULE_CONFLICT_JOB,
-      job,
+      // Depois do prazo a API já respondeu 503: o worker descarta o job sem chamar a Claude API.
+      { ...job, expiresAt: Date.now() + this.conflictWaitMs },
       SPEC_WAIT_JOB_OPTIONS,
       this.conflictWaitMs,
       CONFLICTS_QUEUE,
@@ -646,7 +659,7 @@ export class BullWorkflowQueue implements WorkflowQueue {
       this.runner ??= this.createRunner();
       // O prazo cobre o enfileiramento e a espera: a requisição do usuário nunca fica presa à fila.
       const value = await Promise.race([
-        this.runner.run(name, data, { ...options }, waitMs, queueName),
+        this.runner.run(name, data, { ...options }, waitMs, queueName, true),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new EnqueueTimeoutError()), waitMs);
         }),

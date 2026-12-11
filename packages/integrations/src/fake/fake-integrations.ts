@@ -462,10 +462,11 @@ export class FakeIssueTracker implements IssueTrackerProvider {
 
   async addComment(key: string, body: string): Promise<{ id: string }> {
     this.guard();
-    this.issue(key);
+    const issue = this.issue(key);
     const id = randomUUID();
     const shared = this.shared();
     const createdAt = this.state.now();
+    this.save({ ...issue, updatedAt: createdAt });
     // Quem comenta pela integração é a conta da conexão (a mesma de `testConnection`).
     const author = FAKE_COMMENT_AUTHOR;
     if (shared) shared.addComment(key, { id, body, author, createdAt: createdAt.toISOString() });
@@ -520,6 +521,8 @@ export class FakeIssueTracker implements IssueTrackerProvider {
     ).find((s) => s.id === statusId);
     if (!status) throw new IntegrationError("transition_unavailable", "Status indisponível.");
     issue.status = { id: status.id, name: status.name };
+    // Como o Jira: transição, labels e comentário também mudam o `updated` da tarefa.
+    issue.updatedAt = this.state.now();
     this.save(issue);
   }
 
@@ -527,6 +530,7 @@ export class FakeIssueTracker implements IssueTrackerProvider {
     this.guard();
     const issue = this.issue(key);
     issue.labels = [...labels];
+    issue.updatedAt = this.state.now();
     this.save(issue);
   }
 

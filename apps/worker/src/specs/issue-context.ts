@@ -45,12 +45,10 @@ export async function processIssueContext(
       description: redactSecrets(issue.description).text,
       comments: comments.slice(0, ISSUE_CONTEXT_LIMITS.comments).map((comment) => ({
         author: comment.author,
-        // Corta antes de redigir: o limite vale para o texto lido, e o marcador não o estoura de forma
-        // relevante.
-        body: redactSecrets(comment.body.slice(0, ISSUE_CONTEXT_LIMITS.commentBody)).text.slice(
-          0,
-          ISSUE_CONTEXT_LIMITS.commentBody,
-        ),
+        // Redige o texto inteiro e só depois corta: um segredo que atravessa o limite perderia o fim (o
+        // `-----END …-----` de uma chave PEM, os últimos caracteres de um token) e a varredura não o
+        // reconheceria no trecho cortado.
+        body: redactSecrets(comment.body).text.slice(0, ISSUE_CONTEXT_LIMITS.commentBody),
         createdAt: comment.createdAt.toISOString(),
       })),
     };

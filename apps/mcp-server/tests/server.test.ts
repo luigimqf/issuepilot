@@ -414,11 +414,20 @@ describe("verificação comum a toda ferramenta", () => {
   it("as ferramentas da spec são de pipeline: sem a permissão ou sem o vínculo, param na verificação comum", async () => {
     const spec = { issueKey: "PAG-42" };
     const check = { ...spec, subject: "spec", text: "# Spec" };
+    const save = {
+      ...spec,
+      baseVersion: 0,
+      contentMd: "# Spec",
+      acceptanceCriteria: [{ code: "AC-1", text: "Critério." }],
+      planTasks: [],
+      ruleVersionIds: [],
+    };
     const auditor = await harness({ routes: [session(AUDITOR)] });
     const unlinked = await harness({ routes: [session(DEVELOPER, false)] });
     for (const [tool, args] of [
       ["get_issue_context", spec],
       ["check_rule_conflict", check],
+      ["save_spec", save],
       ["approve_checkpoint", spec],
       ["restore_spec", spec],
     ] as const) {

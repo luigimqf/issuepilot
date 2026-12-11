@@ -72,11 +72,29 @@ describe("textos × tabela da spec 011", () => {
       fill(specText("Tarefa cita AC inexistente"), { "T-n": "T-2", "AC-n": "AC-9" }),
     );
     expect(M.taskCodeReused("T-3")).toBe(fill(specText("Código reaproveitado"), { "T-n": "T-3" }));
+    expect(M.duplicateCriterion("AC-1")).toBe(
+      fill(specText("Critério repetido"), { "AC-n": "AC-1" }),
+    );
+    expect(M.duplicateTask("T-1")).toBe(fill(specText("Tarefa repetida"), { "T-n": "T-1" }));
+    expect(M.addIncomplete("T-2")).toBe(
+      fill(specText("Tarefa nova incompleta"), { "T-n": "T-2" }),
+    );
+    expect(M.unknownTask("T-7")).toBe(fill(specText("Tarefa inexistente"), { "T-n": "T-7" }));
+    expect(M.alreadyInvalidated("T-3")).toBe(
+      fill(specText("Tarefa já invalidada"), { "T-n": "T-3" }),
+    );
+    expect(M.unknownSources).toBe(specText("Fonte inexistente"));
+  });
+
+  it("CLI: pasta fora de repositório Git e commit do CLAUDE.md desconhecido", () => {
+    expect(M.notGitRepository).toBe(specText("Pasta fora de repositório Git"));
+    expect(M.claudeMdCommitUnknown).toBe(specText("Commit do CLAUDE.md desconhecido"));
   });
 
   it("indisponibilidade", () => {
     expect(M.trackerUnavailable).toBe(specText("Jira indisponível no contexto"));
     expect(M.conflictCheckUnavailable).toBe(specText("Validação indisponível"));
+    expect(M.conflictCheckRateLimited).toBe(specText("Limite de validações"));
   });
 
   it("show, spec local ausente e restauração", () => {

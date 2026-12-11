@@ -372,6 +372,28 @@ describe("JiraIssueTracker", () => {
     expect(await empty.tracker.listComments("PAG-1")).toEqual([]);
   });
 
+  it("comentário com data ausente ou fora do formato: a época, sem data inválida", async () => {
+    const adf = (text: string) => ({
+      type: "doc",
+      version: 1,
+      content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+    });
+    const { tracker } = jira({
+      "GET /issue/PAG-1/comment?orderBy=-created&maxResults=50": () =>
+        json(200, {
+          comments: [
+            { id: "1", created: "não é data", body: adf("Sem data válida.") },
+            { id: "2", body: adf("Sem data.") },
+          ],
+        }),
+    });
+    const comments = await tracker.listComments("PAG-1");
+    expect(comments.map((comment) => comment.createdAt.toISOString())).toEqual([
+      "1970-01-01T00:00:00.000Z",
+      "1970-01-01T00:00:00.000Z",
+    ]);
+  });
+
   it("transiciona pela transição que leva ao status; sem ela, transition_unavailable", async () => {
     const routes = {
       "GET /issue/PAG-1/transitions": () =>

@@ -103,6 +103,7 @@ async function transition(world: World, to: string, agent?: string) {
             action: "add",
             description: "Tarefa.",
             coversAcceptanceCriteria: ["AC-1"],
+            expectedTests: "Teste de aceite do AC-1.",
           },
         ],
       },

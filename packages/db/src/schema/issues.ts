@@ -47,7 +47,13 @@ export const issues = pgTable(
     dorResult: text("dor_result").$type<"passed" | "missing_fields" | "no_template">(),
     /** Estado antes de `spec_generating` (timeout de 2 h). */
     previousState: issueStateEnum("previous_state"),
+    /**
+     * Última edição do conteúdo no tracker (o `updated` lido na entrada), gravada só quando
+     * `externalContentSha256` muda: status, labels, responsável e comentários também mudam o `updated` do Jira.
+     */
     externalUpdatedAt: timestamp("external_updated_at", { withTimezone: true }),
+    /** SHA-256 do título, da descrição, do tipo e da prioridade lidos do tracker; nulo antes da correção da 011. */
+    externalContentSha256: text("external_content_sha256"),
     branchName: text("branch_name"),
     gateIteration: integer("gate_iteration").notNull().default(0),
     /** `synced` / `pending` / `failed`. */

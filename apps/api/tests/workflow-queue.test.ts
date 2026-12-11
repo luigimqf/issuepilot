@@ -592,12 +592,17 @@ describe("BullWorkflowQueue: contexto da spec e validação de conflito com espe
     const { runs, queue } = runnerOf(async () => answer);
     const job = conflictJob();
     expect(await queue.runRuleConflictCheck(job)).toEqual(answer);
+    const before = Date.now();
     expect(runs[0]).toMatchObject({
       name: RULE_CONFLICT_JOB,
       data: job,
       waitMs: 180,
       queue: CONFLICTS_QUEUE,
     });
+    // O prazo vai no job: passado o fim da espera, o worker o descarta sem chamar a IA.
+    const { expiresAt } = runs[0]!.data as { expiresAt: number };
+    expect(expiresAt).toBeGreaterThan(before - 1_000);
+    expect(expiresAt).toBeLessThanOrEqual(Date.now() + 180);
     expect(runs[0]!.opts).toMatchObject({ attempts: 1, removeOnComplete: { age: 60 } });
     expect(runs[0]!.opts).not.toHaveProperty("jobId");
     const none = runnerOf(async () => ({ status: "ok", conflicts: [] }));
@@ -751,5 +756,26 @@ describe("BullWorkflowQueue.forRedis: fila conflicts de verdade (Redis local)", 
     const started = Date.now();
     expect(await queue.runRuleConflictCheck(job("falha"))).toEqual({ status: "timeout" });
     expect(Date.now() - started).toBeLessThan(4_000);
+  }, 20_000);
+
+  it("worker parado: estourado o prazo, o job sai da fila com o texto (nada fica esperando no Redis)", async () => {
+    vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    // Outro prefixo, sem worker: o job fica em `wait` até a API desistir.
+    const idlePrefix = `${prefix}-parado`;
+    const idle = BullWorkflowQueue.forRedis(apiRedis, idlePrefix, { conflictWaitMs: 300 });
+    const inspect = new Queue(CONFLICTS_QUEUE, { connection: workerRedis, prefix: idlePrefix });
+    try {
+      expect(await idle.runRuleConflictCheck(job("# Spec sem worker"))).toEqual({
+        status: "timeout",
+      });
+      await expect
+        .poll(() => inspect.getJobCountByTypes("wait", "delayed"), { timeout: 5_000 })
+        .toBe(0);
+    } finally {
+      await idle.close();
+      await inspect.close();
+      const keys = await workerRedis.keys(`${idlePrefix}:*`);
+      if (keys.length > 0) await workerRedis.del(...keys);
+    }
   }, 20_000);
 });

@@ -15,10 +15,7 @@ export const SPEC_SECTION_TITLES = [
 export const PLAN_TASK_STATUSES = ["pending", "done", "invalidated"] as const;
 export type PlanTaskStatus = (typeof PLAN_TASK_STATUSES)[number];
 
-/**
- * Textos das recusas de conteúdo. Os quatro primeiros são da tabela da spec 011 (espelhados em
- * `SPEC_MESSAGES`, de contracts); os demais são textos de apoio dos casos que a tabela não cobre.
- */
+/** Textos das recusas de conteúdo, da tabela da spec 011 (espelhados em `SPEC_MESSAGES`, de contracts). */
 export const SPEC_VALIDATION_MESSAGES = {
   missingSections: (titles: readonly string[]) => `Faltam seções na spec: ${titles.join(", ")}.`,
   uncoveredCriterion: (ac: string) => `O ${ac} não é coberto por nenhuma tarefa do plano.`,
@@ -28,7 +25,7 @@ export const SPEC_VALIDATION_MESSAGES = {
   duplicateCriterion: (ac: string) => `O critério ${ac} aparece mais de uma vez.`,
   duplicateTask: (task: string) => `A tarefa ${task} aparece mais de uma vez.`,
   addIncomplete: (task: string) =>
-    `A tarefa nova ${task} precisa de descrição e de ao menos um critério de aceite.`,
+    `A tarefa nova ${task} precisa de descrição, de ao menos um critério de aceite e dos testes esperados.`,
   unknownTask: (task: string) => `A tarefa ${task} não existe nesta spec.`,
   alreadyInvalidated: (task: string) => `A tarefa ${task} já foi invalidada.`,
 } as const;
@@ -148,7 +145,9 @@ export function validateSpecVersion(
       }
       const covers = [...new Set(change.coversAcceptanceCriteria ?? [])];
       const description = change.description?.trim() ?? "";
-      if (description === "" || covers.length === 0) {
+      const expectedTests = change.expectedTests?.trim() ?? "";
+      // RF-017: cada tarefa do plano diz os critérios que cobre e os testes esperados.
+      if (description === "" || covers.length === 0 || expectedTests === "") {
         fail("planTasks", M.addIncomplete(change.code));
         continue;
       }
@@ -156,7 +155,7 @@ export function validateSpecVersion(
         code: change.code,
         description,
         coversAcceptanceCriteria: covers,
-        expectedTests: change.expectedTests?.trim() || null,
+        expectedTests,
         status: "pending",
       });
       continue;

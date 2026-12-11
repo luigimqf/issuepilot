@@ -55,6 +55,10 @@ const prefix = process.env.QUEUE_PREFIX || "bull";
 // BullMQ exige maxRetriesPerRequest: null nas conexões dos workers.
 const connection = new Redis(redisUrl, { maxRetriesPerRequest: null });
 await connection.ping();
+// Conexão própria do cache do veredito de conflito (ADR-0014): a do BullMQ (`maxRetriesPerRequest: null`)
+// segura o comando enquanto o Redis está fora, e o julgamento ficaria parado no cache. Esta falha logo, e o
+// julgamento segue sem o cache.
+const verdictCacheRedis = connection.duplicate({ maxRetriesPerRequest: 1, commandTimeout: 1_000 });
 
 // Fila `rules`: a varredura diária reenfileira as checagens de consistência que ficaram pendentes, e a
 // checagem regra × regra encadeia a do `CLAUDE.md` (feature 008).
@@ -145,9 +149,9 @@ const queues = createQueues({
   specConflict: ai.specConflict,
   // O veredito fica no Redis do worker, com o prefixo das filas (o e2e não mistura com o compose).
   ruleConflictCache: {
-    get: (key) => connection.get(`${prefix}:${key}`),
+    get: (key) => verdictCacheRedis.get(`${prefix}:${key}`),
     set: async (key, value, ttlSeconds) => {
-      await connection.set(`${prefix}:${key}`, value, "EX", ttlSeconds);
+      await verdictCacheRedis.set(`${prefix}:${key}`, value, "EX", ttlSeconds);
     },
   },
   ruleConflictCacheTtlSeconds,
@@ -191,6 +195,7 @@ async function shutdown(signal: string): Promise<void> {
   await rulesQueue.close();
   await knowledgeQueue.close();
   await workflowQueue.close();
+  verdictCacheRedis.disconnect();
   await connection.quit();
   await db.close();
   process.exit(0);
