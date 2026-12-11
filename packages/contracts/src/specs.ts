@@ -208,6 +208,8 @@ export const SPEC_MESSAGES = {
     "Esta pasta não é um repositório Git. Abra o Claude Code na pasta do repositório da tarefa.",
   claudeMdCommitUnknown:
     "Não encontrei o commit do CLAUDE.md deste repositório. Rode /issue-pilot:doc para ver como resolver.",
+  localOutsideRepository: (key: string) =>
+    `O caminho .issue-pilot/specs/${key}/ passa por um link simbólico para fora do repositório. Remova o link e rode /issue-pilot:approve --id ${key} para restaurar a versão registrada.`,
   trackerUnavailable: "Não foi possível ler a tarefa no Jira agora. Tente de novo em instantes.",
   conflictCheckUnavailable:
     "Não foi possível validar a spec contra as regras agora. Tente de novo em instantes.",

@@ -52,6 +52,36 @@ const eventsFor = async (f: SpecFixture, type: string, issueId: string) =>
   (await eventsOf(t.db, f.tenant.id, type)).filter((event) => event.issueId === issueId);
 
 describe("POST /issues/{issueKey}/spec/versions", () => {
+  // Detalhe menor da terceira revisão: antes, só o contexto conferia; quem salvasse sem ler o contexto passava.
+  it("422 CONFIG_INCOMPLETE com pendência bloqueante, sem validar contra as regras; recusas baratas antes", async () => {
+    const f = await healthyTenant(t);
+    // acme/legacy não tem CLAUDE.md (pendência bloqueante), no mesmo projeto da tarefa.
+    const legacy = await linkRepository(t, f.tenant, "Pagamentos", "acme/legacy");
+    const issue = await generating(t, f);
+    const res = await save(t, f, issue.externalKey, versionBody(f, { repositoryId: legacy }));
+    expect(res.status, JSON.stringify(res.body)).toBe(422);
+    const body = res.body as unknown as {
+      code: string;
+      message: string;
+      checks: Array<{ key: string }>;
+    };
+    expect(body.code).toBe("CONFIG_INCOMPLETE");
+    expect(body.message).toBe(
+      "Há pendências bloqueantes na configuração. Rode /issue-pilot:doc para ver como resolver.",
+    );
+    expect(body.checks.map((check) => check.key)).toContain("claude_md.present");
+    expect(t.workflowQueue.conflictChecks).toEqual([]);
+    expect((await findIssue(t.db, f.tenant.id, issue.id))!.state).toBe("spec_generating");
+    // Conteúdo inválido continua recusado antes (400), sem olhar a configuração.
+    const invalid = await save(
+      t,
+      f,
+      issue.externalKey,
+      versionBody(f, { repositoryId: legacy, planTasks: [task("T-1", ["AC-1"])] }),
+    );
+    expect(invalid.status).toBe(400);
+  });
+
   it("201: grava a v1 com o plano, o hash calculado pelo servidor e leva a tarefa a spec_review", async () => {
     const f = await healthyTenant(t);
     const issue = await generating(t, f);

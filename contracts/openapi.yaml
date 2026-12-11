@@ -1960,6 +1960,8 @@ paths:
         que não aparece em `planTasks` é mantida; tarefa mantida que cita um AC removido também é recusada. As
         versões de regra e de documento de `sources` precisam existir no tenant. Com mais de um problema, a
         mensagem traz todos os textos. Estas recusas vêm antes da validação de conflito (nenhuma chamada de IA).
+        Em seguida, pendência bloqueante na saúde da configuração do repositório → 422 CONFIG_INCOMPLETE (o corpo
+        da resposta `ConfigIncomplete`, com `checks`; a versão do plugin só é conferida em `getIssueContext`).
         Depois, a validação de conflito do servidor (a mesma de `checkRuleConflict`, ADR-0014), sobre o `contentMd`
         seguido dos critérios de aceite e das tarefas novas (`add`) do plano: regra `blocker`
         ferida → 422 RULE_CONFLICT com `conflicts` e a mensagem "A spec fere a regra "{título}" (v{n}):
@@ -1992,7 +1994,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
-        "422": { $ref: "#/components/responses/RuleConflict" }
+        "422": { $ref: "#/components/responses/SpecRejected" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /issues/{issueKey}/spec/versions/{version}:
@@ -3541,6 +3543,26 @@ components:
               - type: object
                 properties:
                   conflicts: { type: array, items: { $ref: "#/components/schemas/RuleConflict" } }
+    SpecRejected:
+      description: |
+        Spec recusada no `saveSpecVersion` (feature 011): regra blocker ferida (RULE_CONFLICT, com `conflicts`,
+        como `RuleConflict`) ou pendência bloqueante na configuração (CONFIG_INCOMPLETE, com `checks`, como
+        `ConfigIncomplete`).
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - allOf:
+                  - $ref: "#/components/schemas/Error"
+                  - type: object
+                    properties:
+                      conflicts: { type: array, items: { $ref: "#/components/schemas/RuleConflict" } }
+              - type: object
+                required: [code, message, checks]
+                properties:
+                  code: { type: string, enum: [CONFIG_INCOMPLETE] }
+                  message: { type: string }
+                  checks: { type: array, items: { $ref: "#/components/schemas/HealthCheck" } }
     ConfigIncomplete:
       description: |
         Pendência bloqueante na saúde da configuração (CONFIG_INCOMPLETE). A mensagem é "Há pendências

@@ -89,6 +89,9 @@ describe("textos × tabela da spec 011", () => {
   it("CLI: pasta fora de repositório Git e commit do CLAUDE.md desconhecido", () => {
     expect(M.notGitRepository).toBe(specText("Pasta fora de repositório Git"));
     expect(M.claudeMdCommitUnknown).toBe(specText("Commit do CLAUDE.md desconhecido"));
+    expect(M.localOutsideRepository("PAG-42")).toBe(
+      fill(specText("Pasta da spec fora do repositório"), { key: "PAG-42" }),
+    );
   });
 
   it("indisponibilidade", () => {

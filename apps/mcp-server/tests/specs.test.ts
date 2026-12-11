@@ -7,7 +7,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
 import { createServer } from "../src/server.js";
-import type { SpecFileStore } from "../src/spec-files.js";
+import { SpecPathOutsideRepositoryError, type SpecFileStore } from "../src/spec-files.js";
 import { RESUME_NOTICE } from "../src/tools/specs.js";
 import type { TokenStore } from "../src/token-store/index.js";
 import { PLUGIN_VERSION } from "../src/version.js";
@@ -694,6 +694,41 @@ describe("save_spec", () => {
     expect(none.files.writes).toEqual([]);
   });
 
+  it("pasta da spec por link simbólico para fora do repositório: a versão fica salva e a ferramenta explica", async () => {
+    const files = fakeFiles();
+    files.write = async () => {
+      throw new SpecPathOutsideRepositoryError();
+    };
+    const h = await harness({ routes: [session(), created()], files });
+    expect(await h.call("save_spec", input())).toEqual({
+      text: "O caminho .issue-pilot/specs/PAG-42/ passa por um link simbólico para fora do repositório. Remova o link e rode /issue-pilot:approve --id PAG-42 para restaurar a versão registrada.",
+      isError: true,
+    });
+    expect(h.apiCalls().filter((c) => c.method === "POST")).toHaveLength(1);
+  });
+
+  it("pendência bloqueante na configuração (422 CONFIG_INCOMPLETE): o texto do doc, nada gravado", async () => {
+    const h = await harness({
+      routes: [
+        session(),
+        on("POST", `/issues/${KEY}/spec/versions`, () =>
+          json(422, {
+            code: "CONFIG_INCOMPLETE",
+            message:
+              "Há pendências bloqueantes na configuração. Rode /issue-pilot:doc para ver como resolver.",
+            checks: [],
+          }),
+        ),
+      ],
+    });
+    const result = await h.call("save_spec", input());
+    expect(result).toEqual({
+      text: "Há pendências bloqueantes na configuração. Rode /issue-pilot:doc para ver como resolver.",
+      isError: true,
+    });
+    expect(h.files.writes).toEqual([]);
+  });
+
   it("recusa do servidor (422, 400, 409): mostra o texto e não grava nada", async () => {
     const conflictMessage = [
       'A spec fere a regra "Nunca registrar dados pessoais em logs" (v3): Loga o CPF.',
@@ -926,6 +961,21 @@ describe("approve_checkpoint", () => {
     expect((await h.call("approve_checkpoint", { issueKey: KEY })).isError).toBe(false);
   });
 
+  it("BOM no começo e quebras de linha no fim do spec.md não são divergência; o resto do texto é", async () => {
+    for (const local of [`\uFEFF${CONTENT}`, `${CONTENT}\n\n`, `\uFEFF${CONTENT.trimEnd()}`]) {
+      const files = fakeFiles();
+      seedLocal(files, 1, local);
+      const h = await harness({ routes: [session(), status(), version(1), approved], files });
+      expect((await h.call("approve_checkpoint", { issueKey: KEY })).isError, local).toBe(false);
+    }
+    const files = fakeFiles();
+    seedLocal(files, 1, `${CONTENT} `);
+    const h = await harness({ routes: [session(), status(), version(1), approved], files });
+    expect((await h.call("approve_checkpoint", { issueKey: KEY })).text).toContain(
+      "A spec local é diferente da v1 registrada.",
+    );
+  });
+
   it("spec.md editado à mão: texto da divergência, sem aprovar", async () => {
     const files = fakeFiles();
     seedLocal(files, 1, `${CONTENT}\nLinha acrescentada à mão.\n`);
@@ -1044,6 +1094,20 @@ describe("restore_spec", () => {
     expect((await h.call("approve_checkpoint", { issueKey: KEY })).text).toBe(
       "Plano aprovado (spec v2). Rode /issue-pilot:dev --id PAG-42.",
     );
+  });
+
+  it("pasta da spec por link simbólico para fora do repositório: não grava e explica", async () => {
+    const files = fakeFiles();
+    files.write = async () => {
+      throw new SpecPathOutsideRepositoryError();
+    };
+    const h = await harness({
+      routes: [session(), on("GET", `/issues/${KEY}/spec`, () => json(200, specOf(2)))],
+      files,
+    });
+    const result = await h.call("restore_spec", { issueKey: KEY });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("passa por um link simbólico para fora do repositório");
   });
 
   it("com `version`, restaura aquela versão; tarefa sem spec: o texto do servidor, nada gravado", async () => {

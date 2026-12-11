@@ -137,6 +137,7 @@ Funcionalidade: Spec e checkpoint 1
 | Fonte inexistente (400; aprovado na revisão) | As fontes citam uma versão de regra ou de documento que não existe. |
 | Pasta fora de repositório Git (CLI; aprovado na revisão) | Esta pasta não é um repositório Git. Abra o Claude Code na pasta do repositório da tarefa. |
 | Commit do CLAUDE.md desconhecido (CLI; aprovado na revisão) | Não encontrei o commit do CLAUDE.md deste repositório. Rode /issue-pilot:doc para ver como resolver. |
+| Pasta da spec fora do repositório (CLI; terceira revisão, a confirmar) | O caminho .issue-pilot/specs/{key}/ passa por um link simbólico para fora do repositório. Remova o link e rode /issue-pilot:approve --id {key} para restaurar a versão registrada. |
 
 ## Decisões registradas
 
@@ -199,6 +200,11 @@ Funcionalidade: Spec e checkpoint 1
 
 - Terceira revisão independente (2026-12-11; Luigi pediu a correção do bloqueio):
   - **Aviso "alterada no Jira depois da spec" sem edição:** o `updated` do Jira muda também na troca de status e de labels (a nossa sincronização, logo depois do `save_spec`) e a cada comentário, e a entrada da 010 gravava esse valor em `external_updated_at` a cada passagem, inclusive no `/issue-pilot:list`. Resultado: o `status` avisava que a tarefa tinha sido alterada sem ninguém ter editado nada. Agora a entrada guarda o hash do conteúdo que a spec lê da tarefa (título, descrição, tipo e prioridade; `issues.external_content_sha256`) e só move `external_updated_at` quando ele muda. Responsável, status, labels e comentários não contam como edição. Tarefa sem hash gravado (anterior à correção) usa a data do tracker uma vez, como antes, e passa a ter o hash. O fake do Jira passou a mudar `updatedAt` na transição, nas labels e nos comentários, como o Jira.
+  - **Detalhes menores** (Luigi pediu a correção na mesma revisão):
+    - o `save_spec` também recusa com 422 `CONFIG_INCOMPLETE` quando o repositório tem pendência bloqueante (antes, só o `get_issue_context` conferia, e quem salvasse sem ler o contexto passava). A conferência vem depois das recusas baratas e antes do veredito, e não inclui a versão do plugin, que só chega pelo contexto;
+    - no `approve`, o BOM do UTF-8 no começo e as quebras de linha no fim do `spec.md` local não contam como diferença (alguns editores gravam o BOM ou acrescentam a quebra final ao salvar sem mudar nada);
+    - os arquivos da spec não são gravados por um caminho que passe por link simbólico para fora do repositório (um link commitado em `.issue-pilot/specs/` levaria a gravação para fora da pasta do dev): a ferramenta recusa com o texto "Pasta da spec fora do repositório" (a confirmar), e a versão já salva no servidor é restaurada pelo `approve` depois de remover o link;
+    - o comando `approve` deixa claro que, nos casos de divergência e de spec ausente, a pergunta ao dev vem antes de terminar.
 
 ## Perguntas em aberto
 

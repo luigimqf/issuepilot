@@ -2,7 +2,7 @@
 // `plan.json`, sempre na raiz do repositório. Quem grava é a ferramenta `save_spec`, só depois de o servidor
 // aceitar a versão; o `approve_checkpoint` os relê para comparar com a versão registrada.
 import { execFile } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 export const SPEC_DIR = ".issue-pilot/specs";
@@ -27,6 +27,38 @@ export interface SpecFileStore {
   lastCommit(root: string, file: string): Promise<string | null>;
 }
 
+/**
+ * O caminho de `.issue-pilot/specs/<chave>/` (ou um dos arquivos) passa por um link simbólico para fora do
+ * repositório: um link commitado levaria a gravação para fora da pasta do dev. Nada é gravado.
+ */
+export class SpecPathOutsideRepositoryError extends Error {
+  constructor() {
+    super("O caminho da spec sai do repositório por um link simbólico.");
+    this.name = "SpecPathOutsideRepositoryError";
+  }
+}
+
+/**
+ * Recusa se `target` existe e, resolvidos os links, fica fora de `realRoot`. Link quebrado também é recusado:
+ * gravar nele criaria o alvo, que pode estar fora. Caminho que não existe passa (será criado dentro do pai,
+ * já conferido).
+ */
+async function assertInside(realRoot: string, target: string): Promise<void> {
+  let real: string;
+  try {
+    real = await realpath(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    const link = await lstat(target).catch(() => null);
+    if (link) throw new SpecPathOutsideRepositoryError();
+    return;
+  }
+  const relative = path.relative(realRoot, real);
+  if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    throw new SpecPathOutsideRepositoryError();
+  }
+}
+
 const readOrNull = async (file: string): Promise<string | null> => {
   try {
     return await readFile(file, "utf8");
@@ -47,6 +79,14 @@ export function createSpecFileStore(): SpecFileStore {
     },
     async write(root, issueKey, content) {
       const dir = dirOf(root, issueKey);
+      // Cada pasta do caminho e os dois arquivos, antes de criar qualquer coisa: o `mkdir` recursivo e o
+      // `writeFile` seguem links.
+      const realRoot = await realpath(root);
+      const parts = [...SPEC_DIR.split("/"), issueKey];
+      for (let i = 1; i <= parts.length; i += 1) {
+        await assertInside(realRoot, path.join(root, ...parts.slice(0, i)));
+      }
+      for (const file of [SPEC_FILE, PLAN_FILE]) await assertInside(realRoot, path.join(dir, file));
       await mkdir(dir, { recursive: true });
       await writeFile(path.join(dir, SPEC_FILE), content.specMd, "utf8");
       await writeFile(path.join(dir, PLAN_FILE), content.planJson, "utf8");

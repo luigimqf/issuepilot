@@ -8,7 +8,7 @@ Aprove o checkpoint de uma tarefa do Issue-Pilot. Argumentos recebidos: `$ARGUME
 
 1. Leia a chave da tarefa em `--id <chave>` (ex. `--id PAG-42`). Se o dev não informou `--id`, peça a chave e pare.
 2. Chame a ferramenta `approve_checkpoint` com `issueKey` igual à chave, exatamente como o dev escreveu.
-3. Mostre ao dev o texto que a ferramenta devolver, exatamente como veio, e termine.
+3. Mostre ao dev o texto que a ferramenta devolver, exatamente como veio. Nos casos abaixo, faça a pergunta indicada antes de terminar; nos demais, termine.
    - Se o texto disser que a spec local é diferente da versão registrada, ou que a spec local não foi encontrada, pergunte ao dev se ele quer restaurar a versão registrada. Chame `restore_spec` só se o dev responder que sim; ela descarta as edições locais em `spec.md` e `plan.json`. Depois de restaurar, não aprove sozinho: o dev revisa e roda `/issue-pilot:approve` de novo.
    - Se o texto disser que existe uma versão mais nova da spec, não aprove: os arquivos locais ainda são da versão antiga, e o dev precisa revisar a nova. Pergunte ao dev se ele quer trazer a versão mais nova para os arquivos locais, para revisá-la. Chame `restore_spec` (sem `version`, que traz a versão atual) só se o dev responder que sim; ela descarta as edições locais em `spec.md` e `plan.json`. Depois de restaurar, não aprove sozinho: o dev revisa a versão nova e roda `/issue-pilot:approve` de novo.
 

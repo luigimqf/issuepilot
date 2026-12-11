@@ -35,6 +35,7 @@ import { RateLimiter } from "../../common/rate-limit/rate-limiter.js";
 import type { AppConfig } from "../../config.js";
 import type { WorkflowQueue } from "../../infra/queues.js";
 import { APP_CONFIG, DB_CLIENT, WORKFLOW_QUEUE } from "../../infra/tokens.js";
+import { ConfigHealthService } from "../config-health/config-health.service.js";
 import { findExecutableIssue, findVisibleIssue, presentIssue } from "../workflow/issue-access.js";
 import { toSpec, toSpecVersion } from "./mappers.js";
 import { findIssueRepository } from "./spec-context.service.js";
@@ -57,6 +58,7 @@ export class SpecsService {
     @Inject(WORKFLOW_QUEUE) private readonly queue: WorkflowQueue,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     private readonly limiter: RateLimiter,
+    private readonly health: ConfigHealthService,
   ) {}
 
   /** GET /issues/{issueKey}/spec (getSpec). */
@@ -123,6 +125,9 @@ export class SpecsService {
       }
       return { issue: found, validation: checked };
     });
+    // Pendência bloqueante na configuração (422 `CONFIG_INCOMPLETE`, feature 008), como no contexto: quem salva
+    // sem ter lido o contexto também é recusado. A versão do plugin só chega pelo contexto.
+    await this.health.assertNoBlocking(auth.tenantId, input.repositoryId);
 
     // O veredito cobre o `spec.md` e também os critérios e as tarefas novas, que vão para o `plan.json` (é ele
     // que a implementação segue). A pré-checagem do MCP server monta o mesmo texto: o veredito guardado serve.

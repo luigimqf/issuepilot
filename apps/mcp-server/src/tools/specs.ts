@@ -34,7 +34,7 @@ import { z } from "zod";
 import { ApiRequestError, ApiUnavailableError } from "../api-client.js";
 import { CLAUDE_MD_FILE } from "../local-checks.js";
 import { MESSAGES, ToolError } from "../messages.js";
-import type { SpecFileContent } from "../spec-files.js";
+import { SpecPathOutsideRepositoryError, type SpecFileContent } from "../spec-files.js";
 import { agentParam, dataBlock, guarded, text, type ToolDeps } from "./shared.js";
 
 const issueKey = issueKeySchema.describe("Chave da tarefa no issue tracker (ex. PAG-42).");
@@ -226,6 +226,39 @@ async function repositoryRoot(deps: ToolDeps): Promise<string> {
   return root;
 }
 
+/**
+ * Grava os arquivos da spec; o caminho que sai do repositório por um link simbólico vira o texto da spec (a
+ * versão continua registrada no servidor e é restaurada pelo `approve` depois de remover o link).
+ */
+async function writeSpecFiles(
+  deps: ToolDeps,
+  root: string,
+  key: string,
+  content: SpecFileContent,
+): Promise<void> {
+  try {
+    await deps.specFiles.write(root, key, content);
+  } catch (error) {
+    if (error instanceof SpecPathOutsideRepositoryError) {
+      throw new ToolError(SPEC_MESSAGES.localOutsideRepository(key));
+    }
+    throw error;
+  }
+}
+
+/**
+ * O `spec.md` local é o texto registrado, a menos do BOM do UTF-8 no começo e das quebras de linha no fim (alguns
+ * editores gravam um ou outro ao salvar sem mudar nada). CRLF já não conta no hash.
+ */
+const sameSpecText = (local: string, registered: string) => {
+  const tidy = (value: string) =>
+    value
+      .replace(/^\uFEFF/, "")
+      .replace(/\r\n/g, "\n")
+      .replace(/\n+$/, "");
+  return tidy(local) === tidy(registered);
+};
+
 /** O texto dos dois arquivos a partir de uma versão registrada. */
 const filesOf = (version: Pick<SpecVersion, "contentMd" | "planJson">): SpecFileContent => ({
   specMd: version.contentMd,
@@ -403,7 +436,7 @@ export function registerSpecTools(server: McpServer, deps: ToolDeps): void {
         }
         // A spec atual mudou: o contexto guardado da tarefa não vale mais.
         deps.contexts.forget(key);
-        await deps.specFiles.write(root, key, filesOf(spec.current));
+        await writeSpecFiles(deps, root, key, filesOf(spec.current));
         return text(SPEC_MESSAGES.specReady(spec.currentVersion, key));
       }),
   );
@@ -458,8 +491,12 @@ export function registerSpecTools(server: McpServer, deps: ToolDeps): void {
           }
           throw error;
         }
-        // Mesmo cálculo do servidor: CRLF e a formatação do JSON não contam como mudança.
-        if (specContentSha256(local.specMd, plan) !== registered.contentSha256) {
+        // Mesmo cálculo do servidor: CRLF e a formatação do JSON não contam como mudança; o BOM e as quebras
+        // de linha no fim do spec.md também não.
+        const specMd = sameSpecText(local.specMd, registered.contentMd)
+          ? registered.contentMd
+          : local.specMd;
+        if (specContentSha256(specMd, plan) !== registered.contentSha256) {
           throw new ToolError(SPEC_MESSAGES.localDiverged(version));
         }
         // Quem aprova um checkpoint é o dev: a chamada não leva o header de agente.
@@ -498,7 +535,7 @@ export function registerSpecTools(server: McpServer, deps: ToolDeps): void {
                 `/issues/${key}/spec/versions/${version}`,
                 { token },
               );
-        await deps.specFiles.write(root, key, filesOf(registered));
+        await writeSpecFiles(deps, root, key, filesOf(registered));
         return text(SPEC_MESSAGES.restored(registered.version, key));
       }),
   );
