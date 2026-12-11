@@ -121,7 +121,7 @@ Funcionalidade: Spec e checkpoint 1
 | Código reaproveitado (400) | O código {T-n} já foi usado nesta spec. |
 | Jira indisponível no contexto (503) | Não foi possível ler a tarefa no Jira agora. Tente de novo em instantes. |
 | Validação indisponível (503) | Não foi possível validar a spec contra as regras agora. Tente de novo em instantes. |
-| Limite de validações (429; correção da segunda revisão, a confirmar) | Muitas validações contra as regras em pouco tempo. Tente de novo em instantes. |
+| Limite de validações (429; correção da segunda revisão, aprovado) | Muitas validações contra as regras em pouco tempo. Tente de novo em instantes. |
 | `show` — spec aprovada (aprovado com o plano) | Spec: v{n} (aprovada). |
 | `show` — spec aguardando (aprovado com o plano) | Spec: v{n} (aguardando aprovação). |
 | `show` — tarefa do plano (aprovado com o plano) | {T-n} [{status}] {descrição} ({ACs}) |
@@ -137,7 +137,7 @@ Funcionalidade: Spec e checkpoint 1
 | Fonte inexistente (400; aprovado na revisão) | As fontes citam uma versão de regra ou de documento que não existe. |
 | Pasta fora de repositório Git (CLI; aprovado na revisão) | Esta pasta não é um repositório Git. Abra o Claude Code na pasta do repositório da tarefa. |
 | Commit do CLAUDE.md desconhecido (CLI; aprovado na revisão) | Não encontrei o commit do CLAUDE.md deste repositório. Rode /issue-pilot:doc para ver como resolver. |
-| Pasta da spec fora do repositório (CLI; terceira revisão, a confirmar) | O caminho .issue-pilot/specs/{key}/ passa por um link simbólico para fora do repositório. Remova o link e rode /issue-pilot:approve --id {key} para restaurar a versão registrada. |
+| Pasta da spec fora do repositório (CLI; terceira revisão, aprovado) | O caminho .issue-pilot/specs/{key}/ passa por um link simbólico para fora do repositório. Remova o link e rode /issue-pilot:approve --id {key} para restaurar a versão registrada. |
 
 ## Decisões registradas
 
@@ -203,13 +203,15 @@ Funcionalidade: Spec e checkpoint 1
   - **Detalhes menores** (Luigi pediu a correção na mesma revisão):
     - o `save_spec` também recusa com 422 `CONFIG_INCOMPLETE` quando o repositório tem pendência bloqueante (antes, só o `get_issue_context` conferia, e quem salvasse sem ler o contexto passava). A conferência vem depois das recusas baratas e antes do veredito, e não inclui a versão do plugin, que só chega pelo contexto;
     - no `approve`, o BOM do UTF-8 no começo e as quebras de linha no fim do `spec.md` local não contam como diferença (alguns editores gravam o BOM ou acrescentam a quebra final ao salvar sem mudar nada);
-    - os arquivos da spec não são gravados por um caminho que passe por link simbólico para fora do repositório (um link commitado em `.issue-pilot/specs/` levaria a gravação para fora da pasta do dev): a ferramenta recusa com o texto "Pasta da spec fora do repositório" (a confirmar), e a versão já salva no servidor é restaurada pelo `approve` depois de remover o link;
+    - os arquivos da spec não são gravados por um caminho que passe por link simbólico para fora do repositório (um link commitado em `.issue-pilot/specs/` levaria a gravação para fora da pasta do dev): a ferramenta recusa com o texto "Pasta da spec fora do repositório" (aprovado por Luigi em 2026-12-11), e a versão já salva no servidor é restaurada pelo `approve` depois de remover o link;
     - o comando `approve` deixa claro que, nos casos de divergência e de spec ausente, a pergunta ao dev vem antes de terminar.
+
+- Textos e P10 (2026-12-11, Luigi): os textos "Limite de validações" e "Pasta da spec fora do repositório" aprovados como estão. P10 fechada com a opção (b): comentário do Jira restrito a um papel ou grupo (`visibility`) não entra no contexto da spec.
 
 ## Perguntas em aberto
 
 <!-- O agente NÃO deve implementar nada que dependa de um item desta lista. -->
 
-- [ ] **P10 — Comentários restritos do Jira no contexto (levantada na segunda revisão, 2026-12-11).** O `get_issue_context` traz os 50 comentários mais recentes lidos com a conta da integração, inclusive os restritos a um papel ou grupo do Jira (`visibility`), que o dev pode não enxergar no Jira. Opções: (a) deixar como está (o dev já tem `pipeline.execute` no projeto; o comentário vira contexto da IA dele); (b) pular os comentários com `visibility`; (c) trazê-los marcados como restritos. Recomendação do agente: (b), por ser o mais conservador. Nada foi mudado.
+- [x] **P10 — Comentários restritos do Jira no contexto (levantada na segunda revisão, 2026-12-11).** O `get_issue_context` traz os 50 comentários mais recentes lidos com a conta da integração, inclusive os restritos a um papel ou grupo do Jira (`visibility`), que o dev pode não enxergar no Jira. Opções: (a) deixar como está (o dev já tem `pipeline.execute` no projeto; o comentário vira contexto da IA dele); (b) pular os comentários com `visibility`; (c) trazê-los marcados como restritos. Recomendação do agente: (b), por ser o mais conservador. **Fechada em 2026-12-11** (Luigi): (b). O adapter do Jira deixa de fora os comentários com `visibility`; o limite continua sendo dos 50 mais recentes lidos, então o contexto pode trazer menos de 50.
 
 - [x] **P9 — Papel do `rule-guardian` no `/issue-pilot:spec` (levantada na execução, 2026-12-11).** A Q6 diz que o `rule-guardian` chama `check_rule_conflict` antes do `save_spec`. No Claude Code, um subagente não inicia outro subagente, e o texto da spec está com o `spec-writer`. Como ficou: o `spec-writer` chama `check_rule_conflict` ele mesmo e depois o `save_spec` com o mesmo texto; o `rule-guardian` existe como agente separado, que só confere e explica (para o feedback da 012). Alternativa fiel à letra: o comando orquestra `spec-writer` (devolve o rascunho) → `rule-guardian` → `save_spec`; o texto inteiro passa quatro vezes pelo modelo do dev e pode sair diferente entre a conferência e o salvamento (aí o cache do veredito não serve e o servidor paga duas chamadas). Recomendação do agente: manter como ficou e ajustar a redação da Q6. O veredito continua sendo do servidor nos dois desenhos. **Fechada em 2026-12-11** (Luigi, ao pedir a correção dos bloqueios da revisão independente): fica como está implementado, e a Q6 foi reescrita.

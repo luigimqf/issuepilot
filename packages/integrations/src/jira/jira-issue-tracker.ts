@@ -268,10 +268,13 @@ export class JiraIssueTracker implements IssueTrackerProvider {
         author?: JiraUser | null;
         body?: unknown;
         created?: string;
+        visibility?: unknown;
       }>;
     }>("GET", this.issuePath(key, `/comment?orderBy=-created&maxResults=${limit}`));
+    // Comentário restrito a um papel ou grupo do Jira (`visibility`) fica de fora: o dev pode não enxergá-lo
+    // no Jira, e a conta da integração enxerga (spec 011, P10).
     return (page?.comments ?? [])
-      .filter((comment) => comment.id)
+      .filter((comment) => comment.id && !comment.visibility)
       .slice(0, limit)
       .map((comment) => ({
         id: comment.id!,

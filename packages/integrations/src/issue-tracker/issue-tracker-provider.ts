@@ -91,7 +91,8 @@ export interface IssueTrackerProvider {
   addComment(key: string, body: string): Promise<{ id: string }>;
   /**
    * Comentários da tarefa, do mais novo para o mais antigo, até `limit` (padrão
-   * `TRACKER_COMMENTS_DEFAULT_LIMIT`). `IntegrationError("not_found")` se a tarefa não existe.
+   * `TRACKER_COMMENTS_DEFAULT_LIMIT`), sem os restritos a um papel ou grupo do tracker: dos `limit` mais
+   * recentes, só os visíveis a quem vê a tarefa. `IntegrationError("not_found")` se a tarefa não existe.
    */
   listComments(key: string, options?: { limit?: number }): Promise<TrackerComment[]>;
   /** Leva a tarefa ao status; `IntegrationError("transition_unavailable")` se o workflow não permite. */

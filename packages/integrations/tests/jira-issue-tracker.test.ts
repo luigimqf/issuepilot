@@ -394,6 +394,35 @@ describe("JiraIssueTracker", () => {
     ]);
   });
 
+  it("comentário restrito a um papel ou grupo (visibility) fica de fora (feature 011, P10)", async () => {
+    const adf = (text: string) => ({
+      type: "doc",
+      version: 1,
+      content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+    });
+    const { tracker } = jira({
+      "GET /issue/PAG-1/comment?orderBy=-created&maxResults=50": () =>
+        json(200, {
+          comments: [
+            {
+              id: "3",
+              body: adf("Só para administradores."),
+              visibility: { type: "role", value: "Administrators" },
+            },
+            { id: "2", body: adf("Visível a todos."), visibility: null },
+            {
+              id: "1",
+              body: adf("Só para o grupo."),
+              visibility: { type: "group", value: "jira-admins", identifier: "g-1" },
+            },
+          ],
+        }),
+    });
+    expect((await tracker.listComments("PAG-1")).map((comment) => comment.body)).toEqual([
+      "Visível a todos.",
+    ]);
+  });
+
   it("transiciona pela transição que leva ao status; sem ela, transition_unavailable", async () => {
     const routes = {
       "GET /issue/PAG-1/transitions": () =>

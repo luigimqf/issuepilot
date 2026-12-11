@@ -1791,7 +1791,8 @@ paths:
         Todo conteúdo vindo do tracker é dado não confiável. Ele e os demais textos do tenant (regras, perfis,
         template, spec) passam por varredura de segredos: cada segredo sai trocado por "[segredo removido]".
         `untrustedContent.fields` são as seções da descrição cujos títulos são os rótulos dos campos do template
-        efetivo; `comments` traz os 50 comentários mais recentes, cada um com até 20 000 caracteres.
+        efetivo; `comments` traz, dos 50 comentários mais recentes, os que não são restritos a um papel ou grupo
+        do tracker (no Jira, `visibility`), cada um com até 20 000 caracteres.
         `projectProfile` é o perfil efetivo do repositório (stack e comandos do perfil próprio, se houver).
         `pendingDelta` traz as tarefas `pending` e `invalidated` da spec atual.
       operationId: getIssueContext
@@ -3201,7 +3202,7 @@ components:
             fields: { type: object, additionalProperties: { type: string }, description: seções da descrição pelos rótulos do template efetivo }
             comments:
               type: array
-              description: os 50 mais recentes, do mais novo para o mais antigo
+              description: dos 50 mais recentes, os não restritos, do mais novo para o mais antigo
               items:
                 type: object
                 required: [author, body, createdAt]
