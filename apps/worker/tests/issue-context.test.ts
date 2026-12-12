@@ -4,7 +4,7 @@ import { createDbClient, type DbClient } from "@issue-pilot/db";
 import { ISSUE_CONTEXT_LIMITS, SECRET_PLACEHOLDER } from "@issue-pilot/domain";
 import { createIntegrationProviders, type IntegrationProviders } from "@issue-pilot/integrations";
 import { uuidv7 } from "uuidv7";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { processIssueContext } from "../src/specs/issue-context.js";
 import {
   eventsOf,
@@ -67,6 +67,23 @@ describe("issue.context", () => {
     // Só leitura: a tarefa não muda e nenhum evento é gravado.
     expect(await findIssue(ctx, t, issue.id)).toEqual(before);
     expect(await eventsOf(ctx, t, "issue.transitioned", issue.id)).toEqual([]);
+  });
+
+  it("depois do prazo da API (expiresAt), não lê o Jira: ninguém espera o resultado", async () => {
+    const t = await seedWorkflowTenant(ctx);
+    const issue = await seedWorkflowIssue(ctx, t, "ready");
+    trackerIssue(ctx, t, issue.externalKey).description = "## Contexto\n\nPagar com Pix.";
+    const data = { tenantId: t.tenantId, issueId: issue.id, expiresAt: 1_000 };
+    const getIssue = vi.spyOn(providers.fake!.state.issues, "get");
+
+    expect(await processIssueContext({ ...ctx, now: () => new Date(1_001) }, data)).toEqual({
+      status: "tracker_unavailable",
+    });
+    expect(getIssue).not.toHaveBeenCalled();
+    // No prazo, o mesmo job lê a tarefa.
+    expect((await processIssueContext({ ...ctx, now: () => new Date(1_000) }, data)).status).toBe(
+      "ok",
+    );
   });
 
   it("segredos da descrição e dos comentários saem redigidos", async () => {

@@ -1,6 +1,7 @@
 // Jobs que a API enfileira e espera na feature 011 (ADR-0014): a releitura da tarefa no issue tracker para o
 // contexto da spec e a validação de conflito com as regras. Os dois têm uma tentativa só (o dev está
-// esperando) e o resultado some do Redis em um minuto: os dados e o resultado carregam conteúdo do tenant.
+// esperando) e carregam conteúdo do tenant nos dados e no resultado: a API apaga o job assim que lê o
+// resultado, e o worker apaga o que termina depois do prazo (`expiresAt`), quando ninguém espera mais.
 import type { RuleSeverity } from "../rules/rule.js";
 
 /** Fila própria do julgamento interativo, para não esperar atrás das varreduras da fila `rules`. */
@@ -9,6 +10,11 @@ export const RULE_CONFLICT_JOB = "rule_conflict.check";
 /** Roda na fila `workflow`, como a entrada na pipeline. */
 export const ISSUE_CONTEXT_JOB = "issue.context";
 
+/**
+ * O `age: 60` é só a reserva: o BullMQ apaga por idade apenas quando outro job da mesma fila termina, e a
+ * limpeza de verdade é a da API e a do worker. `removeOnComplete: true` não serve: o job que termina antes de
+ * a API conferir o estado (`waitUntilFinished`) sumiria, e a espera falharia com o resultado pronto.
+ */
 export const SPEC_WAIT_JOB_OPTIONS = {
   attempts: 1,
   removeOnComplete: { age: 60 },
@@ -21,6 +27,8 @@ export const ISSUE_CONTEXT_LIMITS = { comments: 50, commentBody: 20_000 } as con
 export interface IssueContextJobData {
   tenantId: string;
   issueId: string;
+  /** Até quando a API espera (epoch em ms), como no `rule_conflict.check`. */
+  expiresAt?: number;
 }
 
 export interface IssueContextComment {
@@ -52,9 +60,15 @@ export interface RuleConflictJobData {
   expiresAt?: number;
 }
 
-/** O job do conflito chegou depois de a API desistir de esperar. */
-export const isRuleConflictJobExpired = (job: Pick<RuleConflictJobData, "expiresAt">, now: number) =>
-  job.expiresAt !== undefined && now > job.expiresAt;
+/**
+ * O job que a API espera (`issue.context` ou `rule_conflict.check`) passou do prazo: a API já respondeu 503.
+ * Antes de rodar, o worker o descarta; depois de terminar, o apaga do Redis (os dados são do tenant).
+ */
+export const isSpecWaitJobExpired = (job: { expiresAt?: unknown }, now: number) =>
+  typeof job.expiresAt === "number" && now > job.expiresAt;
+
+/** Nomes dos jobs que a API enfileira e espera nesta feature. */
+export const SPEC_WAIT_JOBS: readonly string[] = [ISSUE_CONTEXT_JOB, RULE_CONFLICT_JOB];
 
 export interface RuleConflictFinding {
   ruleVersionId: string;

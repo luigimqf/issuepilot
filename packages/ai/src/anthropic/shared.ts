@@ -18,9 +18,22 @@ export const DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-5";
  */
 export const SERVER_SIDE_FALLBACK_BETA = "server-side-fallback-2026-07-01";
 
+/** Opções de um pedido (as do SDK que os adapters usam): prazo de cada tentativa e novas tentativas. */
+export interface AnthropicRequestOptions {
+  timeout?: number;
+  maxRetries?: number;
+}
+
 /** O que os adapters usam do SDK (os testes passam um cliente simulado, sem rede). */
 export interface AnthropicMessagesClient {
-  beta: { messages: { create(params: MessageCreateParamsNonStreaming): Promise<BetaMessage> } };
+  beta: {
+    messages: {
+      create(
+        params: MessageCreateParamsNonStreaming,
+        options?: AnthropicRequestOptions,
+      ): Promise<BetaMessage>;
+    };
+  };
 }
 
 export interface AnthropicClientOptions {

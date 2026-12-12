@@ -5,7 +5,7 @@
 import type { SpecConflictJudge } from "@issue-pilot/ai";
 import type { DbClient } from "@issue-pilot/db";
 import {
-  isRuleConflictJobExpired,
+  isSpecWaitJobExpired,
   RULE_CONFLICT_SUBJECTS,
   type RuleConflictJobData,
   type RuleConflictJobResult,
@@ -43,6 +43,6 @@ export async function processRuleConflict(
 ): Promise<RuleConflictJobResult> {
   if (!isJobData(data)) return { status: "unavailable" };
   // Ninguém espera mais (a API desistiu, ou o worker ficou parado e a fila acumulou): sem chamada paga.
-  if (isRuleConflictJobExpired(data, (deps.now ?? Date.now)())) return { status: "unavailable" };
+  if (isSpecWaitJobExpired(data, (deps.now ?? Date.now)())) return { status: "unavailable" };
   return checkRuleConflict(deps, data);
 }

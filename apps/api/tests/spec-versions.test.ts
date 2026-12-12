@@ -2,10 +2,12 @@
 // A validação de conflito roda no worker (ADR-0014): aqui a fila é simulada e o teste diz o veredito.
 import {
   issueSchema,
+  SPEC_LIMITS,
   SPEC_MESSAGES,
   specConflictText,
   specSchema,
   specVersionSchema,
+  type SpecConflictTextInput,
 } from "@issue-pilot/contracts";
 import { specContentSha256 } from "@issue-pilot/contracts/spec-hash";
 import type { RuleConflictJobData } from "@issue-pilot/domain";
@@ -461,6 +463,33 @@ describe("POST /issues/{issueKey}/spec/versions", () => {
     }
     // A recusa vem antes de pedir o veredito: nenhuma chamada de IA à toa.
     expect(t.workflowQueue.conflictChecks).toEqual([]);
+  });
+
+  it("texto julgado acima de 100 mil caracteres (spec + critérios + tarefas novas): 400 sem pedir veredito", async () => {
+    const f = await healthyTenant(t);
+    const issue = await generating(t, f);
+    t.workflowQueue.conflictChecks.length = 0;
+    // Cada campo dentro do próprio limite; a soma passa.
+    const judged = (b: ReturnType<typeof versionBody>) =>
+      specConflictText(b as unknown as SpecConflictTextInput);
+    // O `spec.md` no limite do campo (100 mil); com os critérios e as tarefas novas, a soma passa.
+    const full = contentMd("x".repeat(SPEC_LIMITS.contentMd - contentMd().length));
+    expect(full.length).toBe(SPEC_LIMITS.contentMd);
+    const body = versionBody(f, { contentMd: full });
+    expect(judged(body).length).toBeGreaterThan(SPEC_LIMITS.conflictText);
+    const res = await save(t, f, issue.externalKey, body);
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({
+      code: "VALIDATION_ERROR",
+      message: SPEC_MESSAGES.specTooLong,
+    });
+    expect(t.workflowQueue.conflictChecks).toEqual([]);
+    // No limite, salva.
+    const fits = versionBody(f);
+    const room = SPEC_LIMITS.conflictText - judged(fits).length;
+    const atLimit = versionBody(f, { contentMd: contentMd("x".repeat(room - 2)) });
+    expect(judged(atLimit).length).toBeLessThanOrEqual(SPEC_LIMITS.conflictText);
+    await ok(save(t, f, issue.externalKey, atLimit), 201);
   });
 
   it("corrida: outra sessão salva enquanto esta espera o veredito; a segunda recebe 409 e nada é gravado em dobro", async () => {

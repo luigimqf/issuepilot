@@ -1,7 +1,7 @@
 // Ferramentas da spec e do checkpoint 1 (feature 011): `get_issue_context`, `check_rule_conflict`, `save_spec`,
 // `approve_checkpoint` e `restore_spec`, pelo transporte em memória do SDK, com a API e os arquivos locais
 // simulados.
-import { specConflictText } from "@issue-pilot/contracts";
+import { SPEC_LIMITS, SPEC_MESSAGES, specConflictText } from "@issue-pilot/contracts";
 import { specContentSha256 } from "@issue-pilot/contracts/spec-hash";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -597,6 +597,20 @@ describe("check_rule_conflict", () => {
     expect(h.apiCalls()[1]!.body).toMatchObject({ subject: "feedback", text: "# Spec" });
   });
 
+  it("spec que, com os critérios e as tarefas novas, passa de 100 mil caracteres: recusa sem chamar o servidor", async () => {
+    const h = await harness({
+      routes: [session(), route({ verdict: "ok", conflicts: [], scopeChange: {} })],
+    });
+    const acceptanceCriteria = [{ code: "AC-1", text: "Gera o QR Code." }];
+    const result = await h.call("check_rule_conflict", {
+      ...args,
+      text: "x".repeat(SPEC_LIMITS.conflictText),
+      acceptanceCriteria,
+    });
+    expect(result).toEqual({ text: SPEC_MESSAGES.specTooLong, isError: true });
+    expect(h.apiCalls()).toEqual([]);
+  });
+
   it("validação indisponível (503): o texto do servidor", async () => {
     const message =
       "Não foi possível validar a spec contra as regras agora. Tente de novo em instantes.";
@@ -666,6 +680,18 @@ describe("save_spec", () => {
     const plan = h.files.files.get(`${ROOT}|${KEY}|plan.json`)!;
     expect(JSON.parse(plan)).toEqual(planOf(1));
     expect(plan).toBe(`${JSON.stringify(planOf(1), null, 2)}\n`);
+  });
+
+  it("texto julgado acima de 100 mil caracteres: recusa sem enviar (o corpo poderia passar de 1 MB)", async () => {
+    const h = await harness({ routes: [session(), created()] });
+    const result = await h.call(
+      "save_spec",
+      // O `spec.md` no limite do campo; com os critérios e a tarefa nova, passa.
+      input({ contentMd: `${CONTENT}${"x".repeat(SPEC_LIMITS.conflictText - CONTENT.length)}` }),
+    );
+    expect(result).toEqual({ text: SPEC_MESSAGES.specTooLong, isError: true });
+    expect(h.apiCalls()).toEqual([]);
+    expect(h.files.writes).toEqual([]);
   });
 
   it("o que o agente quer guardar no plan.json segue no pedido; a chave, a versão e as tarefas são do servidor", async () => {

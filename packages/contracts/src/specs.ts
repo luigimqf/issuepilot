@@ -204,6 +204,9 @@ export const SPEC_MESSAGES = {
   unknownTask: (task: string) => `A tarefa ${task} não existe nesta spec.`,
   alreadyInvalidated: (task: string) => `A tarefa ${task} já foi invalidada.`,
   unknownSources: "As fontes citam uma versão de regra ou de documento que não existe.",
+  /** O texto julgado (`specConflictText`) passou de `SPEC_LIMITS.conflictText` (quarta revisão). */
+  specTooLong:
+    "A spec passou do tamanho máximo de 100 mil caracteres, contando os critérios de aceite e as tarefas novas do plano. Resuma e salve de novo.",
   notGitRepository:
     "Esta pasta não é um repositório Git. Abra o Claude Code na pasta do repositório da tarefa.",
   claudeMdCommitUnknown:
@@ -246,6 +249,10 @@ export interface SpecConflictTextInput {
  * para o veredito guardado no worker servir às duas chamadas. Mudar o formato só custa uma chamada a mais
  * enquanto os dois lados não forem atualizados.
  */
+/** O texto julgado passa do limite de `POST /rule-conflict-checks` (o `save_spec` e a pré-checagem recusam). */
+export const specConflictTextTooLong = (input: SpecConflictTextInput): boolean =>
+  specConflictText(input).length > SPEC_LIMITS.conflictText;
+
 export function specConflictText(input: SpecConflictTextInput): string {
   const added = input.planTasks.filter((task) => task.action === "add");
   return [

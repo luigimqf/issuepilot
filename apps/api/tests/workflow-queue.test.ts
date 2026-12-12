@@ -18,7 +18,12 @@ import { Redis } from "ioredis";
 import { uuidv7 } from "uuidv7";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config.js";
-import { BullWorkflowQueue, type JobQueue, type JobRunner } from "../src/infra/queues.js";
+import {
+  BullWorkflowQueue,
+  CONFLICTS_EVENTS_MAX_LEN,
+  type JobQueue,
+  type JobRunner,
+} from "../src/infra/queues.js";
 
 interface Added {
   name: string;
@@ -563,7 +568,7 @@ describe("BullWorkflowQueue: contexto da spec e validação de conflito com espe
     explanation: "Loga o CPF.",
   };
 
-  it("contexto: job na fila workflow, uma tentativa, resultado guardado por 60 s; o conteúdo volta inteiro", async () => {
+  it("contexto: job na fila workflow, uma tentativa, com o prazo da espera; o conteúdo volta inteiro", async () => {
     const answer = {
       status: "ok",
       description: "## Contexto\n\nPix.",
@@ -571,9 +576,14 @@ describe("BullWorkflowQueue: contexto da spec e validação de conflito com espe
     };
     const { runs, queue } = runnerOf(async () => answer);
     const job = contextJob();
+    const before = Date.now();
     expect(await queue.runIssueContext(job)).toEqual(answer);
     expect(runs).toHaveLength(1);
     expect(runs[0]).toMatchObject({ name: ISSUE_CONTEXT_JOB, data: job, waitMs: 120 });
+    // O prazo vai no job: o worker não lê o Jira depois dele e apaga o job que terminar tarde.
+    const { expiresAt } = runs[0]!.data as { expiresAt: number };
+    expect(expiresAt).toBeGreaterThanOrEqual(before + 120);
+    expect(expiresAt).toBeLessThanOrEqual(Date.now() + 120);
     expect(runs[0]!.queue ?? WORKFLOW_QUEUE).toBe(WORKFLOW_QUEUE);
     expect(runs[0]!.opts).toEqual({
       attempts: 1,
@@ -751,11 +761,46 @@ describe("BullWorkflowQueue.forRedis: fila conflicts de verdade (Redis local)", 
     });
   }, 20_000);
 
+  it("resultado lido: o job sai do Redis na hora, com os dados e o resultado (conteúdo do tenant)", async () => {
+    // `skipMetasUpdate`: esta `Queue` só lê; sem isso, ela regravaria o tamanho do histórico de eventos.
+    const inspect = (name: string) =>
+      new Queue(name, { connection: workerRedis, prefix, skipMetasUpdate: true });
+    const conflicts = inspect(CONFLICTS_QUEUE);
+    const workflow = inspect(WORKFLOW_QUEUE);
+    try {
+      expect(await queue.runRuleConflictCheck(job("# Spec lida"))).toMatchObject({ status: "ok" });
+      expect(await queue.runIssueContext({ tenantId: uuidv7(), issueId: uuidv7() })).toMatchObject({
+        status: "ok",
+      });
+      for (const q of [conflicts, workflow]) {
+        expect(await q.getJobCountByTypes("completed", "failed", "wait", "active")).toBe(0);
+      }
+      // O histórico de eventos da fila `conflicts` (o fim do job leva o resultado) fica curto.
+      expect(await workerRedis.hget(`${prefix}:${CONFLICTS_QUEUE}:meta`, "opts.maxLenEvents")).toBe(
+        String(CONFLICTS_EVENTS_MAX_LEN),
+      );
+    } finally {
+      await conflicts.close();
+      await workflow.close();
+    }
+  }, 20_000);
+
   it("job que falha no worker vira timeout, sem esperar o prazo inteiro", async () => {
     vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
     const started = Date.now();
     expect(await queue.runRuleConflictCheck(job("falha"))).toEqual({ status: "timeout" });
     expect(Date.now() - started).toBeLessThan(4_000);
+    // O job falho também sai (o texto julgado estava nos dados).
+    const inspect = new Queue(CONFLICTS_QUEUE, {
+      connection: workerRedis,
+      prefix,
+      skipMetasUpdate: true,
+    });
+    try {
+      expect(await inspect.getJobCountByTypes("failed")).toBe(0);
+    } finally {
+      await inspect.close();
+    }
   }, 20_000);
 
   it("worker parado: estourado o prazo, o job sai da fila com o texto (nada fica esperando no Redis)", async () => {

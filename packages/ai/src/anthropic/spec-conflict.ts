@@ -33,6 +33,15 @@ import {
  */
 export const SPEC_CONFLICT_EFFORT = "medium";
 
+/**
+ * Prazo de cada pedido do juiz e sem novas tentativas do SDK (o padrão é 10 minutos e duas novas tentativas).
+ * A fila `conflicts` roda 4 julgamentos por vez: com o padrão, um pico de lentidão ou de sobrecarga da Claude
+ * API prenderia as 4 vagas por minutos, e todo pedido de todo dev venceria o prazo na fila (503). Com 60 s,
+ * o julgamento que passa da espera da API (no máximo 29 s) ainda termina e guarda o veredito para a
+ * repetição (ADR-0014); quem falha volta como erro do job, e o dev repete.
+ */
+export const SPEC_CONFLICT_REQUEST_OPTIONS = { timeout: 60_000, maxRetries: 0 } as const;
+
 const verdictSchema = z.object({
   conflicts: z.array(z.object({ rule: z.enum(SPEC_CONFLICT_RULE_KEYS), explanation: z.string() })),
 });
@@ -50,30 +59,33 @@ export class AnthropicSpecConflictJudge implements SpecConflictJudge {
     if (input.rules.length === 0) return { conflicts: [], usages: [] };
 
     const { textBlock, rulesBlock, ruleKeys } = buildSpecConflictMessage(input);
-    const response = await this.anthropic.get().beta.messages.create({
-      model: this.anthropic.model,
-      max_tokens: 8000,
-      betas: [SERVER_SIDE_FALLBACK_BETA],
-      fallbacks: "default",
-      system: SPEC_CONFLICT_SYSTEM_PROMPT,
-      messages: [
-        {
-          role: "user",
-          content: [
-            {
-              type: "text",
-              text: textBlock,
-              ...(input.cacheText ? { cache_control: { type: "ephemeral" as const } } : {}),
-            },
-            { type: "text", text: rulesBlock },
-          ],
+    const response = await this.anthropic.get().beta.messages.create(
+      {
+        model: this.anthropic.model,
+        max_tokens: 8000,
+        betas: [SERVER_SIDE_FALLBACK_BETA],
+        fallbacks: "default",
+        system: SPEC_CONFLICT_SYSTEM_PROMPT,
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "text",
+                text: textBlock,
+                ...(input.cacheText ? { cache_control: { type: "ephemeral" as const } } : {}),
+              },
+              { type: "text", text: rulesBlock },
+            ],
+          },
+        ],
+        output_config: {
+          effort: SPEC_CONFLICT_EFFORT,
+          format: { type: outputFormat.type, schema: outputFormat.schema },
         },
-      ],
-      output_config: {
-        effort: SPEC_CONFLICT_EFFORT,
-        format: { type: outputFormat.type, schema: outputFormat.schema },
       },
-    });
+      SPEC_CONFLICT_REQUEST_OPTIONS,
+    );
     const usages = usagesOf(response, this.anthropic.model);
     // Mensagens fixas: nunca a saída do modelo (vai para o log e para o `failedReason` do BullMQ).
     const fail = (message: string) => new AiOutputError("invalid_output", message, usages);

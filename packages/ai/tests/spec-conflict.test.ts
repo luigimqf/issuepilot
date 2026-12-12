@@ -11,6 +11,7 @@ import {
   SECRET_PLACEHOLDER,
   SERVER_SIDE_FALLBACK_BETA,
   SPEC_CONFLICT_EFFORT,
+  SPEC_CONFLICT_REQUEST_OPTIONS,
   SPEC_CONFLICT_MAX_RULES,
   SPEC_CONFLICT_PROMPT_VERSION,
   SPEC_CONFLICT_SYSTEM_PROMPT,
@@ -174,11 +175,13 @@ function stubClient(response: {
   usage?: Record<string, unknown>;
 }) {
   const requests: CreateParams[] = [];
+  const options: unknown[] = [];
   const client = {
     beta: {
       messages: {
-        create: async (params: CreateParams) => {
+        create: async (params: CreateParams, requestOptions?: unknown) => {
           requests.push(params);
+          options.push(requestOptions);
           return {
             model: params.model,
             stop_reason: response.stop_reason ?? "end_turn",
@@ -189,7 +192,7 @@ function stubClient(response: {
       },
     },
   } as unknown as AnthropicMessagesClient;
-  return { client, requests };
+  return { client, requests, options };
 }
 
 const json = (value: unknown) => JSON.stringify(value);
@@ -220,6 +223,13 @@ describe("AnthropicSpecConflictJudge", () => {
     expect(verdict.usages).toEqual([
       { provider: "anthropic", model: "modelo-x", inputTokens: 940, outputTokens: 30 },
     ]);
+  });
+
+  it("o pedido tem prazo próprio e não é repetido pelo SDK (a fila conflicts não fica presa)", async () => {
+    const { judge, options } = judgeWith({ text: json({ conflicts: [] }) });
+    await judge.judge({ subject: "spec", text: SPEC, rules: [LOGS] });
+    expect(options).toEqual([{ timeout: 60_000, maxRetries: 0 }]);
+    expect(SPEC_CONFLICT_REQUEST_OPTIONS).toEqual({ timeout: 60_000, maxRetries: 0 });
   });
 
   it("o pedido: texto e regras só na mensagem do usuário, esforço explícito e fallback", async () => {

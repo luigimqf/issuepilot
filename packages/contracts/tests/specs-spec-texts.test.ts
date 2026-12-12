@@ -84,6 +84,7 @@ describe("textos × tabela da spec 011", () => {
       fill(specText("Tarefa já invalidada"), { "T-n": "T-3" }),
     );
     expect(M.unknownSources).toBe(specText("Fonte inexistente"));
+    expect(M.specTooLong).toBe(specText("Spec grande demais"));
   });
 
   it("CLI: pasta fora de repositório Git e commit do CLAUDE.md desconhecido", () => {

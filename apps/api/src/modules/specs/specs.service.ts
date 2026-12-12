@@ -7,6 +7,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import {
   SPEC_MESSAGES,
   specConflictText,
+  specConflictTextTooLong,
   type ApprovalInput,
   type Issue,
   type RuleConflict,
@@ -108,11 +109,16 @@ export class SpecsService {
       const currentVersion = spec?.spec.currentVersion ?? 0;
       if (input.baseVersion !== currentVersion) throw staleOnSave(currentVersion);
       const checked = validateSpecVersion(input, spec?.tasks ?? []);
-      if (!checked.ok) {
-        throw ApiError.validation(
-          checked.errors.map((error) => error.message).join(" "),
-          checked.errors,
-        );
+      // O texto julgado tem o limite do `POST /rule-conflict-checks`: acima dele, o modelo não julga de uma vez
+      // (e a pré-checagem da mesma spec seria recusada).
+      const errors = [
+        ...(checked.ok ? [] : checked.errors),
+        ...(specConflictTextTooLong(input)
+          ? [{ field: "contentMd", message: SPEC_MESSAGES.specTooLong }]
+          : []),
+      ];
+      if (!checked.ok || errors.length > 0) {
+        throw ApiError.validation(errors.map((error) => error.message).join(" "), errors);
       }
       const missing = [
         ...(await specsRepo.missingRuleVersionIds(tx, input.sources.ruleVersionIds)),

@@ -6,10 +6,12 @@ import {
   ISSUE_CONTEXT_JOB,
   ISSUE_STATES,
   invalidTransitionMessage,
+  isSpecWaitJobExpired,
   RULE_CONFLICT_JOB,
   ruleConflictVerdict,
   SPEC_GENERATION_SOURCES,
   SPEC_WAIT_JOB_OPTIONS,
+  SPEC_WAIT_JOBS,
   SPEC_WRONG_STATE_MESSAGE,
 } from "../src/index.js";
 
@@ -91,12 +93,20 @@ describe("jobs da spec (ADR-0014)", () => {
     expect(CONFLICTS_QUEUE).toBe("conflicts");
     expect(RULE_CONFLICT_JOB).toBe("rule_conflict.check");
     expect(ISSUE_CONTEXT_JOB).toBe("issue.context");
-    // Uma tentativa (o dev está esperando) e o resultado some do Redis em um minuto.
+    // Uma tentativa (o dev está esperando); a idade é só a reserva da limpeza feita pela API e pelo worker.
+    expect(SPEC_WAIT_JOBS).toEqual([ISSUE_CONTEXT_JOB, RULE_CONFLICT_JOB]);
     expect(SPEC_WAIT_JOB_OPTIONS).toEqual({
       attempts: 1,
       removeOnComplete: { age: 60 },
       removeOnFail: { age: 60 },
     });
+  });
+
+  it("prazo de quem espera: só vence depois do instante marcado; sem prazo (ou fora do formato), nunca", () => {
+    expect(isSpecWaitJobExpired({ expiresAt: 1000 }, 1000)).toBe(false);
+    expect(isSpecWaitJobExpired({ expiresAt: 1000 }, 1001)).toBe(true);
+    expect(isSpecWaitJobExpired({}, Number.MAX_SAFE_INTEGER)).toBe(false);
+    expect(isSpecWaitJobExpired({ expiresAt: "1000" }, 2000)).toBe(false);
   });
 
   it("veredito: blocker é conflito, só warning é aviso, info não conta", () => {

@@ -18,6 +18,7 @@ import {
   SPEC_LIMITS,
   SPEC_MESSAGES,
   specConflictText,
+  specConflictTextTooLong,
   type Issue,
   type IssueContext,
   type IssueStatus,
@@ -317,8 +318,8 @@ export function registerSpecTools(server: McpServer, deps: ToolDeps): void {
       guarded(deps, "pipeline", async () => {
         const { token, repository } = await deps.session.require("pipeline");
         // O mesmo texto que o `save_spec` julga (spec, critérios e tarefas novas): o servidor reaproveita o
-        // veredito guardado. Acima do limite da rota, vai só a spec (o `save_spec` julga o resto).
-        const composed =
+        // veredito guardado. Acima do limite da rota, o `save_spec` também recusaria: a IA resume antes.
+        const judged =
           subject === "spec" && acceptanceCriteria
             ? specConflictText({
                 contentMd: content,
@@ -326,7 +327,8 @@ export function registerSpecTools(server: McpServer, deps: ToolDeps): void {
                 planTasks: planTasks ?? [],
               })
             : content;
-        const judged = composed.length <= SPEC_LIMITS.conflictText ? composed : content;
+        if (judged.length > SPEC_LIMITS.conflictText)
+          throw new ToolError(SPEC_MESSAGES.specTooLong);
         const check = await deps.api.request<RuleConflictCheck>("POST", "/rule-conflict-checks", {
           token,
           agent,
@@ -390,6 +392,8 @@ export function registerSpecTools(server: McpServer, deps: ToolDeps): void {
         const claudeMdCommitSha =
           (await deps.specFiles.lastCommit(root, CLAUDE_MD_FILE)) ?? repository!.claudeMdCommitSha;
         if (!claudeMdCommitSha) throw new ToolError(MESSAGES.claudeMdCommitUnknown);
+        // O servidor recusaria com o mesmo texto; aqui, sem mandar um corpo que pode passar de 1 MB.
+        if (specConflictTextTooLong(input)) throw new ToolError(SPEC_MESSAGES.specTooLong);
         const key = input.issueKey;
         let spec: Spec;
         try {

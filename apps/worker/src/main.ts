@@ -1,4 +1,4 @@
-import { Queue, Worker } from "bullmq";
+import { Queue, Worker, type Job } from "bullmq";
 import { createAiClients } from "@issue-pilot/ai";
 import { createDbClient } from "@issue-pilot/db";
 import {
@@ -33,6 +33,7 @@ import { log } from "./logger.js";
 import { cancelIssueComment, enqueueIssueComment, enqueueIssueSync } from "./workflow/enqueue.js";
 import { createQueues } from "./queues.js";
 import { schedulersEnabled, syncSchedulers } from "./schedulers.js";
+import { removeAbandonedSpecJob } from "./specs/abandoned-jobs.js";
 
 const redisUrl = process.env.REDIS_URL;
 if (!redisUrl) throw new Error("Variável REDIS_URL não definida (veja .env.example).");
@@ -173,6 +174,18 @@ const workers = queues.map(({ name, processor, concurrency, backoffStrategy, onC
     concurrency: concurrency ?? 1,
     ...(backoffStrategy ? { settings: { backoffStrategy } } : {}),
   });
+  // Job de espera da spec que terminou depois do prazo: ninguém lê o resultado, e ele carrega conteúdo do
+  // tenant (ver specs/abandoned-jobs.ts).
+  const dropAbandoned = (job: Job | undefined) => {
+    removeAbandonedSpecJob(job).catch((error: unknown) =>
+      log("warn", "não foi possível apagar o job vencido", {
+        queue: name,
+        error: error instanceof Error ? error.name : "erro",
+      }),
+    );
+  };
+  worker.on("completed", dropAbandoned);
+  worker.on("failed", dropAbandoned);
   if (onCompleted) {
     worker.on("completed", (job) => {
       onCompleted(job).catch((error: unknown) =>

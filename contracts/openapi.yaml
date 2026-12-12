@@ -1959,8 +1959,12 @@ paths:
         usado nesta spec."); `invalidate` e `keep` só de tarefa que existe; todo AC coberto por ao menos uma
         tarefa não invalidada ("O {AC-n} não é coberto por nenhuma tarefa do plano."). Tarefa da versão anterior
         que não aparece em `planTasks` é mantida; tarefa mantida que cita um AC removido também é recusada. As
-        versões de regra e de documento de `sources` precisam existir no tenant. Com mais de um problema, a
+        versões de regra e de documento de `sources` precisam existir no tenant. O texto julgado (o `contentMd`
+        seguido dos critérios de aceite e das tarefas novas, abaixo) tem no máximo 100 000 caracteres, o limite do
+        `text` de `checkRuleConflict` ("A spec passou do tamanho máximo de 100 mil caracteres, contando os
+        critérios de aceite e as tarefas novas do plano. Resuma e salve de novo."). Com mais de um problema, a
         mensagem traz todos os textos. Estas recusas vêm antes da validação de conflito (nenhuma chamada de IA).
+        Corpo acima de 1 MB (limite do JSON em toda a API) → 413.
         Em seguida, pendência bloqueante na saúde da configuração do repositório → 422 CONFIG_INCOMPLETE (o corpo
         da resposta `ConfigIncomplete`, com `checks`; a versão do plugin só é conferida em `getIssueContext`).
         Depois, a validação de conflito do servidor (a mesma de `checkRuleConflict`, ADR-0014), sobre o `contentMd`
@@ -1995,6 +1999,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "422": { $ref: "#/components/responses/SpecRejected" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
@@ -3269,7 +3274,7 @@ components:
       properties:
         repositoryId: { type: string, format: uuid, description: repositório local do dev (do projeto da tarefa) }
         baseVersion: { type: integer, minimum: 0, description: versão sobre a qual a IA trabalhou (0 = primeira); conflito se não for a atual }
-        contentMd: { type: string, minLength: 1, maxLength: 100000, description: "o `spec.md`; mesmo limite do texto de `checkRuleConflict`" }
+        contentMd: { type: string, minLength: 1, maxLength: 100000, description: "o `spec.md`; mesmo limite do texto de `checkRuleConflict`, que vale também para o `spec.md` somado aos critérios e às tarefas novas" }
         planJson: { type: object, additionalProperties: true, description: "o que o agente quer guardar no `plan.json` além do plano; o servidor sobrescreve `issueKey`, `specVersion` e `tasks`" }
         acceptanceCriteria:
           type: array

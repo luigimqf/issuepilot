@@ -50,7 +50,7 @@ import {
   type RuleConsistencyJobData,
   type WebhookEventsJobData,
 } from "@issue-pilot/domain";
-import { Queue, QueueEvents, type JobsOptions } from "bullmq";
+import { Queue, QueueEvents, type JobsOptions, type QueueOptions } from "bullmq";
 import type { Redis } from "ioredis";
 import { describeForLog } from "../common/errors/error.filter.js";
 
@@ -122,9 +122,10 @@ export const RULE_CONFLICT_DEFAULT_WAIT_MS = 25_000;
 export interface JobRunner {
   /**
    * Rejeita se o job falhar, se a fila não aceitar ou se passar de `waitMs`. `queue` é a fila do job (padrão:
-   * `workflow`). Com `removeOnTimeout`, o job que ainda não começou sai da fila quando a espera acaba (os jobs
-   * da spec, que carregam conteúdo do tenant e não servem a mais ninguém; a entrada na pipeline fica, porque o
-   * pedido seguinte do dev espera o mesmo job).
+   * `workflow`). Com `disposable`, o job sai do Redis quando a espera acaba: com o resultado lido, ou sem ele,
+   * se ainda não começou (os jobs da spec, que carregam conteúdo do tenant e não servem a mais ninguém; a
+   * entrada na pipeline fica, porque o pedido seguinte do dev espera o mesmo job). O job que já roda quando a
+   * espera estoura é apagado pelo worker ao terminar (`apps/worker/src/specs/abandoned-jobs.ts`).
    */
   run(
     name: string,
@@ -132,7 +133,7 @@ export interface JobRunner {
     opts: JobsOptions,
     waitMs: number,
     queue?: string,
-    removeOnTimeout?: boolean,
+    disposable?: boolean,
   ): Promise<unknown>;
   close?(): Promise<void>;
 }
@@ -158,14 +159,18 @@ class BullJobRunner implements JobRunner {
     opts: JobsOptions,
     waitMs: number,
     queueName: string = WORKFLOW_QUEUE,
-    removeOnTimeout = false,
+    disposable = false,
   ): Promise<unknown> {
     try {
       let channel = this.channels.get(queueName);
       if (!channel) {
         const eventsRedis = this.redis.duplicate({ maxRetriesPerRequest: null });
         channel = {
-          queue: new Queue(queueName, { connection: this.redis, prefix: this.prefix }),
+          queue: new Queue(queueName, {
+            connection: this.redis,
+            prefix: this.prefix,
+            ...queueStreamOptions(queueName),
+          }),
           events: new QueueEvents(queueName, { connection: eventsRedis, prefix: this.prefix }),
           eventsRedis,
         };
@@ -174,15 +179,20 @@ class BullJobRunner implements JobRunner {
       // Sem isto, o job poderia terminar antes de o `QueueEvents` começar a ouvir.
       await channel.events.waitUntilReady();
       const job = await channel.queue.add(name, data, opts);
+      let value: unknown;
       try {
-        return await job.waitUntilFinished(channel.events, waitMs);
+        value = await job.waitUntilFinished(channel.events, waitMs);
       } catch (error) {
         // Ninguém espera mais o resultado: o job que ainda não começou sai da fila, com os dados (conteúdo do
-        // tenant, como o texto da spec). Job já rodando está travado pelo worker e não sai; o do conflito
-        // também carrega o prazo (`expiresAt`), e o worker o descarta sem chamar a IA.
-        if (removeOnTimeout) await job.remove().catch(() => undefined);
+        // tenant, como o texto da spec). Job já rodando está travado pelo worker e não sai: ele carrega o prazo
+        // (`expiresAt`), e o worker o apaga ao terminar. O que falhou sai aqui.
+        if (disposable) await job.remove().catch(() => undefined);
         throw error;
       }
+      // Resultado lido: os dados e o resultado (a descrição da tarefa, as explicações do modelo) saem do Redis
+      // agora, sem esperar a limpeza por idade do BullMQ, que só roda quando outro job da fila termina.
+      if (disposable) await job.remove().catch(() => undefined);
+      return value;
     } catch (error) {
       // A conexão do BullMQ não se recupera de uma inicialização que falhou: sem Redis, recria no próximo
       // pedido. (Prazo estourado com o Redis no ar não é motivo para recriar.)
@@ -199,6 +209,20 @@ class BullJobRunner implements JobRunner {
     );
     for (const channel of channels) channel.eventsRedis.disconnect();
   }
+}
+
+/**
+ * Tamanho do histórico de eventos da fila `conflicts` (aproximado: o Redis apara em blocos). O evento de fim
+ * de job leva o resultado (as explicações do modelo), e o padrão do BullMQ guarda 10 000 eventos. Só a API
+ * cria a `Queue` desta fila (o worker usa `Worker`, que não grava a configuração): o valor vale para todos.
+ * A fila `workflow` fica com o padrão: outras `Queue` dela, na API e no worker, gravariam o valor delas.
+ */
+export const CONFLICTS_EVENTS_MAX_LEN = 100;
+
+function queueStreamOptions(queueName: string): Pick<QueueOptions, "streams"> {
+  return queueName === CONFLICTS_QUEUE
+    ? { streams: { events: { maxLen: CONFLICTS_EVENTS_MAX_LEN } } }
+    : {};
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -611,7 +635,8 @@ export class BullWorkflowQueue implements WorkflowQueue {
   async runIssueContext(job: IssueContextJobData): Promise<IntakeRun<IssueContextJobResult>> {
     const result = await this.runAndWait(
       ISSUE_CONTEXT_JOB,
-      job,
+      // O prazo deixa o worker pular a leitura do Jira e apagar o job que termina depois que a API desistiu.
+      { ...job, expiresAt: Date.now() + this.contextWaitMs },
       SPEC_WAIT_JOB_OPTIONS,
       this.contextWaitMs,
       WORKFLOW_QUEUE,

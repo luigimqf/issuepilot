@@ -83,7 +83,11 @@ export {
   FAKE_CLAUDE_MD_CONSISTENCY_MODEL,
   FakeClaudeMdRuleJudge,
 } from "./fake/claude-md-judge.js";
-export { AnthropicSpecConflictJudge, SPEC_CONFLICT_EFFORT } from "./anthropic/spec-conflict.js";
+export {
+  AnthropicSpecConflictJudge,
+  SPEC_CONFLICT_EFFORT,
+  SPEC_CONFLICT_REQUEST_OPTIONS,
+} from "./anthropic/spec-conflict.js";
 export type {
   SpecConflict,
   SpecConflictInput,

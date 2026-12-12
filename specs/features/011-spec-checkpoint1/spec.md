@@ -138,6 +138,7 @@ Funcionalidade: Spec e checkpoint 1
 | Pasta fora de repositório Git (CLI; aprovado na revisão) | Esta pasta não é um repositório Git. Abra o Claude Code na pasta do repositório da tarefa. |
 | Commit do CLAUDE.md desconhecido (CLI; aprovado na revisão) | Não encontrei o commit do CLAUDE.md deste repositório. Rode /issue-pilot:doc para ver como resolver. |
 | Pasta da spec fora do repositório (CLI; terceira revisão, aprovado) | O caminho .issue-pilot/specs/{key}/ passa por um link simbólico para fora do repositório. Remova o link e rode /issue-pilot:approve --id {key} para restaurar a versão registrada. |
+| Spec grande demais (400; quarta revisão, aprovado) | A spec passou do tamanho máximo de 100 mil caracteres, contando os critérios de aceite e as tarefas novas do plano. Resuma e salve de novo. |
 
 ## Decisões registradas
 
@@ -206,11 +207,19 @@ Funcionalidade: Spec e checkpoint 1
     - os arquivos da spec não são gravados por um caminho que passe por link simbólico para fora do repositório (um link commitado em `.issue-pilot/specs/` levaria a gravação para fora da pasta do dev): a ferramenta recusa com o texto "Pasta da spec fora do repositório" (aprovado por Luigi em 2026-12-11), e a versão já salva no servidor é restaurada pelo `approve` depois de remover o link;
     - o comando `approve` deixa claro que, nos casos de divergência e de spec ausente, a pergunta ao dev vem antes de terminar.
 
+- Quarta revisão independente (2026-12-11; Luigi pediu a correção das ressalvas e escolheu as saídas):
+  - **Conteúdo do tenant no Redis:** os jobs que a API espera (`issue.context` e `rule_conflict.check`) saem do Redis assim que a API lê o resultado; o que termina depois do prazo (`expiresAt`, que o `issue.context` também passou a levar) é apagado pelo worker. O `age: 60` do BullMQ ficou só como reserva: ele só é aplicado quando outro job da mesma fila termina, e numa fila parada o texto da spec ficava no Redis sem prazo. O histórico de eventos da fila `conflicts` (o fim do job leva as explicações do modelo) guarda cerca de 100 eventos; o da fila `workflow` segue o padrão do BullMQ (ADR-0014).
+  - **Prazo do juiz de conflito:** cada pedido à Claude API tem 60 s e nenhuma nova tentativa do SDK (o padrão era 10 minutos e duas novas tentativas, o que prendia as 4 vagas da fila `conflicts` num pico de lentidão).
+  - **Tamanho do texto julgado:** o `spec.md` somado aos critérios e às tarefas novas tem no máximo 100 mil caracteres (o limite do texto de `POST /rule-conflict-checks`), conferido na API e nas ferramentas `check_rule_conflict` e `save_spec`, com o texto "Spec grande demais". Os limites de cada campo permitiam um corpo de cerca de 1,1 milhão de caracteres, acima do 1 MB da API (413, agora no contrato) e do que o modelo julga de uma vez.
+  - **Edição no Jira durante a geração:** registrada como P11.
+
 - Textos e P10 (2026-12-11, Luigi): os textos "Limite de validações" e "Pasta da spec fora do repositório" aprovados como estão. P10 fechada com a opção (b): comentário do Jira restrito a um papel ou grupo (`visibility`) não entra no contexto da spec.
 
 ## Perguntas em aberto
 
 <!-- O agente NÃO deve implementar nada que dependa de um item desta lista. -->
+
+- [ ] **P11 — Edição no Jira durante a geração da spec (levantada na quarta revisão, 2026-12-11).** O aviso "alterada no Jira depois da spec" (`Issue.externallyUpdatedSinceSpec`) compara `issues.external_updated_at` com a hora em que a versão foi salva (`spec_versions.created_at`). A geração leva minutos (o modelo escreve a spec): se o PO edita a tarefa entre o `get_issue_context` e o `save_spec`, a edição é anterior à versão, o aviso não aparece, e o dev aprova um plano escrito sobre o conteúdo antigo. Opções: (a) deixar como está e registrar como limite conhecido; (b) o `get_issue_context` devolve a hora da leitura (ou o hash do conteúdo lido), o `save_spec` a envia, e a versão guarda essa hora para a comparação (muda o contrato e pede uma migração); (c) o `save_spec` compara o hash do conteúdo lido com o `issues.external_content_sha256` atual e recusa (ou avisa) quando a tarefa mudou durante a geração. Recomendação do agente: (b), que mantém o aviso no lugar em que o dev já o vê e não recusa trabalho pronto.
 
 - [x] **P10 — Comentários restritos do Jira no contexto (levantada na segunda revisão, 2026-12-11).** O `get_issue_context` traz os 50 comentários mais recentes lidos com a conta da integração, inclusive os restritos a um papel ou grupo do Jira (`visibility`), que o dev pode não enxergar no Jira. Opções: (a) deixar como está (o dev já tem `pipeline.execute` no projeto; o comentário vira contexto da IA dele); (b) pular os comentários com `visibility`; (c) trazê-los marcados como restritos. Recomendação do agente: (b), por ser o mais conservador. **Fechada em 2026-12-11** (Luigi): (b). O adapter do Jira deixa de fora os comentários com `visibility`; o limite continua sendo dos 50 mais recentes lidos, então o contexto pode trazer menos de 50.
 

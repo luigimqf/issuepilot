@@ -5,6 +5,7 @@
 import { integrationsRepo, issuesRepo } from "@issue-pilot/db";
 import {
   ISSUE_CONTEXT_LIMITS,
+  isSpecWaitJobExpired,
   redactSecrets,
   type IssueContextJobData,
   type IssueContextJobResult,
@@ -27,6 +28,9 @@ export async function processIssueContext(
   if (!isRecord(data) || !isUuid(data.tenantId) || !isUuid(data.issueId)) {
     return { status: "not_found" };
   }
+  // Ninguém espera mais (a API já respondeu 503): não lê o Jira. O resultado não é lido por ninguém.
+  const now = (deps.now?.() ?? new Date()).getTime();
+  if (isSpecWaitJobExpired(data, now)) return { status: "tracker_unavailable" };
   const { tenantId, issueId } = data;
   const context = await deps.db.withTenant(tenantId, async (tx) => {
     const issue = await issuesRepo.findById(tx, issueId);
