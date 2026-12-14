@@ -28,3 +28,9 @@ export {
   type RuleConflictCache,
   type RuleConflictDeps,
 } from "./spec-conflict.js";
+export {
+  checkFeedbackConflict,
+  feedbackConflictCacheKey,
+  type FeedbackChunkSearch,
+  type FeedbackConflictDeps,
+} from "./feedback-conflict.js";

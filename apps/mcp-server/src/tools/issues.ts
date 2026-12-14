@@ -3,6 +3,7 @@
 // tem papel. O conteúdo das tarefas (título, responsável) é dado do tenant e sai num bloco delimitado.
 import {
   CONFIG_HEALTH_MESSAGES,
+  FEEDBACK_MESSAGES,
   ISSUE_INTAKE_MESSAGES,
   ISSUE_STATES,
   ISSUE_TYPES,
@@ -122,8 +123,8 @@ export function registerIssueTools(server: McpServer, deps: ToolDeps): void {
             `Endereço: ${issue.externalUrl}`,
             ...(missing.length > 0 ? [`Campos faltando: ${missing.join(", ")}`] : []),
             ...specLines(issue.spec),
-            // Feedback e PR chegam com as features 012 e 014.
-            "Feedback: nenhum.",
+            ...feedbackLines(issue.feedback),
+            // O PR chega com a feature 014.
             "Pull request: ainda não aberto.",
           ]),
         );
@@ -157,6 +158,25 @@ export function registerIssueTools(server: McpServer, deps: ToolDeps): void {
         return text(lines.join("\n"));
       }),
   );
+}
+
+const HISTORY_BODY_MAX = 200;
+const historyDate = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo" });
+
+/** O histórico de feedback no `/issue-pilot:show`: a contagem e uma linha por feedback (data em Brasília). */
+function feedbackLines(feedback: IssueDetail["feedback"]): string[] {
+  if (feedback.length === 0) return [FEEDBACK_MESSAGES.showNone];
+  return [
+    FEEDBACK_MESSAGES.showHistory(feedback.length),
+    ...feedback.map((item) => {
+      const body = item.body.replace(/\s+/g, " ").trim();
+      return FEEDBACK_MESSAGES.showLine({
+        date: historyDate.format(new Date(item.createdAt)),
+        outcome: item.outcome,
+        body: body.length > HISTORY_BODY_MAX ? `${body.slice(0, HISTORY_BODY_MAX - 1)}…` : body,
+      });
+    }),
+  ];
 }
 
 /** A spec no `/issue-pilot:show`: a versão, se foi aprovada, e as tarefas do plano. */

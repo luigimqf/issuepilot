@@ -103,6 +103,31 @@ export {
   SPEC_CONFLICT_SYSTEM_PROMPT,
   specConflictRuleKey,
 } from "./spec-conflict/prompt.v1.js";
+export { AnthropicFeedbackConflictJudge } from "./anthropic/feedback-conflict.js";
+export {
+  hasNothingToJudge,
+  NO_SCOPE_CHANGE,
+  type ChunkForJudgment,
+  type CriterionForJudgment,
+  type DocumentConflict,
+  type FeedbackConflictInput,
+  type FeedbackConflictJudge,
+  type FeedbackConflictVerdict,
+  type ScopeChangeVerdict,
+} from "./feedback-conflict/judge.js";
+export {
+  buildFeedbackConflictMessage,
+  FEEDBACK_CONFLICT_CHUNK_KEYS,
+  FEEDBACK_CONFLICT_MAX_CHUNKS,
+  FEEDBACK_CONFLICT_PROMPT_VERSION,
+  FEEDBACK_CONFLICT_SYSTEM_PROMPT,
+  feedbackConflictChunkKey,
+} from "./feedback-conflict/prompt.v1.js";
+export {
+  FAKE_AI_FEEDBACK_CONFLICTS,
+  FAKE_FEEDBACK_CONFLICT_MODEL,
+  FakeFeedbackConflictJudge,
+} from "./fake/feedback-judge.js";
 export {
   FAKE_AI_SPEC_CONFLICTS,
   FAKE_SPEC_CONFLICT_MODEL,

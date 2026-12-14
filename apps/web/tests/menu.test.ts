@@ -41,6 +41,7 @@ describe("menu por permissão", () => {
       "Templates de tarefa",
       "Regras",
       "Base de conhecimento",
+      "Aprovações pendentes",
       "Meus dispositivos",
     ]);
     expect(labelsFor("po")).toEqual([
@@ -50,6 +51,7 @@ describe("menu por permissão", () => {
       "Perfil da empresa",
       "Templates de tarefa",
       "Base de conhecimento",
+      "Aprovações pendentes",
       "Meus dispositivos",
     ]);
     expect(labelsFor("tech_lead")).toEqual([
@@ -58,6 +60,7 @@ describe("menu por permissão", () => {
       "Templates de tarefa",
       "Regras",
       "Base de conhecimento",
+      "Aprovações pendentes",
       "Meus dispositivos",
     ]);
   });
@@ -180,5 +183,31 @@ describe("menu por permissão", () => {
       });
     }
     expect(menuFor([]).at(-1)?.label).toBe("Meus dispositivos");
+  });
+
+  // Feature 012.
+  it("Aprovações pendentes para quem decide overrides ou mudanças de escopo, em qualquer escopo", () => {
+    const labelsFor = (role: RoleKey) =>
+      menuFor(
+        BASE_ROLES[role].permissions.map((permission) => ({ permission, projectId: null })),
+      ).map((i) => i.label);
+    // Tenant Admin e Tech Lead decidem overrides; o PO, mudanças de escopo.
+    for (const role of ["tenant_admin", "tech_lead", "po"] as const) {
+      expect(labelsFor(role), role).toContain("Aprovações pendentes");
+    }
+    for (const role of ["developer", "auditor"] as const) {
+      expect(labelsFor(role), role).not.toContain("Aprovações pendentes");
+    }
+    const projectId = "0190a000-0000-7000-8000-000000000001";
+    for (const permission of ["overrides.approve", "scope_changes.approve"] as const) {
+      const restricted = menuFor([{ permission, projectId }]);
+      expect(
+        restricted.map((i) => i.label),
+        permission,
+      ).toEqual(["Início", "Projetos", "Aprovações pendentes", "Meus dispositivos"]);
+      expect(restricted.find((i) => i.label === "Aprovações pendentes")?.href).toBe(
+        "/aprovacoes-pendentes",
+      );
+    }
   });
 });

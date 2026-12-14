@@ -19,11 +19,14 @@ export interface MenuItem {
     | "file"
     | "scale"
     | "book"
+    | "inbox"
     | "laptop";
   /** Permissão no tenant inteiro exigida para ver o item; nulo = todos. */
   permission: Permission | null;
   /** Basta ter a permissão em algum projeto (a tela mostra só o que o escopo do usuário alcança). */
   anyScope?: boolean;
+  /** Outras permissões que também dão acesso ao item, em qualquer escopo (a tela separa por aba). */
+  orAnyScope?: readonly Permission[];
 }
 
 /** Menu do console. Cada tela mostra só o que o papel pode ver (design/README.md). */
@@ -63,6 +66,16 @@ export const MENU: readonly MenuItem[] = [
     permission: "knowledge.upload",
     anyScope: true,
   },
+  // Quem decide overrides (Tech Lead, Admin) ou mudanças de escopo (PO; Tech Lead se o tenant permitir), em
+  // qualquer projeto (feature 012). O selo com a contagem vem do layout.
+  {
+    href: "/aprovacoes-pendentes",
+    label: "Aprovações pendentes",
+    icon: "inbox",
+    permission: "overrides.approve",
+    anyScope: true,
+    orAnyScope: ["scope_changes.approve"],
+  },
   // Todos os papéis: cada pessoa vê e revoga os próprios tokens de CLI (feature 007).
   { href: "/meus-dispositivos", label: "Meus dispositivos", icon: "laptop", permission: null },
 ];
@@ -73,7 +86,8 @@ export function menuFor(permissions: readonly EffectivePermission[]): MenuItem[]
       item.permission === null ||
       (item.anyScope
         ? permissions.some((p) => p.permission === item.permission)
-        : can(permissions, item.permission)),
+        : can(permissions, item.permission)) ||
+      (item.orAnyScope ?? []).some((extra) => permissions.some((p) => p.permission === extra)),
   );
 }
 

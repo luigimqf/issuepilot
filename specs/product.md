@@ -114,7 +114,7 @@ Matriz de permissões (código):
 1. No CP1 o dev envia um feedback que fere uma regra `blocker`.
 2. O feedback é recusado com explicação e citação da regra.
 3. O dev pede override com `/issue-pilot:feedback --id <id> --request-override "<justificativa>"`; um Tech Lead aprova em "Aprovações pendentes" no console.
-4. O override fica na auditoria e como comentário na tarefa; a spec ganha nova versão.
+4. O override fica na auditoria e como comentário na tarefa; o dev aplica o feedback com `/issue-pilot:feedback --id <id> --apply` e a spec ganha nova versão.
 
 ### J5 — Quality gate falha até escalar
 1. Após `/issue-pilot:dev`, o `test-runner` falha.
@@ -671,7 +671,7 @@ Cenário: Aprovar plano
 Cenário: Feedback aceito no CP1
   Dado a tarefa em "spec_review"
   Quando rodo "/issue-pilot:feedback --id PAG-42 \"usar fila em vez de cron\""
-  Então o feedback vira comentário na tarefa com autor = eu
+  Então o feedback vira comentário na tarefa com o meu nome no corpo (o comentário sai com a conta da integração)
   E a spec ganha a versão 2 com tarefas novas ou invalidadas
 
 Cenário: Feedback em conflito com regra blocker
@@ -714,7 +714,8 @@ Cenário: Override aprovado
   Dado um feedback recusado por conflito com regra
   E um pedido de override do dev
   Quando um Tech Lead aprova o override
-  Então o feedback é aplicado, o override fica na auditoria e vira comentário na tarefa
+  Então o feedback fica liberado, o override fica na auditoria e vira comentário na tarefa
+  E o dev aplica o feedback com "/issue-pilot:feedback --id PAG-42 --apply"
 
 Cenário: Developer tenta aprovar override
   Quando um Developer tenta aprovar um override

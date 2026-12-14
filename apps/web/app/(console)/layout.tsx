@@ -5,6 +5,7 @@ import { AppShell } from "@/components/app-shell/app-shell";
 import { BlockedPage } from "@/components/blocked-page";
 import { activationCodeFromUrl } from "@/lib/activation-return";
 import { loadMe } from "@/lib/me";
+import { loadPendingApprovals, pendingApprovalsCount } from "@/lib/pending-approvals";
 
 // Depende da sessão de cada requisição: nunca pré-renderizar.
 export const dynamic = "force-dynamic";
@@ -28,7 +29,14 @@ export default async function ConsoleLayout({ children }: { children: ReactNode 
     case "expired":
     case "forbidden":
       return <BlockedPage title={result.message} />;
-    case "ok":
-      return <AppShell me={result.me}>{children}</AppShell>;
+    case "ok": {
+      // Selo de "Aprovações pendentes": só consulta a API para quem decide alguma coisa.
+      const pending = pendingApprovalsCount(await loadPendingApprovals());
+      return (
+        <AppShell me={result.me} pendingApprovals={pending}>
+          {children}
+        </AppShell>
+      );
+    }
   }
 }

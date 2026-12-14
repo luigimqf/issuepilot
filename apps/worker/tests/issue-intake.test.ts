@@ -4,7 +4,9 @@ import {
   createDbClient,
   eventsRepo,
   identityRepo,
+  feedbacksRepo,
   issuesRepo,
+  scopeChangesRepo,
   issueTemplatesRepo,
   projectsRepo,
   type DbClient,
@@ -118,6 +120,38 @@ const edit = (t: WorkflowTenant, issue: TrackerIssue, changes: Partial<TrackerIs
   providers.fake!.state.seedIssue(t.siteId, edited);
   return edited;
 };
+
+/** Feedback de mudança de escopo com a mudança pendente (feature 012). */
+async function seedScopeChange(t: WorkflowTenant, issueId: string): Promise<string> {
+  const [feedbackId, scopeChangeId] = [uuidv7(), uuidv7()];
+  await db.withTenant(t.tenantId, async (tx) => {
+    await feedbacksRepo.insertFeedback(tx, {
+      id: feedbackId,
+      tenantId: t.tenantId,
+      issueId,
+      repositoryId: uuidv7(),
+      checkpoint: "plan",
+      source: "developer",
+      authorUserId: t.userId,
+      body: "não precisa mandar e-mail de confirmação",
+      outcome: "scope_change",
+    });
+    await scopeChangesRepo.insertScopeChange(tx, {
+      id: scopeChangeId,
+      tenantId: t.tenantId,
+      issueId,
+      feedbackId,
+      affectedAcceptanceCriteria: ["AC-2"],
+      explanation: "Remove o AC-2.",
+      returnState: "spec_review",
+    });
+  });
+  return scopeChangeId;
+}
+
+const scopeChangeStatus = async (t: WorkflowTenant, id: string) =>
+  (await db.withTenant(t.tenantId, (tx) => scopeChangesRepo.findScopeChange(tx, id)))?.scopeChange
+    .status;
 
 const byKey = (t: WorkflowTenant, key: string) =>
   db.withTenant(t.tenantId, (tx) => issuesRepo.findByKey(tx, key));
@@ -600,6 +634,54 @@ describe("entrada de uma tarefa (intakeIssueByKey)", () => {
     expect((await byKey(t, seeded.externalKey))!.state).toBe("needs_info");
     await intakeIssueByKey(deps, { tenantId: t.tenantId, issueKey: seeded.externalKey }, webhook);
     expect((await byKey(t, seeded.externalKey))!.state).toBe("ready");
+  });
+
+  it("mudança de escopo pendente: a edição que faz a DoR passar a resolve no tracker (feature 012)", async () => {
+    const t = await seedWorkflowTenant(ctx);
+    await template(t, "feature", SECTIONS);
+    const seeded = await seedWorkflowIssue(ctx, t, "needs_info", {
+      issue: { dorResult: "passed", externalSyncStatus: "synced" },
+    });
+    const pending = await seedScopeChange(t, seeded.id);
+    const tracked = providers.fake!.state.issues.get(`${t.siteId}/${seeded.externalKey}`)!;
+    // Edição que deixa a DoR falhando: a tarefa fica em needs_info e a mudança continua pendente.
+    edit(t, tracked, { description: describeWith(SECTIONS.slice(0, 2)) });
+    const { deps } = harness();
+    await intakeIssueByKey(deps, { tenantId: t.tenantId, issueKey: seeded.externalKey }, webhook);
+    expect((await byKey(t, seeded.externalKey))!.state).toBe("needs_info");
+    expect(await scopeChangeStatus(t, pending)).toBe("pending");
+    expect(await eventsOf(ctx, t, "scope_change.decided", seeded.id)).toEqual([]);
+    // O PO ajusta a tarefa e a DoR passa: volta a ready e a mudança fica resolvida, na mesma transação.
+    edit(t, tracked, { description: describeWith(SECTIONS) });
+    await intakeIssueByKey(deps, { tenantId: t.tenantId, issueKey: seeded.externalKey }, webhook);
+    expect((await byKey(t, seeded.externalKey))!.state).toBe("ready");
+    expect(await scopeChangeStatus(t, pending)).toBe("resolved_in_tracker");
+    const [event] = await eventsOf(ctx, t, "scope_change.decided", seeded.id);
+    expect(event).toMatchObject({
+      actorType: "system",
+      actorId: "worker:issue.intake",
+      payload: { scopeChangeId: pending, status: "resolved_in_tracker", hasNote: false },
+    });
+    expect(Object.keys(event!.payload as object).sort()).toEqual(
+      ["feedbackId", "hasNote", "scopeChangeId", "status"].sort(),
+    );
+    // Outra edição depois disso não grava nada de novo.
+    edit(t, tracked, { description: describeWith(SECTIONS), summary: "Outro título" });
+    await intakeIssueByKey(deps, { tenantId: t.tenantId, issueKey: seeded.externalKey }, webhook);
+    expect(await eventsOf(ctx, t, "scope_change.decided", seeded.id)).toHaveLength(1);
+  });
+
+  it("needs_info → ready sem mudança de escopo pendente: nenhum scope_change.decided", async () => {
+    const t = await seedWorkflowTenant(ctx);
+    await template(t, "feature", SECTIONS);
+    const issue = jira(t, { description: describeWith(SECTIONS.slice(0, 2)) });
+    const { deps } = harness();
+    await intakeIssueByKey(deps, { tenantId: t.tenantId, issueKey: issue.key }, webhook);
+    edit(t, issue, { description: describeWith(SECTIONS) });
+    await intakeIssueByKey(deps, { tenantId: t.tenantId, issueKey: issue.key }, webhook);
+    const row = (await byKey(t, issue.key))!;
+    expect(row.state).toBe("ready");
+    expect(await eventsOf(ctx, t, "scope_change.decided", row.id)).toEqual([]);
   });
 
   it("transição pedida durante a entrada espera a trava da linha e perde (o estado lido mudou)", async () => {

@@ -8,6 +8,7 @@ import { Session } from "./session.js";
 import { createSpecFileStore, type SpecFileStore } from "./spec-files.js";
 import { createTokenStore, type TokenStore } from "./token-store/index.js";
 import { registerHealthTools } from "./tools/health.js";
+import { registerFeedbackTools } from "./tools/feedback.js";
 import { registerIssueTools } from "./tools/issues.js";
 import { registerKnowledgeTool } from "./tools/knowledge.js";
 import { registerLoginTools } from "./tools/login.js";
@@ -66,6 +67,7 @@ export function createServer(overrides: Partial<ServerDeps> = {}): McpServer {
   registerWorkflowTools(server, deps);
   registerIssueTools(server, deps);
   registerSpecTools(server, deps);
+  registerFeedbackTools(server, deps);
   registerPendingTools(server, deps);
   return server;
 }

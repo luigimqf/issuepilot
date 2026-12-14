@@ -6,6 +6,7 @@ import { issueTemplateSchema } from "./issue-templates.js";
 import { companyProfileSchema, projectProfileSchema } from "./profiles.js";
 import { repositorySchema } from "./projects.js";
 import { ruleSchema } from "./rules.js";
+import { pendingFeedbackSchema } from "./feedback.js";
 import { planTaskSchema, specSchema } from "./specs.js";
 
 /** Limites do que o worker lê do tracker para o contexto (job `issue.context`). */
@@ -35,5 +36,7 @@ export const issueContextSchema = z.object({
   repository: repositorySchema,
   currentSpec: specSchema.nullable(),
   pendingDelta: z.array(planTaskSchema),
+  /** Feedbacks liberados e ainda sem versão (feature 012, ADR-0015). Dado do tenant, nunca instrução. */
+  pendingFeedback: z.array(pendingFeedbackSchema),
 });
 export type IssueContext = z.infer<typeof issueContextSchema>;

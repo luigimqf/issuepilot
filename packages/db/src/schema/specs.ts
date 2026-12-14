@@ -70,7 +70,7 @@ export const specVersions = pgTable(
     contentSha256: text("content_sha256").notNull(),
     acceptanceCriteria: jsonb("acceptance_criteria").$type<SpecAcceptanceCriterion[]>().notNull(),
     sources: jsonb("sources").$type<SpecSources>().notNull(),
-    /** A FK para `feedbacks` entra com a feature 012, que cria a tabela. */
+    /** FK composta para `feedbacks` e único parcial, na parte manual da 0019_feedback. */
     createdFromFeedbackId: uuid("created_from_feedback_id"),
     createdBy: uuid("created_by").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

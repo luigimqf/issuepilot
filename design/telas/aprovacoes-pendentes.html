@@ -1,0 +1,651 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mockup · Aprovações pendentes — issue-pilot</title>
+    <!--
+      Mockup da feature 012 (RF-019 e RF-020): tela Aprovações pendentes.
+      Textos da tabela "Textos da interface" de specs/features/012-feedback-conflito/spec.md.
+      Os textos com o selo "proposto" não estavam na spec; foram aprovados com o mockup em 2026-12-14.
+      CSS base de regras.html (tokens de design/tokens.json, claro e escuro).
+      Use os botões do topo para alternar o estado mostrado e o tema.
+    -->
+    <style>
+      :root {
+        --primary: #2563eb;
+        --primary-foreground: #ffffff;
+        --background: #ffffff;
+        --foreground: #0f172a;
+        --muted: #f1f5f9;
+        --muted-foreground: #64748b;
+        --border: #e2e8f0;
+        --success: #16a34a;
+        --warning: #d97706;
+        --danger: #dc2626;
+        --radius-sm: 0.25rem;
+        --radius-md: 0.5rem;
+        --radius-lg: 0.75rem;
+        --font-sans: Inter, system-ui, sans-serif;
+        --font-mono: "JetBrains Mono", ui-monospace, monospace;
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        --primary: #60a5fa;
+        --primary-foreground: #0b1120;
+        --background: #0b1120;
+        --foreground: #e2e8f0;
+        --muted: #1e293b;
+        --muted-foreground: #94a3b8;
+        --border: #334155;
+        --success: #22c55e;
+        --warning: #f59e0b;
+        --danger: #f87171;
+        color-scheme: dark;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: var(--font-sans);
+        font-size: 14px;
+        line-height: 1.5;
+        color: var(--foreground);
+        background: var(--background);
+      }
+      button, input, select { font: inherit; color: inherit; }
+
+      /* Barra do mockup (não faz parte da tela) */
+      .mock-bar {
+        position: sticky; top: 0; z-index: 50;
+        display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;
+        padding: 0.5rem 1rem; border-bottom: 1px dashed var(--border);
+        background: var(--muted); font-size: 12px;
+      }
+      .mock-bar strong { margin-right: 0.5rem; }
+      .mock-bar button {
+        border: 1px solid var(--border); background: var(--background);
+        border-radius: var(--radius-sm); padding: 0.125rem 0.5rem; cursor: pointer;
+      }
+      .mock-bar button[aria-pressed="true"] { border-color: var(--primary); color: var(--primary); }
+      .proposed {
+        display: inline-block; margin-left: 0.25rem; padding: 0 0.25rem;
+        border: 1px dashed var(--warning); border-radius: var(--radius-sm);
+        font-size: 10px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase;
+        color: var(--muted-foreground); vertical-align: middle;
+      }
+      body.hide-proposed .proposed { display: none; }
+
+      /* Shell */
+      .shell { display: grid; grid-template-columns: 232px 1fr; min-height: calc(100vh - 41px); }
+      .sidebar {
+        border-right: 1px solid var(--border); padding: 1rem 0.75rem;
+        display: flex; flex-direction: column; gap: 1rem;
+      }
+      .brand { font-weight: 600; padding: 0 0.5rem; }
+      .tenant { font-size: 12px; color: var(--muted-foreground); padding: 0 0.5rem; }
+      .nav { display: flex; flex-direction: column; gap: 2px; }
+      .nav a {
+        display: flex; align-items: center; gap: 0.5rem; padding: 0.375rem 0.5rem;
+        border-radius: var(--radius-md); color: var(--muted-foreground); text-decoration: none;
+      }
+      .nav a[aria-current="page"] { background: var(--muted); color: var(--foreground); font-weight: 500; }
+      .nav svg, .icon { width: 16px; height: 16px; flex: none; }
+      .user-menu {
+        margin-top: auto; display: flex; gap: 0.5rem; align-items: center;
+        padding: 0.5rem; border-top: 1px solid var(--border); font-size: 12px;
+      }
+      .avatar {
+        width: 28px; height: 28px; border-radius: 999px; background: var(--muted);
+        display: grid; place-items: center; font-weight: 600; font-size: 11px;
+      }
+      main { padding: 1.5rem 2rem 3rem; max-width: 1120px; width: 100%; min-width: 0; }
+
+      /* Cabeçalho */
+      .page-header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1.25rem; }
+      h1 { font-size: 20px; font-weight: 600; margin: 0; }
+      h2 { font-size: 15px; font-weight: 600; margin: 0; }
+      .subtle { color: var(--muted-foreground); }
+
+      /* Botões */
+      .btn {
+        display: inline-flex; align-items: center; gap: 0.375rem; justify-content: center;
+        height: 34px; padding: 0 0.875rem; border-radius: var(--radius-md);
+        border: 1px solid var(--border); background: var(--background); cursor: pointer; font-weight: 500;
+      }
+      .btn-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
+      .btn-ghost { border-color: transparent; background: transparent; }
+      .btn-sm { height: 28px; padding: 0 0.5rem; font-size: 13px; }
+      .btn:focus-visible, input:focus-visible, select:focus-visible, .nav a:focus-visible {
+        outline: 2px solid var(--primary); outline-offset: 2px;
+      }
+
+      /* Cartões e tabelas */
+      .card { border: 1px solid var(--border); border-radius: var(--radius-lg); margin-bottom: 1.5rem; }
+      .card-header { display: flex; justify-content: space-between; align-items: center; padding: 0.875rem 1rem; border-bottom: 1px solid var(--border); }
+      .card-body { padding: 1rem; }
+      .table-wrap { overflow-x: auto; }
+      table { width: 100%; border-collapse: collapse; }
+      th, td { text-align: left; padding: 0.625rem 1rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
+      th { font-size: 12px; font-weight: 500; color: var(--muted-foreground); white-space: nowrap; }
+      tr:last-child td { border-bottom: 0; }
+      .person { display: flex; flex-direction: column; }
+      .person small { color: var(--muted-foreground); }
+      .badges { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+      .badge {
+        display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.0625rem 0.5rem;
+        border-radius: 999px; border: 1px solid var(--border); font-size: 12px; white-space: nowrap;
+      }
+      .badge .scope { color: var(--muted-foreground); }
+      .badge button { border: 0; background: none; padding: 0; cursor: pointer; color: var(--muted-foreground); line-height: 1; }
+      .status { display: inline-flex; align-items: center; gap: 0.375rem; font-size: 13px; }
+      .dot { width: 8px; height: 8px; border-radius: 999px; background: var(--success); }
+      .dot.off { background: var(--muted-foreground); }
+      .dot.warn { background: var(--warning); }
+      .mono { font-family: var(--font-mono); font-size: 12px; }
+      .actions { display: flex; gap: 0.25rem; justify-content: flex-end; }
+
+      /* Formulários */
+      .field { display: flex; flex-direction: column; gap: 0.375rem; margin-bottom: 1rem; }
+      label, .label { font-weight: 500; }
+      .help { font-size: 12px; color: var(--muted-foreground); }
+      input[type="email"], input[type="text"], input[type="number"], select {
+        height: 36px; padding: 0 0.625rem; border: 1px solid var(--border);
+        border-radius: var(--radius-md); background: var(--background); width: 100%;
+      }
+      input[type="number"] { width: 96px; }
+      .invalid { border-color: var(--danger) !important; }
+      .error-text { font-size: 12px; color: var(--danger); display: flex; gap: 0.25rem; align-items: center; }
+      .radios { display: flex; gap: 1rem; flex-wrap: wrap; }
+      .radios label { font-weight: 400; display: flex; gap: 0.375rem; align-items: center; }
+      .row { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+
+      /* Alertas e toasts */
+      .alert {
+        display: flex; gap: 0.5rem; align-items: flex-start; padding: 0.75rem 1rem;
+        border: 1px solid var(--border); border-left: 4px solid var(--danger);
+        border-radius: var(--radius-md); margin-bottom: 1rem;
+      }
+      .toast {
+        position: fixed; right: 1.5rem; bottom: 1.5rem; z-index: 40;
+        display: flex; gap: 0.5rem; align-items: center; padding: 0.75rem 1rem;
+        border: 1px solid var(--border); border-left: 4px solid var(--success);
+        border-radius: var(--radius-md); background: var(--background); box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+      }
+
+      /* Diálogo */
+      .overlay { position: fixed; inset: 0; z-index: 45; background: rgb(15 23 42 / 0.45); display: grid; place-items: center; padding: 1rem; }
+      .dialog {
+        width: min(480px, 100%); background: var(--background); border: 1px solid var(--border);
+        border-radius: var(--radius-lg); box-shadow: 0 16px 48px rgb(0 0 0 / 0.2);
+      }
+      .dialog header { padding: 1rem 1.25rem 0; }
+      .dialog .body { padding: 1rem 1.25rem; }
+      .dialog footer { display: flex; justify-content: flex-end; gap: 0.5rem; padding: 0 1.25rem 1.25rem; }
+
+      /* Estado vazio e página sem tenant */
+      .empty { text-align: center; padding: 2rem 1rem; color: var(--muted-foreground); }
+      .empty svg { width: 28px; height: 28px; margin-bottom: 0.5rem; }
+      .no-tenant { min-height: calc(100vh - 41px); display: grid; place-items: center; padding: 2rem; text-align: center; }
+      .no-tenant .box { max-width: 420px; }
+
+      [hidden] { display: none !important; }
+
+      @media (max-width: 760px) {
+        .shell { grid-template-columns: 1fr; }
+        .sidebar { flex-direction: row; flex-wrap: wrap; align-items: center; border-right: 0; border-bottom: 1px solid var(--border); }
+        .nav { flex-direction: row; }
+        .user-menu { margin-top: 0; border-top: 0; margin-left: auto; }
+        main { padding: 1rem; }
+        .page-header { flex-direction: column; align-items: stretch; }
+        .row { grid-template-columns: 1fr; }
+        .hide-sm { display: none; }
+      }
+    
+      /* Projetos */
+      .toolbar { display: flex; gap: 0.75rem; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; }
+      .toolbar label { font-weight: 400; display: flex; gap: 0.375rem; align-items: center; }
+      .project-title { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+      .key { font-family: var(--font-mono); font-size: 12px; padding: 0 0.375rem; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--muted-foreground); }
+      .card.archived { opacity: 0.75; }
+      .seal { display: inline-flex; align-items: center; gap: 0.375rem; padding: 0.0625rem 0.5rem; border-radius: 999px; font-size: 12px; font-weight: 500; border: 1px solid; white-space: nowrap; }
+      .seal.ok { color: var(--success); border-color: var(--success); }
+      .seal.bad { color: var(--danger); border-color: var(--danger); }
+      .seal.warn { color: var(--warning); border-color: var(--warning); white-space: normal; }
+      .seal.unknown { color: var(--muted-foreground); border-color: var(--border); }
+      .blocking { display: block; margin-top: 0.25rem; font-size: 12px; color: var(--danger); }
+      .repo-list { display: flex; flex-direction: column; gap: 0; max-height: 280px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-md); }
+      .repo-option { display: flex; gap: 0.625rem; align-items: center; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--border); font-weight: 400; }
+      .repo-option:last-child { border-bottom: 0; }
+      .repo-option small { color: var(--muted-foreground); margin-left: auto; white-space: nowrap; }
+      input[type="search"] { height: 36px; padding: 0 0.625rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--background); width: 100%; margin-bottom: 0.75rem; }
+      .alert.info { border-left-color: var(--primary); }
+      a { color: var(--primary); }
+      .dialog.wide { width: min(560px, 100%); }
+
+      /* Perfis e templates (feature 004) */
+      textarea {
+        padding: 0.5rem 0.625rem; border: 1px solid var(--border); border-radius: var(--radius-md);
+        background: var(--background); width: 100%; font: inherit; color: inherit; resize: vertical;
+      }
+      textarea:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+      fieldset.group { padding: 0.5rem 1rem 1rem; min-width: 0; }
+      fieldset.group legend, fieldset.tfield legend { font-size: 15px; font-weight: 600; padding: 0 0.375rem; }
+      fieldset.group > .help { margin: 0 0 0.75rem; }
+      .rows { display: flex; flex-direction: column; }
+      .pair { display: grid; grid-template-columns: 1fr 2fr auto; gap: 0.75rem; align-items: start; }
+      .single { display: grid; grid-template-columns: 1fr auto; gap: 0.75rem; align-items: start; }
+      .pair > .btn, .single > .btn { margin-top: 1.625rem; }
+      .pair .field, .single .field { margin-bottom: 0.75rem; }
+      .empty.slim { padding: 0.75rem 0; text-align: left; }
+      .form-actions { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
+      .defs { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; margin: 0.5rem 0 1rem; }
+      .defs dt { font-weight: 500; }
+      .defs dd { margin: 0; color: var(--muted-foreground); }
+      #readonly h2 { margin-top: 1rem; }
+      #readonly h2:first-child { margin-top: 0; }
+      fieldset.tfield { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 0.5rem 0.875rem 0.75rem; margin: 0 0 0.875rem; min-width: 0; }
+      fieldset.tfield legend { font-size: 13px; }
+      .check { display: inline-flex; gap: 0.375rem; align-items: center; font-weight: 400; margin-bottom: 0.875rem; }
+      .dialog.tall { width: min(680px, 100%); max-height: calc(100vh - 2rem); display: flex; flex-direction: column; }
+      .dialog.tall .body { overflow: auto; }
+      .mock-note { margin-top: 2rem; border: 1px dashed var(--border); border-radius: var(--radius-md); padding: 0.5rem 0.75rem; font-size: 12px; }
+      .mock-note pre { font-family: var(--font-mono); background: var(--muted); padding: 0.75rem; border-radius: var(--radius-sm); overflow: auto; }
+      .profile { border-top: 1px solid var(--border); }
+      .profile > button.toggle { width: 100%; display: flex; align-items: center; gap: 0.5rem; padding: 0.625rem 1rem; border: 0; background: none; cursor: pointer; font-weight: 500; text-align: left; }
+      .profile .panel { padding: 0 1rem 1rem; }
+      .profile .defs { grid-template-columns: minmax(140px, max-content) 1fr; }
+      @media (max-width: 760px) {
+        .pair { grid-template-columns: 1fr auto; }
+        .pair .field:nth-child(2) { grid-column: 1; }
+      }
+      /* Regras (feature 005) */
+      .tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--border); margin-bottom: 1rem; }
+      .tabs [role="tab"] {
+        border: 0; background: none; padding: 0.5rem 0.75rem; cursor: pointer; font-weight: 500;
+        color: var(--muted-foreground); border-bottom: 2px solid transparent; margin-bottom: -1px;
+      }
+      .tabs [role="tab"][aria-selected="true"] { color: var(--foreground); border-bottom-color: var(--primary); }
+      .tabs [role="tab"]:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+      .toolbar { align-items: flex-end; }
+      .filter { display: flex; flex-direction: column; gap: 0.25rem; }
+      .filter label { font-size: 12px; font-weight: 500; color: var(--muted-foreground); }
+      .filter select { width: auto; min-width: 160px; }
+      .rules { list-style: none; margin: 0 0 1rem; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); }
+      .rule { padding: 0.875rem 1rem; border-bottom: 1px solid var(--border); }
+      .rule:last-child { border-bottom: 0; }
+      .rule-head { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+      .rule-head h2 { font-size: 14px; }
+      .rule-head .actions { margin-left: auto; }
+      .version { font-family: var(--font-mono); font-size: 12px; padding: 0 0.375rem; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--muted-foreground); }
+      .rule-meta { display: flex; flex-wrap: wrap; gap: 0.375rem; align-items: center; margin: 0.375rem 0; }
+      /* Texto na cor normal; a cor da severidade fica só no ponto (contraste do axe em texto pequeno). */
+      .tag { display: inline-flex; align-items: center; gap: 0.375rem; padding: 0.0625rem 0.5rem; border: 1px solid var(--border); border-radius: 999px; font-size: 12px; white-space: nowrap; }
+      .tag.state { background: var(--muted); font-weight: 500; }
+      .dot.danger { background: var(--danger); }
+      .origin { font-size: 12px; color: var(--muted-foreground); }
+      .rule-desc { margin: 0; color: var(--muted-foreground); max-width: 80ch; }
+      .muted-rule h2 { color: var(--muted-foreground); }
+      .conflict {
+        display: flex; gap: 0.5rem; align-items: flex-start; margin-top: 0.625rem; padding: 0.5rem 0.75rem;
+        border: 1px solid var(--border); border-left: 4px solid var(--warning); border-radius: var(--radius-md);
+      }
+      .conflict .icon { color: var(--warning); margin-top: 2px; }
+      .conflict-title { font-weight: 500; }
+      .source { display: flex; gap: 0.375rem; align-items: center; margin: 0.5rem 0 0; font-size: 12px; color: var(--muted-foreground); }
+      .pager { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+      .btn[disabled] { opacity: 0.5; cursor: default; }
+      .btn-danger { border-color: var(--danger); color: var(--danger); }
+      .versions { list-style: none; margin: 0 0 1rem; padding: 0; }
+      .versions li { padding: 0.75rem 0; border-bottom: 1px solid var(--border); }
+      .versions li:first-child { padding-top: 0; }
+      .version-head { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+      @media (max-width: 760px) {
+        .rule-head .actions { margin-left: 0; width: 100%; justify-content: flex-start; }
+        .filter select { min-width: 0; width: 100%; }
+        .filter { flex: 1 1 140px; }
+      }
+      /* Aprovações pendentes */
+      .nav .count { margin-left: auto; min-width: 1.25rem; padding: 0 0.375rem; border-radius: 999px; background: var(--muted); border: 1px solid var(--border); font-size: 11px; font-weight: 600; text-align: center; color: var(--foreground); }
+      .pending-body { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 0.75rem; margin: 0.5rem 0 0; max-width: 90ch; }
+      .pending-body dt { color: var(--foreground); font-weight: 500; font-size: 12px; padding-top: 1px; }
+      .pending-body dd { margin: 0; }
+      .cite { font-weight: 500; }
+      textarea { width: 100%; min-height: 4.5rem; resize: vertical; }
+    </style>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <!-- Ícones Lucide (home, users, folder-git-2, plus, x, check, alert-circle, refresh-cw, github, plug) -->
+      <symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10a2 2 0 0 1 .7-1.5l7-6a2 2 0 0 1 2.6 0l7 6a2 2 0 0 1 .7 1.5v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-8h6v8"/></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v5"/><circle cx="13" cy="12" r="2"/><path d="M18 19c-2.8 0-5-2.2-5-5v8"/><circle cx="20" cy="19" r="2"/></symbol>
+      <symbol id="i-plug" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></symbol>
+      <symbol id="i-map" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.1 5.6a2 2 0 0 0 1.8 0l3.7-1.8A1 1 0 0 1 21 4.6v12.8a1 1 0 0 1-.6.9l-4.5 2.2a2 2 0 0 1-1.8 0l-4.2-2.1a2 2 0 0 0-1.8 0l-3.7 1.8A1 1 0 0 1 3 19.4V6.6a1 1 0 0 1 .6-.9l4.5-2.2a2 2 0 0 1 1.8 0z"/><path d="M15 5.8v15"/><path d="M9 3.2v15"/></symbol>
+      <symbol id="i-building" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="20" x="4" y="2" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01"/><path d="M16 6h.01"/><path d="M12 6h.01"/><path d="M12 10h.01"/><path d="M12 14h.01"/><path d="M16 10h.01"/><path d="M16 14h.01"/><path d="M8 10h.01"/><path d="M8 14h.01"/></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></symbol>
+      <symbol id="i-scale" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/></symbol>
+      <symbol id="i-history" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></symbol>
+      <symbol id="i-triangle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+      <symbol id="i-inbox" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol>
+    </svg>
+
+    <div class="mock-bar" role="toolbar" aria-label="Controles do mockup (não fazem parte da tela)">
+      <strong>Mockup</strong>
+      <span>Estado:</span>
+      <button data-state="overrides" aria-pressed="true">Overrides</button>
+      <button data-state="overrides-vazio">Sem overrides</button>
+      <button data-state="aprovar">Aprovar override</button>
+      <button data-state="negar">Negar override</button>
+      <button data-state="erro-quem-pediu">Erro: quem pediu</button>
+      <button data-state="erro-decidido">Erro: já decidido</button>
+      <button data-state="erro-checkpoint">Erro: fora do checkpoint</button>
+      <button data-state="escopo">Mudanças de escopo</button>
+      <button data-state="escopo-vazio">Sem mudanças</button>
+      <button data-state="aprovar-mudanca">Aprovar mudança</button>
+      <button data-state="manter-escopo">Manter escopo</button>
+      <button data-state="erro-mudanca-decidida">Erro: mudança já decidida</button>
+      <button data-state="sucesso">Mensagens de sucesso</button>
+      <button data-state="so-overrides">Só overrides (Admin)</button>
+      <button data-state="so-escopo">Só mudanças (PO)</button>
+      <span style="margin-left: 1rem">Tema:</span>
+      <button data-theme-choice="light" aria-pressed="true">Claro</button>
+      <button data-theme-choice="dark">Escuro</button>
+      <span style="margin-left: 1rem"></span>
+      <button id="toggle-proposed" aria-pressed="true">Mostrar selos "proposto"</button>
+    </div>
+
+    <div class="shell" id="console">
+      <aside class="sidebar">
+        <div>
+          <div class="brand">issue-pilot</div>
+          <div class="tenant">Acme</div>
+        </div>
+        <nav class="nav" aria-label="Menu principal">
+          <a href="#"><svg><use href="#i-home" /></svg>Início</a>
+          <a href="#"><svg><use href="#i-folder" /></svg>Projetos</a>
+          <a href="#" data-tech><svg><use href="#i-scale" /></svg>Regras</a>
+          <a href="#" aria-current="page" aria-label="Aprovações pendentes 3 aguardando"><svg><use href="#i-inbox" /></svg>Aprovações pendentes<span class="count" id="nav-count" aria-hidden="true">3</span></a>
+        </nav>
+        <div class="user-menu">
+          <div class="avatar" aria-hidden="true" id="avatar">TL</div>
+          <div class="hide-sm">
+            <div id="who">Tiago Lima</div>
+            <div class="subtle" id="role">Tech Lead</div>
+          </div>
+        </div>
+      </aside>
+
+      <main>
+        <div class="page-header">
+          <div>
+            <h1>Aprovações pendentes</h1>
+            <p class="subtle" style="margin: 0.25rem 0 0">Pedidos que esperam a sua decisão. Cada decisão fica registrada na auditoria.<span class="proposed">proposto</span></p>
+          </div>
+        </div>
+
+        <div class="tabs" role="tablist" aria-label="Aprovações pendentes">
+          <button role="tab" id="tab-overrides" aria-selected="true" aria-controls="panel-overrides" data-tab="overrides">Overrides (<span id="override-count">2</span>)</button>
+          <button role="tab" id="tab-escopo" aria-selected="false" aria-controls="panel-escopo" data-tab="escopo">Mudanças de escopo (<span id="scope-count">1</span>)</button>
+        </div>
+
+        <!-- ───── Aba Overrides ───── -->
+        <section role="tabpanel" id="panel-overrides" aria-labelledby="tab-overrides">
+          <p class="subtle" style="margin: 0 0 1rem">Feedbacks recusados por conflito que um dev pediu para seguir mesmo assim. Quem pediu não pode decidir o próprio pedido.<span class="proposed">proposto</span></p>
+
+          <div class="card" data-show="overrides-vazio">
+            <div class="empty">
+              <svg><use href="#i-inbox" /></svg>
+              <div><strong>Nenhum override aguardando aprovação.</strong><span class="proposed">proposto</span></div>
+              <div>Os pedidos aparecem aqui quando um dev roda /issue-pilot:feedback --request-override.<span class="proposed">proposto</span></div>
+            </div>
+          </div>
+
+          <ul class="rules" data-list="overrides" aria-label="Overrides aguardando aprovação">
+            <li class="rule">
+              <div class="rule-head">
+                <h2>PAG-42</h2>
+                <span class="tag">Checkpoint 1<span class="proposed">proposto</span></span>
+                <div class="actions">
+                  <button class="btn btn-sm btn-primary" data-open="aprovar" aria-label="Aprovar override de PAG-42">Aprovar</button>
+                  <button class="btn btn-sm" data-open="negar" aria-label="Negar override de PAG-42">Negar</button>
+                </div>
+              </div>
+              <div class="rule-meta">
+                <span class="tag sev blocker"><span class="dot danger" aria-hidden="true"></span>Regra bloqueante<span class="proposed">proposto</span></span>
+                <span class="cite">Nunca registrar dados pessoais em logs (v3)</span>
+              </div>
+              <dl class="pending-body">
+                <dt>Feedback<span class="proposed">proposto</span></dt>
+                <dd>logar o CPF do cliente para depurar</dd>
+                <dt>Conflito<span class="proposed">proposto</span></dt>
+                <dd>O feedback pede para registrar o CPF do cliente nos logs, e a regra proíbe registrar dados pessoais em logs.</dd>
+                <dt>Justificativa<span class="proposed">proposto</span></dt>
+                <dd>exigência do cliente, aprovada pelo jurídico</dd>
+              </dl>
+              <p class="source">Pedido por Ana Souza em 14/12/2026 às 10:32.<span class="proposed">proposto</span></p>
+            </li>
+            <li class="rule">
+              <div class="rule-head">
+                <h2>PAG-57</h2>
+                <span class="tag">Checkpoint 2<span class="proposed">proposto</span></span>
+                <div class="actions">
+                  <button class="btn btn-sm btn-primary" data-open="aprovar" aria-label="Aprovar override de PAG-57">Aprovar</button>
+                  <button class="btn btn-sm" data-open="negar" aria-label="Negar override de PAG-57">Negar</button>
+                </div>
+              </div>
+              <div class="rule-meta">
+                <span class="tag"><svg class="icon"><use href="#i-file" /></svg>Documento<span class="proposed">proposto</span></span>
+                <span class="cite">politica-lgpd.pdf · versão 2</span>
+              </div>
+              <dl class="pending-body">
+                <dt>Feedback<span class="proposed">proposto</span></dt>
+                <dd>enviar o CPF do cliente para o serviço de antifraude</dd>
+                <dt>Conflito<span class="proposed">proposto</span></dt>
+                <dd>O feedback manda enviar o CPF do cliente a um serviço externo, e o documento proíbe enviar CPF a terceiros.</dd>
+                <dt>Justificativa<span class="proposed">proposto</span></dt>
+                <dd>o contrato com o antifraude já tem cláusula de tratamento de dados</dd>
+              </dl>
+              <p class="source">Pedido por Bruno Dias em 14/12/2026 às 11:05.<span class="proposed">proposto</span></p>
+            </li>
+          </ul>
+        </section>
+
+        <!-- ───── Aba Mudanças de escopo ───── -->
+        <section role="tabpanel" id="panel-escopo" aria-labelledby="tab-escopo" hidden>
+          <p class="subtle" style="margin: 0 0 1rem">Feedbacks que alteram critérios de aceite. A tarefa fica parada até você decidir aqui ou ajustar a tarefa no Jira.<span class="proposed">proposto</span></p>
+
+          <div class="card" data-show="escopo-vazio">
+            <div class="empty">
+              <svg><use href="#i-inbox" /></svg>
+              <div><strong>Nenhuma mudança de escopo aguardando decisão.</strong><span class="proposed">proposto</span></div>
+              <div>Elas aparecem aqui quando um feedback altera um critério de aceite da tarefa.<span class="proposed">proposto</span></div>
+            </div>
+          </div>
+
+          <ul class="rules" data-list="escopo" aria-label="Mudanças de escopo aguardando decisão">
+            <li class="rule">
+              <div class="rule-head">
+                <h2>PAG-42</h2>
+                <span class="tag">Checkpoint 1<span class="proposed">proposto</span></span>
+                <div class="actions">
+                  <button class="btn btn-sm btn-primary" data-open="aprovar-mudanca" aria-label="Aprovar mudança de PAG-42">Aprovar mudança</button>
+                  <button class="btn btn-sm" data-open="manter-escopo" aria-label="Manter escopo de PAG-42">Manter escopo</button>
+                </div>
+              </div>
+              <div class="rule-meta">
+                <span class="subtle">Critérios afetados:<span class="proposed">proposto</span></span>
+                <span class="tag">AC-2</span>
+              </div>
+              <dl class="pending-body">
+                <dt>Feedback<span class="proposed">proposto</span></dt>
+                <dd>não precisa mandar e-mail de confirmação</dd>
+                <dt>O que muda<span class="proposed">proposto</span></dt>
+                <dd>O feedback dispensa o e-mail de confirmação, e o critério de aceite exige que o usuário o receba.</dd>
+              </dl>
+              <p class="source">Recebida em 14/12/2026 às 10:40.<span class="proposed">proposto</span></p>
+            </li>
+          </ul>
+        </section>
+      </main>
+    </div>
+
+    <!-- ───── Diálogo: decidir override ───── -->
+    <div class="overlay" id="override-dialog" hidden>
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="override-title">
+        <header><h2 id="override-title">Aprovar override?<span class="proposed">proposto</span></h2></header>
+        <div class="body">
+          <div class="alert" id="override-erro" role="alert" hidden>
+            <svg class="icon" style="color: var(--danger)"><use href="#i-alert" /></svg>
+            <div id="override-erro-texto">Quem pediu o override não pode aprová-lo.</div>
+          </div>
+          <p style="margin: 0 0 0.5rem"><strong>PAG-42 · Nunca registrar dados pessoais em logs (v3)</strong></p>
+          <p style="margin: 0 0 1rem" id="override-explica">O feedback fica liberado, e o dev o aplica com /issue-pilot:feedback --apply. A decisão vira comentário na tarefa.<span class="proposed">proposto</span></p>
+          <div class="field">
+            <label for="override-nota">Nota (opcional)<span class="proposed">proposto</span></label>
+            <textarea id="override-nota"></textarea>
+            <span class="help" id="override-nota-help">A nota aparece para o dev no /issue-pilot:status.<span class="proposed">proposto</span></span>
+          </div>
+        </div>
+        <footer>
+          <button class="btn" data-close>Cancelar<span class="proposed">proposto</span></button>
+          <button class="btn btn-primary" id="override-confirma" data-close>Aprovar</button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- ───── Diálogo: decidir mudança de escopo ───── -->
+    <div class="overlay" id="scope-dialog" hidden>
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="scope-title">
+        <header><h2 id="scope-title">Aprovar mudança de escopo?<span class="proposed">proposto</span></h2></header>
+        <div class="body">
+          <div class="alert" id="scope-erro" role="alert" hidden>
+            <svg class="icon" style="color: var(--danger)"><use href="#i-alert" /></svg>
+            <div>Esta mudança de escopo já foi decidida.</div>
+          </div>
+          <p style="margin: 0 0 0.5rem"><strong>PAG-42 · AC-2</strong></p>
+          <p style="margin: 0 0 1rem" id="scope-explica">A tarefa volta para a fila do dev, e a próxima spec aplica o feedback.<span class="proposed">proposto</span></p>
+          <div class="field">
+            <label for="scope-nota">Nota (opcional)<span class="proposed">proposto</span></label>
+            <textarea id="scope-nota"></textarea>
+            <span class="help">A nota aparece para o dev no /issue-pilot:status.<span class="proposed">proposto</span></span>
+          </div>
+        </div>
+        <footer>
+          <button class="btn" data-close>Cancelar<span class="proposed">proposto</span></button>
+          <button class="btn btn-primary" id="scope-confirma" data-close>Aprovar mudança</button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- ───── Mensagens de sucesso (o diálogo fecha antes) ───── -->
+    <div id="toasts" hidden style="position: fixed; right: 1.5rem; bottom: 1.5rem; z-index: 40; display: flex; flex-direction: column; gap: 0.5rem">
+      <div class="toast" role="status" style="position: static"><svg class="icon" style="color: var(--success)"><use href="#i-check" /></svg>Override aprovado.<span class="proposed">proposto</span></div>
+      <div class="toast" role="status" style="position: static"><svg class="icon" style="color: var(--success)"><use href="#i-check" /></svg>Override negado.<span class="proposed">proposto</span></div>
+      <div class="toast" role="status" style="position: static"><svg class="icon" style="color: var(--success)"><use href="#i-check" /></svg>Mudança de escopo aprovada.<span class="proposed">proposto</span></div>
+      <div class="toast" role="status" style="position: static"><svg class="icon" style="color: var(--success)"><use href="#i-check" /></svg>Escopo mantido.<span class="proposed">proposto</span></div>
+    </div>
+
+    <script>
+      // Só controla o mockup: estado mostrado e tema.
+      const root = document.documentElement;
+      const $ = (id) => document.getElementById(id);
+      const all = (selector) => document.querySelectorAll(selector);
+      const SCOPE_STATES = ["escopo", "escopo-vazio", "aprovar-mudanca", "manter-escopo", "erro-mudanca-decidida", "so-escopo"];
+      const OVERRIDE_DIALOG = ["aprovar", "negar", "erro-quem-pediu", "erro-decidido", "erro-checkpoint"];
+      const SCOPE_DIALOG = ["aprovar-mudanca", "manter-escopo", "erro-mudanca-decidida"];
+      const OVERRIDE_ERRORS = {
+        "erro-quem-pediu": "Quem pediu o override não pode aprová-lo.",
+        "erro-decidido": "Este pedido já foi decidido.",
+        "erro-checkpoint": "A tarefa não está mais no checkpoint deste feedback.",
+      };
+      const PEOPLE = {
+        default: ["Tiago Lima", "Tech Lead", "TL"],
+        "so-overrides": ["Alice Prado", "Tenant Admin", "AP"],
+        "so-escopo": ["Paula Moraes", "PO / PM", "PM"],
+      };
+      let lastTab = "overrides";
+
+      function setState(state) {
+        all("[data-state]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.state === state)));
+        const tab = SCOPE_STATES.includes(state) ? "escopo" : "overrides";
+        lastTab = tab;
+        // Cada aba só aparece para quem tem a permissão dela; com uma só, não há o que alternar.
+        const onlyOverrides = state === "so-overrides";
+        const onlyScope = state === "so-escopo";
+        $("tab-overrides").hidden = onlyScope;
+        $("tab-escopo").hidden = onlyOverrides;
+        all("[data-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === tab)));
+        $("panel-overrides").hidden = tab !== "overrides";
+        $("panel-escopo").hidden = tab !== "escopo";
+
+        const noOverrides = state === "overrides-vazio";
+        const noScope = state === "escopo-vazio";
+        all('[data-list="overrides"]').forEach((el) => (el.hidden = noOverrides));
+        all('[data-list="escopo"]').forEach((el) => (el.hidden = noScope));
+        all("[data-show]").forEach((el) => (el.hidden = el.dataset.show !== state));
+        const overrides = noOverrides || onlyScope ? 0 : 2;
+        const scopes = noScope || onlyOverrides ? 0 : 1;
+        $("override-count").textContent = String(noOverrides ? 0 : 2);
+        $("scope-count").textContent = String(noScope ? 0 : 1);
+        // O selo do menu soma o que a pessoa pode decidir; sem nada pendente, ele some.
+        $("nav-count").textContent = String(overrides + scopes);
+        $("nav-count").hidden = overrides + scopes === 0;
+        all("[data-tech]").forEach((el) => (el.hidden = onlyScope));
+
+        // Diálogo do override
+        $("override-dialog").hidden = !OVERRIDE_DIALOG.includes(state);
+        const denying = state === "negar";
+        $("override-title").firstChild.textContent = denying ? "Negar override?" : "Aprovar override?";
+        $("override-explica").firstChild.textContent = denying
+          ? "O feedback continua recusado. Se este feedback tiver outros pedidos pendentes, eles também são negados. A decisão vira comentário na tarefa."
+          : "O feedback fica liberado, e o dev o aplica com /issue-pilot:feedback --apply. A decisão vira comentário na tarefa.";
+        $("override-confirma").textContent = denying ? "Negar" : "Aprovar";
+        $("override-confirma").className = denying ? "btn btn-danger" : "btn btn-primary";
+        $("override-nota").value = denying ? "use mascaramento" : "";
+        $("override-erro").hidden = !(state in OVERRIDE_ERRORS);
+        $("override-erro-texto").textContent = OVERRIDE_ERRORS[state] ?? "";
+
+        // Diálogo da mudança de escopo
+        $("scope-dialog").hidden = !SCOPE_DIALOG.includes(state);
+        const keeping = state === "manter-escopo";
+        $("scope-title").firstChild.textContent = keeping ? "Manter o escopo?" : "Aprovar mudança de escopo?";
+        $("scope-explica").firstChild.textContent = keeping
+          ? "A tarefa volta para a fila do dev, e o feedback não é aplicado."
+          : "A tarefa volta para a fila do dev, e a próxima spec aplica o feedback.";
+        $("scope-confirma").textContent = keeping ? "Manter escopo" : "Aprovar mudança";
+        $("scope-nota").value = keeping ? "o e-mail é exigência legal" : "";
+        $("scope-erro").hidden = state !== "erro-mudanca-decidida";
+
+        $("toasts").hidden = state !== "sucesso";
+        const [who, role, initials] = PEOPLE[state] ?? PEOPLE.default;
+        $("who").textContent = who;
+        $("role").textContent = role;
+        $("avatar").textContent = initials;
+      }
+
+      function setTheme(theme) {
+        root.dataset.theme = theme;
+        all("[data-theme-choice]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.themeChoice === theme)));
+      }
+
+      all("[data-state]").forEach((b) => b.addEventListener("click", () => setState(b.dataset.state)));
+      all("[data-theme-choice]").forEach((b) => b.addEventListener("click", () => setTheme(b.dataset.themeChoice)));
+      all("[data-open]").forEach((b) => b.addEventListener("click", () => setState(b.dataset.open)));
+      all("[data-close]").forEach((b) => b.addEventListener("click", () => setState(lastTab)));
+      all("[data-tab]").forEach((b) => b.addEventListener("click", () => setState(b.dataset.tab)));
+      $("toggle-proposed").addEventListener("click", (e) => {
+        const show = document.body.classList.toggle("hide-proposed") === false;
+        e.currentTarget.setAttribute("aria-pressed", String(show));
+      });
+
+      setTheme(matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      setState("overrides");
+    </script>
+  </body>
+</html>

@@ -5,6 +5,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import {
   CHECKPOINT_BY_STATE,
+  feedbackStatusNotices,
   ISSUE_INTAKE_MESSAGES,
   issueNextStep,
   type Issue,
@@ -13,13 +14,21 @@ import {
   type IssueStatus,
   type ListIssuesQuery,
 } from "@issue-pilot/contracts";
-import { identityRepo, issuesRepo, specsRepo, type DbClient, type IssueRow } from "@issue-pilot/db";
+import {
+  feedbacksRepo,
+  identityRepo,
+  issuesRepo,
+  specsRepo,
+  type DbClient,
+  type IssueRow,
+} from "@issue-pilot/db";
 import { can } from "@issue-pilot/domain";
 import { ApiError } from "../../common/errors/api-error.js";
 import type { UserAuth } from "../../common/guards/auth.types.js";
 import type { WorkflowQueue } from "../../infra/queues.js";
 import { DB_CLIENT, WORKFLOW_QUEUE } from "../../infra/tokens.js";
 import { ConfigHealthService } from "../config-health/config-health.service.js";
+import { presentFeedbacks } from "../feedback/presenter.js";
 import { toUser } from "../identity/mappers.js";
 import { toSpec } from "../specs/mappers.js";
 import { findVisibleIssue, presentIssue, visibleProjectIds } from "./issue-access.js";
@@ -81,11 +90,12 @@ export class IssueQueryService {
     return this.db.withTenant(auth.tenantId, async (tx) => {
       const issue = await findVisibleIssue(tx, auth, issueKey);
       const spec = await specsRepo.findSpecByIssue(tx, issue.id);
-      // O histórico de feedback e o PR chegam com as features 012 e 014.
+      const feedback = await feedbacksRepo.listFeedbackByIssue(tx, issue.id);
+      // O PR chega com a feature 014.
       return {
         ...(await presentIssue(tx, issue)),
         spec: spec ? toSpec(issue.externalKey, spec) : null,
-        feedback: [],
+        feedback: await presentFeedbacks(tx, issue, feedback),
         pullRequest: null,
       };
     });
@@ -93,10 +103,17 @@ export class IssueQueryService {
 
   /** GET /issues/{issueKey}/status (getIssueStatus; `/issue-pilot:status`). */
   async status(auth: UserAuth, issueKey: string): Promise<IssueStatus> {
-    const { issue, spec } = await this.db.withTenant(auth.tenantId, async (tx) => {
+    const { issue, spec, latestFeedback } = await this.db.withTenant(auth.tenantId, async (tx) => {
       const found = await findVisibleIssue(tx, auth, issueKey);
       const current = await specsRepo.currentVersionsByIssue(tx, [found.id]);
-      return { issue: found, spec: current.get(found.id) ?? null };
+      // Os avisos de override e de mudança de escopo vêm do feedback mais recente (feature 012).
+      const [latest] = await feedbacksRepo.listFeedbackByIssue(tx, found.id);
+      const [presented] = latest ? await presentFeedbacks(tx, found, [latest]) : [];
+      return {
+        issue: found,
+        spec: current.get(found.id) ?? null,
+        latestFeedback: presented ?? null,
+      };
     });
     const notices: string[] = [];
     if (issue.externalSyncStatus === "pending") notices.push(ISSUE_INTAKE_MESSAGES.syncPending);
@@ -104,6 +121,13 @@ export class IssueQueryService {
     if (spec && editedSinceSpec(issue, spec)) {
       notices.push(ISSUE_INTAKE_MESSAGES.editedAfterSpec(spec.version));
     }
+    notices.push(
+      ...feedbackStatusNotices({
+        key: issue.externalKey,
+        state: issue.state,
+        latest: latestFeedback,
+      }),
+    );
     // Só informa: quem recusa rodar com pendência bloqueante é o `spec` (011) e o `dev` (013). É a saúde do
     // projeto inteiro: os itens do tenant e do projeto uma vez, os de cada repositório com o id dele.
     const blocking = await this.health.blockingChecksForProject(auth.tenantId, issue.projectId);

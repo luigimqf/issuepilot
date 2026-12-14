@@ -1,11 +1,19 @@
 // Feature 011 (ADR-0014): o job `rule_conflict.check` na fila `conflicts` e o `issue.context` na fila
 // `workflow`, como o worker os registra. O julgamento em si é testado em `packages/rules`.
-import { FAKE_AI_SPEC_CONFLICTS, FakeSpecConflictJudge } from "@issue-pilot/ai";
+import {
+  FAKE_AI_FEEDBACK_CONFLICTS,
+  FAKE_AI_SPEC_CONFLICTS,
+  FakeFeedbackConflictJudge,
+  FakeSpecConflictJudge,
+} from "@issue-pilot/ai";
+import { FakeEmbedder } from "@issue-pilot/ai/embeddings";
 import {
   aiUsageRepo,
   createDbClient,
+  knowledgeRepo,
   repositoriesRepo,
   rulesRepo,
+  specsRepo,
   type DbClient,
 } from "@issue-pilot/db";
 import {
@@ -45,10 +53,13 @@ const CONFLICTING = `## Design técnico\nPara depurar, ${LOGS.phrase} do cliente
 
 function setup(options: { cacheTtlSeconds?: number } = {}) {
   const judge = new FakeSpecConflictJudge();
+  const feedbackJudge = new FakeFeedbackConflictJudge();
   const store = new Map<string, { value: string; ttl: number }>();
   const deps = {
     ...ctx,
     specConflict: judge,
+    feedbackConflict: feedbackJudge,
+    embedder: new FakeEmbedder(),
     ruleConflictCache: {
       get: async (key: string) => store.get(key)?.value ?? null,
       set: async (key: string, value: string, ttl: number) => {
@@ -60,7 +71,7 @@ function setup(options: { cacheTtlSeconds?: number } = {}) {
   const queues = createQueues(deps);
   const run = (queue: string, name: string, data: unknown) =>
     queues.find((q) => q.name === queue)!.processor({ name, data } as Job);
-  return { judge, store, queues, run };
+  return { judge, feedbackJudge, store, queues, run };
 }
 
 async function repositoryOf(t: WorkflowTenant): Promise<string> {
@@ -224,5 +235,145 @@ describe("fila workflow", () => {
     expect(
       await run(WORKFLOW_QUEUE, ISSUE_CONTEXT_JOB, { tenantId: t.tenantId, issueId: issue.id }),
     ).toEqual({ status: "ok", description: "## Contexto\n\nPagar com Pix.", comments: [] });
+  });
+});
+
+/** Documento de tenant com a versão 1 indexada e um trecho (embedding do embedder fake). */
+async function indexedDocument(t: WorkflowTenant, title: string, content: string) {
+  const [documentId, versionId] = [uuidv7(), uuidv7()];
+  const { embeddings } = await new FakeEmbedder().embed([content], "document");
+  await db.withTenant(t.tenantId, async (tx) => {
+    await knowledgeRepo.insertDocument(tx, {
+      id: documentId,
+      versionId,
+      tenantId: t.tenantId,
+      title,
+      docType: "compliance",
+      scopeType: "tenant",
+      scopeId: null,
+      uploadedBy: t.userId,
+      file: { fileName: title, mimeType: "application/pdf", sizeBytes: 10, sha256: "a".repeat(64) },
+    });
+    await knowledgeRepo.claimVersionForIngestion(tx, versionId, new Date());
+    await knowledgeRepo.markVersionIndexed(tx, versionId, [
+      { id: uuidv7(), ordinal: 0, heading: null, content, embedding: embeddings[0]! },
+    ]);
+  });
+  return { documentId, versionId };
+}
+
+const saveSpec = (t: WorkflowTenant, issueId: string, repositoryId: string) =>
+  db.withTenant(t.tenantId, (tx) =>
+    specsRepo.insertSpecVersion(tx, {
+      specId: uuidv7(),
+      versionId: uuidv7(),
+      tenantId: t.tenantId,
+      issueId,
+      baseVersion: 0,
+      repositoryId,
+      contentMd: "# Spec",
+      planJson: {},
+      contentSha256: "a".repeat(64),
+      acceptanceCriteria: [
+        { code: "AC-1", text: "O cliente gera um QR Code Pix no checkout." },
+        { code: "AC-2", text: "o usuário recebe e-mail de confirmação" },
+      ],
+      sources: { ruleVersionIds: [], documentVersionIds: [], claudeMdCommitSha: "abc" },
+      createdBy: t.userId,
+      addedTasks: [],
+      invalidatedCodes: [],
+    }),
+  );
+
+describe("rule_conflict.check com subject feedback (feature 012)", () => {
+  const KNOWN = FAKE_AI_FEEDBACK_CONFLICTS;
+
+  it("julga o feedback contra regras, trechos da base e critérios da spec, com o juiz do feedback", async () => {
+    const t = await seedWorkflowTenant(ctx);
+    const issue = await seedWorkflowIssue(ctx, t, "spec_review");
+    const repositoryId = await repositoryOf(t);
+    const rule = await createRule(t, KNOWN.rules[0]!.ruleTitle);
+    await saveSpec(t, issue.id, repositoryId);
+    const doc = await indexedDocument(
+      t,
+      "politica-lgpd.pdf",
+      "É proibido enviar CPF ou outros dados pessoais de clientes a terceiros ou a um serviço externo.",
+    );
+    const { run, judge, feedbackJudge } = setup();
+    const data = { tenantId: t.tenantId, issueId: issue.id, repositoryId, subject: "feedback" };
+
+    const blocked = await run(CONFLICTS_QUEUE, RULE_CONFLICT_JOB, {
+      ...data,
+      text: "logar o CPF do cliente para depurar",
+    });
+    expect(blocked).toMatchObject({
+      status: "ok",
+      conflicts: [{ ruleVersionId: rule.currentVersionId, ruleVersion: 1, severity: "blocker" }],
+      documentConflicts: [],
+      scopeChange: { detected: false },
+    });
+    // O trecho da base e os critérios chegaram ao juiz.
+    expect(feedbackJudge.calls[0]!.chunks.map((chunk) => chunk.documentTitle)).toEqual([
+      "politica-lgpd.pdf",
+    ]);
+    expect(feedbackJudge.calls[0]!.acceptanceCriteria.map((c) => c.code)).toEqual(["AC-1", "AC-2"]);
+
+    const sent = await run(CONFLICTS_QUEUE, RULE_CONFLICT_JOB, {
+      ...data,
+      text: "enviar o CPF do cliente para um serviço externo de antifraude",
+    });
+    expect(sent).toMatchObject({
+      status: "ok",
+      conflicts: [],
+      documentConflicts: [
+        {
+          documentId: doc.documentId,
+          documentVersionId: doc.versionId,
+          title: "politica-lgpd.pdf",
+          version: 1,
+          explanation: KNOWN.document.explanation,
+        },
+      ],
+    });
+
+    const scope = await run(CONFLICTS_QUEUE, RULE_CONFLICT_JOB, {
+      ...data,
+      text: "não precisa mandar e-mail de confirmação",
+    });
+    expect(scope).toMatchObject({
+      status: "ok",
+      scopeChange: { detected: true, affectedAcceptanceCriteria: ["AC-2"] },
+    });
+
+    // O juiz da spec não é usado, e o consumo tem o julgamento (com a tarefa) e o embedding da consulta.
+    expect(judge.calls).toHaveLength(0);
+    const usage = await db.withTenant(t.tenantId, (tx) => aiUsageRepo.listAiUsage(tx));
+    const operations = usage.map((row) => row.operation);
+    expect(operations.filter((op) => op === "rule_conflict_check")).toHaveLength(3);
+    expect(operations.filter((op) => op === "embedding")).toHaveLength(3);
+    expect(
+      usage.filter((row) => row.operation === "rule_conflict_check").map((row) => row.issueId),
+    ).toEqual([issue.id, issue.id, issue.id]);
+  });
+
+  it("a spec continua julgada só contra regras, sem busca na base", async () => {
+    const t = await seedWorkflowTenant(ctx);
+    const issue = await seedWorkflowIssue(ctx, t, "spec_generating");
+    const repositoryId = await repositoryOf(t);
+    await createRule(t, LOGS.ruleTitle);
+    const { run, judge, feedbackJudge } = setup();
+    const result = await run(CONFLICTS_QUEUE, RULE_CONFLICT_JOB, {
+      tenantId: t.tenantId,
+      issueId: issue.id,
+      repositoryId,
+      subject: "spec",
+      text: CONFLICTING,
+    });
+    expect(result).toMatchObject({ status: "ok", conflicts: [{ ruleTitle: LOGS.ruleTitle }] });
+    expect(result).not.toHaveProperty("scopeChange");
+    expect(judge.calls).toHaveLength(1);
+    expect(feedbackJudge.calls).toHaveLength(0);
+    const usage = await db.withTenant(t.tenantId, (tx) => aiUsageRepo.listAiUsage(tx));
+    expect(usage.map((row) => row.operation)).toEqual(["rule_conflict_check"]);
   });
 });

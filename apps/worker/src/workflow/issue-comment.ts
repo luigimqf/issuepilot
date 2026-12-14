@@ -1,7 +1,7 @@
 // Job `issue.comment` (feature 009): publica no issue tracker o comentário pedido pela API, com as mesmas
 // tentativas da sincronização. O texto só vive no job: nunca vai para evento nem para log. Uma nova
 // tentativa depois de uma resposta perdida do Jira pode duplicar o comentário (risco aceito na spec 009).
-import { appendEvent, integrationsRepo, issuesRepo } from "@issue-pilot/db";
+import { appendEvent, feedbacksRepo, integrationsRepo, issuesRepo } from "@issue-pilot/db";
 import {
   WORKFLOW_SYSTEM_ACTORS,
   type ExternalSyncError,
@@ -48,18 +48,15 @@ export async function processIssueComment(
   if (!context) return "skipped";
   const { issue } = context;
 
-  const record = (
-    eventType: "issue.comment_posted" | "issue.comment_failed",
-    payload: Record<string, unknown>,
-  ) =>
+  const recordFailure = (error: ExternalSyncError) =>
     deps.db.withTenant(tenantId, (tx) =>
       appendEvent(tx, {
         tenantId,
-        eventType,
+        eventType: "issue.comment_failed",
         ...SYSTEM,
         projectId: issue.projectId,
         issueId: issue.id,
-        payload: { commentId, ...payload },
+        payload: { commentId, error },
       }),
     );
 
@@ -70,9 +67,21 @@ export async function processIssueComment(
   } catch (error) {
     const code: ExternalSyncError = syncErrorOf(error);
     if (!isUnrecoverable(code) && !options.lastAttempt) throw error;
-    await record("issue.comment_failed", { error: code });
+    await recordFailure(code);
     return "failed";
   }
-  await record("issue.comment_posted", { externalCommentId });
+  // No mesmo commit do evento: o comentário de um feedback (feature 012) guarda o id publicado.
+  const feedbackId = isUuid(data.feedbackId) ? data.feedbackId : null;
+  await deps.db.withTenant(tenantId, async (tx) => {
+    await appendEvent(tx, {
+      tenantId,
+      eventType: "issue.comment_posted",
+      ...SYSTEM,
+      projectId: issue.projectId,
+      issueId: issue.id,
+      payload: { commentId, externalCommentId },
+    });
+    if (feedbackId) await feedbacksRepo.setExternalCommentId(tx, feedbackId, externalCommentId);
+  });
   return "posted";
 }

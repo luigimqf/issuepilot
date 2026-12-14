@@ -4,8 +4,13 @@
 import type { AgentName } from "../identity/cli-tokens.js";
 import type { IssueState } from "../integrations/status-mapping.js";
 
-/** Quem pode fazer uma transição: o dev (Developer/Tech Lead), um agente do plugin, o sistema ou um webhook. */
-export type TransitionActorKind = "user" | `agent:${AgentName}` | "system" | "webhook";
+/**
+ * Quem pode fazer uma transição: o dev (Developer/Tech Lead), um agente do plugin, o sistema, um webhook ou
+ * quem decide a mudança de escopo no console (`scope_approver`: PO, ou Tech Lead se o tenant permitir; o
+ * service confere `scope_changes.approve`; feature 012).
+ */
+export type TransitionActorKind =
+  "user" | `agent:${AgentName}` | "system" | "webhook" | "scope_approver";
 
 export interface TransitionRule {
   from: IssueState;
@@ -15,9 +20,8 @@ export interface TransitionRule {
 
 /** As 23 transições do glossário, na ordem da tabela. */
 export const TRANSITIONS: readonly TransitionRule[] = [
-  // O glossário também aceita PO ou Tech Lead aqui (mudança de escopo decidida no console): o ator entra com a
-  // feature 012, que implementa essa decisão (spec 009, decisões de 2026-12-10).
-  { from: "needs_info", to: "ready", actors: ["system"] },
+  // A DoR passa (sistema) ou a mudança de escopo é decidida no console (feature 012).
+  { from: "needs_info", to: "ready", actors: ["system", "scope_approver"] },
   // Tarefa editada no tracker deixa de cumprir a Definition of Ready (feature 010).
   { from: "ready", to: "needs_info", actors: ["system"] },
   { from: "ready", to: "spec_generating", actors: ["user"] },
@@ -51,7 +55,8 @@ export type TransitionActor =
   /** Nome do agente como chegou em `X-Issue-Pilot-Agent`. */
   | { type: "agent"; agent: string }
   | { type: "system" }
-  | { type: "webhook" };
+  | { type: "webhook" }
+  | { type: "scope_approver" };
 
 /** O que muda na tarefa além do estado. Chave ausente = o campo fica como está. */
 export interface TransitionEffects {
@@ -109,12 +114,15 @@ export function invalidTransitionMessage(from: IssueState, to: IssueState): stri
 }
 
 /**
- * Transições que só acontecem pela rota própria (feature 011): salvar a spec (`save_spec`) e aprovar o plano
- * (`approve`). A rota genérica de transições as recusa, com ou sem o header do agente.
+ * Transições que só acontecem pela rota própria: salvar a spec (`save_spec`) e aprovar o plano (`approve`),
+ * desde a feature 011, e o delta do feedback do checkpoint 2, que o `save_spec` grava junto com
+ * `impl_review → implementing` (feature 012, ADR-0015). A rota genérica de transições as recusa, com ou sem
+ * o header do agente.
  */
 const DEDICATED_ROUTE_TRANSITIONS: ReadonlyArray<readonly [IssueState, IssueState]> = [
   ["spec_generating", "spec_review"],
   ["spec_review", "spec_approved"],
+  ["impl_review", "implementing"],
 ];
 
 export function hasDedicatedRoute(from: IssueState, to: IssueState): boolean {

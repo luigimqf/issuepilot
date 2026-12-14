@@ -20,7 +20,7 @@ Console web (o dev usa só o CLI). Princípios de UX: nenhuma configuração exi
 | Regras | `design/telas/regras.html` | RF-009 | aprovado e implementado (feature 005) |
 | Base de conhecimento | `design/telas/base-de-conhecimento.html` | RF-010 | aprovado e implementado (feature 006) |
 | Projetos e repositórios (com perfil do projeto) | `design/telas/projetos.html` | RF-004, RF-007 | aprovado e implementado (feature 003; perfil do projeto e dos repositórios na 004) |
-| Aprovações pendentes (overrides + mudanças de escopo) | `design/telas/aprovacoes-pendentes.html` | RF-019, RF-020 | a fazer |
+| Aprovações pendentes (overrides + mudanças de escopo) | `design/telas/aprovacoes-pendentes.html` | RF-019, RF-020 | aprovado (feature 012) |
 | Auditoria | `design/telas/auditoria.html` | RF-025 | a fazer |
 | Ativar CLI (código do device flow) | `design/telas/ativar-cli.html` | RF-011 | aprovado e implementado (feature 007) |
 | Meus dispositivos (tokens de CLI) | `design/telas/meus-dispositivos.html` | RF-011 | aprovado e implementado (feature 007) |

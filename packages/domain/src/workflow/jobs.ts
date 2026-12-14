@@ -29,6 +29,8 @@ export interface IssueCommentJobData {
   commentId: string;
   /** O texto só vive no job; nunca vai para evento nem para log. */
   body: string;
+  /** Feedback de que o comentário nasceu (feature 012): o worker grava nele o id do comentário publicado. */
+  feedbackId?: string;
 }
 
 /** Evento do fornecedor já normalizado pelo `WebhookHandler` (só ids, status e labels). */

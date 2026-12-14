@@ -1,5 +1,5 @@
 // Feature 009: o job `issue.comment` publica o comentário no Jira, com as mesmas tentativas da sincronização.
-import { createDbClient, type DbClient } from "@issue-pilot/db";
+import { createDbClient, feedbacksRepo, type DbClient } from "@issue-pilot/db";
 import { createIntegrationProviders, type IntegrationProviders } from "@issue-pilot/integrations";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -80,5 +80,39 @@ describe("issue.comment", () => {
     expect(
       await processIssueComment({ ...ctx }, job(none.tenantId, uuidv7()), { lastAttempt: false }),
     ).toBe("skipped");
+  });
+
+  it("comentário de um feedback: grava o id do comentário publicado no feedback (feature 012)", async () => {
+    const t = await seedWorkflowTenant(ctx);
+    const issue = await seedWorkflowIssue(ctx, t, "spec_review");
+    const feedbackId = uuidv7();
+    await db.withTenant(t.tenantId, (tx) =>
+      feedbacksRepo.insertFeedback(tx, {
+        id: feedbackId,
+        tenantId: t.tenantId,
+        issueId: issue.id,
+        repositoryId: uuidv7(),
+        checkpoint: "plan",
+        source: "developer",
+        authorUserId: t.userId,
+        body: "usar fila em vez de cron",
+        outcome: "accepted",
+      }),
+    );
+    const data = {
+      ...job(t.tenantId, issue.id, "Feedback de Ana (checkpoint 1): usar fila"),
+      feedbackId,
+    };
+    expect(await processIssueComment({ ...ctx }, data, { lastAttempt: false })).toBe("posted");
+    const [posted] = providers.fake!.state.comments.filter(
+      (c) => c.siteId === t.siteId && c.key === issue.externalKey,
+    );
+    const feedback = await db.withTenant(t.tenantId, (tx) =>
+      feedbacksRepo.findFeedback(tx, feedbackId),
+    );
+    expect(feedback?.externalCommentId).toBe(posted!.id);
+    // `feedbackId` fora do formato é ignorado: o comentário sai do mesmo jeito.
+    const odd = { ...job(t.tenantId, issue.id), feedbackId: "não é uuid" };
+    expect(await processIssueComment({ ...ctx }, odd, { lastAttempt: false })).toBe("posted");
   });
 });

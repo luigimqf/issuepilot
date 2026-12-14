@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { CliSession } from "../support/mcp-client.js";
 
-// O MCP server compilado sobe por stdio, como o plugin o inicia (feature 007; a 008 acrescentou `get_config_health` e `create_claude_md_draft`).
+// O MCP server compilado sobe por stdio, como o plugin o inicia (feature 007; a 008 acrescentou `get_config_health` e `create_claude_md_draft`; a 012, `submit_feedback` e `request_override`).
 
 const TOOLS = [
   "add_issue_comment",
@@ -18,13 +18,15 @@ const TOOLS = [
   "login_wait",
   "open_pull_request",
   "record_gate_result",
+  "request_override",
   "restore_spec",
   "save_spec",
   "search_knowledge",
+  "submit_feedback",
   "transition_issue",
 ];
 
-test("o MCP server responde por stdio e registra as dezoito ferramentas", async () => {
+test("o MCP server responde por stdio e registra as vinte ferramentas", async () => {
   const cli = await CliSession.start();
   try {
     expect(cli.serverInfo()?.name).toBe("issue-pilot");

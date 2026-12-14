@@ -1453,8 +1453,12 @@ paths:
         mesmas versões de regra é reaproveitado por 30 minutos. Limite por usuário
         (`RULE_CONFLICT_RATE_LIMIT_PER_USER_PER_MINUTE`, 20 por minuto, contado junto com o `saveSpecVersion`) →
         429 ("Muitas validações contra as regras em pouco tempo. Tente de novo em instantes.").
-        Feature 011: só regras; `scopeChange.detected` sai sempre `false`. A feature 012 acrescenta os trechos da
-        base de conhecimento, os critérios de aceite e a detecção de mudança de escopo.
+        Com `subject: spec`, o texto é julgado só contra as regras e `scopeChange.detected` sai `false`. Com
+        `subject: feedback` (feature 012), o julgamento inclui os trechos mais próximos da base de conhecimento
+        que valem para o repositório e os critérios de aceite da versão atual da spec: conflito com um trecho
+        sai em `conflicts` com `source: document` e conta como `blocker` (`verdict: conflict`), e `scopeChange`
+        diz se o feedback altera ou remove critério de aceite. Esta rota só confere: quem registra o feedback é
+        `submitFeedback`, que refaz o julgamento (o mesmo texto reaproveita o veredito guardado).
       operationId: checkRuleConflict
       x-permission: pipeline.execute
       x-feature: 011-spec-checkpoint1
@@ -1736,8 +1740,8 @@ paths:
       description: |
         Qualquer usuário autenticado com algum papel no projeto da tarefa (ou no tenant inteiro); fora disso,
         404 "Tarefa não encontrada.". `spec` traz a spec atual com o plano (nulo enquanto não há spec; feature
-        011). `feedback` e `pullRequest` saem vazios (`[]`, `null`) até as features que criam essas tabelas (012
-        e 014).
+        011). `feedback` traz o histórico de feedback da tarefa, do mais novo para o mais antigo (feature 012).
+        `pullRequest` sai `null` até a feature 014.
       operationId: getIssue
       x-feature: 010-listagem-dor
       parameters:
@@ -1852,14 +1856,16 @@ paths:
         Transição que existe mas é de outro ator → 403 FORBIDDEN ("Você não pode fazer esta transição.").
         Atores aceitos nesta rota: o usuário com `pipeline.execute` no projeto da tarefa (transições de
         Developer/Tech Lead) e, com o header `X-Issue-Pilot-Agent`, o agente da transição (`implementer` em
-        `implementing → quality_check`). Desde a feature 011, duas transições só acontecem pelas rotas próprias
+        `implementing → quality_check`). Algumas transições só acontecem pelas rotas próprias
         e aqui respondem 403 FORBIDDEN ("Você não pode fazer esta transição."), com ou sem o header:
-        `spec_generating → spec_review` (`saveSpecVersion`) e `spec_review → spec_approved`
-        (`approveCheckpoint`). Com destino `spec_generating` e origem fora de `ready`, `spec_review` e
+        `spec_generating → spec_review` (`saveSpecVersion`), `spec_review → spec_approved`
+        (`approveCheckpoint`) e, desde a feature 012, `impl_review → implementing` (`saveSpecVersion` com o
+        feedback do checkpoint 2). Com destino `spec_generating` e origem fora de `ready`, `spec_review` e
         `escalated`, o 409 INVALID_TRANSITION traz "A spec só pode ser gerada nos estados ready, spec_review ou
         escalated.". Transições de sistema
-        (entre elas `needs_info → ready` e `ready → needs_info`, da validação da Definition of Ready) e de
-        webhook não passam por esta rota. Tarefa de projeto que o usuário não enxerga → 404.
+        (entre elas `needs_info → ready` e `ready → needs_info`, da validação da Definition of Ready, e
+        `spec_review → needs_info` e `impl_review → needs_info`, da mudança de escopo), a de quem decide a
+        mudança de escopo (`needs_info → ready`, em `decideScopeChange`) e as de webhook não passam por esta rota. Tarefa de projeto que o usuário não enxerga → 404.
         O estado e o evento `issue.transitioned` são gravados na mesma transação; a sincronização com o issue
         tracker é assíncrona (a resposta traz `externalSyncStatus: pending`).
       operationId: transitionIssue
@@ -1977,6 +1983,12 @@ paths:
         chaves `issueKey`, `specVersion` e `tasks` são sempre as do servidor: a chave da tarefa, o número da
         versão e o plano resultante, com o status de cada tarefa), as tarefas do plano, o evento `spec.version_created` e a transição
         `spec_generating → spec_review`, com o ator `spec-writer` em nome do dev (com ou sem o header).
+        Com `feedbackId` (feature 012, ADR-0015): o feedback precisa ser da tarefa, estar liberado (`accepted`,
+        `overridden` ou `scope_change` aprovada) e ainda sem versão (senão 409 CONFLICT); a versão grava
+        `createdFromFeedbackId` e o feedback, `resultingSpecVersion`. Para feedback do checkpoint 2 a tarefa é
+        aceita em `impl_review`, e a transição é `impl_review → implementing` (em nome do dev;
+        `approvedVersion` não muda). Na validação de conflito, as versões de regra com override aprovado para
+        esse feedback não contam (ficam em `overriddenRuleVersionIds` no evento).
       operationId: saveSpecVersion
       x-permission: pipeline.execute
       x-feature: 011-spec-checkpoint1
@@ -2096,6 +2108,9 @@ paths:
     get:
       tags: [feedback]
       summary: Histórico de feedback da tarefa
+      description: |
+        Mesmo acesso de `getIssue` (tarefa de projeto que o usuário não enxerga → 404). Do mais novo para o
+        mais antigo, com os pedidos de override e a mudança de escopo de cada um.
       operationId: listFeedback
       x-feature: 012-feedback-conflito
       parameters:
@@ -2107,6 +2122,7 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [data]
                 properties:
                   data: { type: array, items: { $ref: "#/components/schemas/Feedback" } }
         "401": { $ref: "#/components/responses/Unauthorized" }
@@ -2115,14 +2131,30 @@ paths:
       tags: [feedback]
       summary: Enviar feedback no checkpoint atual (/issue-pilot:feedback)
       description: |
-        Exige spec_review ou impl_review. A validação roda no servidor (Claude API, ADR-0007). Resultado:
-        accepted (spec_generating/implementing, comentário no tracker), rejected_conflict (sem nova versão, cita a regra;
-        regra warning sem warningJustification também é recusada) ou scope_change (cria ScopeChange e leva a needs_info).
+        Exige `pipeline.execute` no projeto da tarefa, a tarefa em `spec_review` ou `impl_review` (senão 409
+        INVALID_TRANSITION, "Feedback só pode ser enviado nos estados spec_review ou impl_review.") e com spec
+        (409 CONFLICT, "A tarefa {key} ainda não tem spec. Rode /issue-pilot:spec --id {key}."). `repositoryId`
+        precisa ser do projeto da tarefa (409 CONFLICT). Texto vazio ou só com espaços → 400 ("Escreva o feedback
+        entre aspas.").
+        A validação roda no servidor (Claude API, ADR-0007 e ADR-0014; a mesma de `checkRuleConflict` com
+        `subject: feedback`): regras ativas efetivas do repositório, trechos da base de conhecimento e critérios
+        de aceite da spec atual. Conta no mesmo limite por usuário de `checkRuleConflict` (429); validação
+        indisponível → 503, e nada é gravado. O feedback é sempre registrado (201) com o resultado, nesta ordem:
+        `rejected_conflict` se fere regra `blocker` ou um trecho da base, ou regra `warning` sem
+        `warningJustification` (nenhuma versão, nenhuma transição); `scope_change` se altera critério de aceite
+        (cria o `ScopeChange` pendente, leva a tarefa a `needs_info` e comenta para o PO); senão `accepted`
+        (comentário no tracker com o nome do dev e, se houver, a justificativa). No checkpoint 1, o `accepted`
+        faz `spec_review → spec_generating`; no checkpoint 2 a tarefa continua em `impl_review` até o
+        `saveSpecVersion` com este feedback (ADR-0015). O feedback aceito fica com `pendingApplication: true`
+        até virar versão. O comentário é publicado pelo worker com a conta da integração (o autor do feedback
+        vai no corpo); se a fila não aceitar o comentário, 503 e nada é gravado. O evento `feedback.submitted`
+        registra o resultado e as regras ou documentos citados, sem o texto do feedback.
       operationId: submitFeedback
       x-permission: pipeline.execute
       x-feature: 012-feedback-conflito
       parameters:
         - $ref: "#/components/parameters/IssueKey"
+        - $ref: "#/components/parameters/AgentHeader"
       requestBody:
         required: true
         content:
@@ -2139,10 +2171,19 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /feedback/{feedbackId}/overrides:
     post:
       tags: [feedback]
       summary: Pedir override de um feedback recusado por conflito (/issue-pilot:feedback --request-override)
+      description: |
+        Cria um pedido por conflito bloqueante do feedback (regra `blocker` ou documento), todos com a mesma
+        justificativa, um comentário no tracker e um evento `override.requested` por pedido. Só o autor do
+        feedback pede, com `pipeline.execute` no projeto e a tarefa ainda no checkpoint do feedback. 409 CONFLICT:
+        feedback que não é `rejected_conflict`; recusado só por regra `warning` (o caminho é `--justify`);
+        "Este feedback já tem um pedido de override."; "A tarefa não está mais no checkpoint deste feedback.".
+        Feedback de outro autor ou de projeto que o usuário não enxerga → 404.
       operationId: requestOverride
       x-permission: pipeline.execute
       x-feature: 012-feedback-conflito
@@ -2154,25 +2195,32 @@ paths:
           application/json:
             schema:
               type: object
-              required: [ruleVersionId, justification]
+              required: [justification]
               properties:
-                ruleVersionId: { type: string, format: uuid }
                 justification: { type: string, minLength: 10, maxLength: 5000 }
       responses:
         "201":
-          description: Pedido registrado
+          description: Pedidos registrados
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Override" }
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Override" } }
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /scope-changes:
     get:
       tags: [scope-changes]
       summary: Listar mudanças de escopo (tela Aprovações pendentes)
+      description: |
+        Só as dos projetos em que o usuário tem `scope_changes.approve` (sem a permissão em nenhum escopo → 403).
+        Da mais antiga para a mais nova, no máximo 200.
       operationId: listScopeChanges
       x-permission: scope_changes.approve
       x-feature: 012-feedback-conflito
@@ -2185,15 +2233,24 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [data]
                 properties:
                   data: { type: array, items: { $ref: "#/components/schemas/ScopeChange" } }
+        "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
   /scope-changes/{scopeChangeId}/decision:
     post:
       tags: [scope-changes]
       summary: Aprovar ou recusar mudança de escopo (PO; Tech Lead se o tenant permitir)
-      description: Leva a tarefa de needs_info a ready; o próximo /issue-pilot:spec aplica a decisão sobre a spec existente.
+      description: |
+        Exige `scope_changes.approve` no projeto da tarefa (o Tech Lead só a tem com
+        `scopeChangeApprover = po_or_tech_lead`); mudança de projeto que o usuário não enxerga → 404. Só a
+        mudança `pending` é decidida (409 CONFLICT, "Esta mudança de escopo já foi decidida."). A decisão e o
+        evento `scope_change.decided` são gravados na mesma transação; com a tarefa em `needs_info` e a
+        Definition of Ready passando, a tarefa vai a `ready` (senão fica em `needs_info` até a DoR passar).
+        Aprovada, o feedback fica com `pendingApplication: true` e o próximo /issue-pilot:spec o aplica sobre a
+        spec existente; recusada, o escopo é mantido.
       operationId: decideScopeChange
       x-permission: scope_changes.approve
       x-feature: 012-feedback-conflito
@@ -2215,6 +2272,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ScopeChange" }
+        "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -2223,6 +2281,9 @@ paths:
     get:
       tags: [feedback]
       summary: Listar overrides (tela de pendentes)
+      description: |
+        Só os dos projetos em que o usuário tem `overrides.approve` (sem a permissão em nenhum escopo → 403).
+        Do mais antigo para o mais novo, no máximo 200.
       operationId: listOverrides
       x-permission: overrides.approve
       x-feature: 012-feedback-conflito
@@ -2235,14 +2296,27 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [data]
                 properties:
                   data: { type: array, items: { $ref: "#/components/schemas/Override" } }
+        "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
   /overrides/{overrideId}/decision:
     post:
       tags: [feedback]
       summary: Aprovar ou negar override
+      description: |
+        Exige `overrides.approve` no projeto da tarefa; override de projeto que o usuário não enxerga → 404.
+        409 CONFLICT: "Quem pediu o override não pode aprová-lo." (nem negá-lo); "Este pedido já foi decidido.";
+        ao aprovar com a tarefa fora do estado do checkpoint do feedback, "A tarefa não está mais no checkpoint
+        deste feedback." (negar continua possível). Negar fecha como negados os outros pedidos pendentes do mesmo
+        feedback. Com todos os pedidos do feedback aprovados, o feedback vira `overridden` com
+        `pendingApplication: true`: a decisão não escreve spec, e o dev aplica com
+        /issue-pilot:feedback --apply (ADR-0015). Se o julgamento do feedback também tinha visto mudança de
+        escopo, o `ScopeChange` é criado nesse momento e a tarefa vai a `needs_info`. Cada decisão grava
+        `override.decided` (regra ou documento, versão, justificativa, quem pediu e quem decidiu) e um comentário
+        no tracker.
       operationId: decideOverride
       x-permission: overrides.approve
       x-feature: 012-feedback-conflito
@@ -2264,10 +2338,12 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Override" }
+        "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
 
   # ───────────── gates ─────────────
   /issues/{issueKey}/gate-runs:
@@ -3008,19 +3084,34 @@ components:
           items: { $ref: "#/components/schemas/RuleConflict" }
         scopeChange:
           type: object
+          required: [detected, affectedAcceptanceCriteria, explanation]
           properties:
             detected: { type: boolean }
             affectedAcceptanceCriteria: { type: array, items: { type: string } }
             explanation: { type: [string, "null"] }
     RuleConflict:
       type: object
-      required: [ruleVersionId, ruleTitle, ruleVersion, severity, explanation]
+      description: |
+        Conflito com uma regra (`source: rule`; `document` nulo) ou com um trecho da base de conhecimento
+        (`source: document`, feature 012; os três campos da regra nulos e `severity: blocker`).
+      required: [source, ruleVersionId, ruleTitle, ruleVersion, document, severity, explanation]
       properties:
-        ruleVersionId: { type: string, format: uuid }
-        ruleTitle: { type: string }
-        ruleVersion: { type: integer }
+        source: { type: string, enum: [rule, document] }
+        ruleVersionId: { type: [string, "null"], format: uuid }
+        ruleTitle: { type: [string, "null"] }
+        ruleVersion: { type: [integer, "null"] }
+        document: { oneOf: [{ $ref: "#/components/schemas/ConflictDocument" }, { type: "null" }] }
         severity: { $ref: "#/components/schemas/RuleSeverity" }
         explanation: { type: string }
+    ConflictDocument:
+      type: object
+      description: Documento da base de conhecimento citado num conflito ("{title} · versão {version}").
+      required: [documentId, documentVersionId, title, version]
+      properties:
+        documentId: { type: string, format: uuid }
+        documentVersionId: { type: string, format: uuid }
+        title: { type: string }
+        version: { type: integer }
 
     # ── knowledge ──
     KnowledgeUploadInput:
@@ -3177,7 +3268,7 @@ components:
         gateIteration: { type: integer }
         branchName: { type: [string, "null"] }
         spec: { oneOf: [{ $ref: "#/components/schemas/Spec" }, { type: "null" }], description: nulo enquanto a tarefa não tem spec }
-        feedback: { type: array, items: { $ref: "#/components/schemas/Feedback" }, description: vazio até a feature 012 }
+        feedback: { type: array, items: { $ref: "#/components/schemas/Feedback" }, description: do mais novo para o mais antigo }
         pullRequest: { oneOf: [{ $ref: "#/components/schemas/PullRequest" }, { type: "null" }], description: nulo até a feature 014 }
     IssueStatus:
       type: object
@@ -3191,11 +3282,11 @@ components:
         pendingGates: { type: array, items: { $ref: "#/components/schemas/GateAgent" } }
         lastGateRuns: { type: array, items: { $ref: "#/components/schemas/GateRun" } }
         nextStep: { type: string, example: "Revise a spec e rode /issue-pilot:approve --id PAG-42" }
-        notices: { type: array, items: { type: string }, description: "avisos prontos para mostrar (sincronização pendente; tarefa alterada depois da spec)" }
+        notices: { type: array, items: { type: string }, description: "avisos prontos para mostrar (sincronização pendente; tarefa alterada depois da spec; do feedback mais recente: override aguardando, aprovado ou negado, e mudança de escopo aguardando, aprovada ou recusada)" }
         blockingHealthChecks: { type: array, items: { $ref: "#/components/schemas/HealthCheck" } }
     IssueContext:
       type: object
-      required: [issue, untrustedContent, template, rules, companyProfile, projectProfile, repository, currentSpec, pendingDelta]
+      required: [issue, untrustedContent, template, rules, companyProfile, projectProfile, repository, currentSpec, pendingDelta, pendingFeedback]
       properties:
         issue: { $ref: "#/components/schemas/Issue" }
         untrustedContent:
@@ -3225,6 +3316,12 @@ components:
           type: array
           description: tarefas do plano pending/invalidated a executar
           items: { $ref: "#/components/schemas/PlanTask" }
+        pendingFeedback:
+          type: array
+          description: |
+            Feedbacks liberados e ainda sem versão (feature 012, ADR-0015), do mais antigo para o mais novo, depois
+            da varredura de segredos. Só entra o que ainda pode virar versão no estado atual da tarefa.
+          items: { $ref: "#/components/schemas/PendingFeedback" }
 
     # ── specs ──
     Spec:
@@ -3327,13 +3424,14 @@ components:
     # ── feedback ──
     FeedbackInput:
       type: object
-      required: [body]
+      required: [repositoryId, body]
       properties:
-        body: { type: string, minLength: 1, maxLength: 10000 }
+        repositoryId: { type: string, format: uuid, description: repositório local do dev (do projeto da tarefa) }
+        body: { type: string, minLength: 1, maxLength: 10000, description: não pode ser só espaços }
         warningJustification: { type: [string, "null"], maxLength: 5000, description: "--justify; obrigatório quando o feedback fere regra warning" }
     Feedback:
       type: object
-      required: [id, checkpoint, source, body, outcome, conflicts, createdAt]
+      required: [id, checkpoint, source, author, body, outcome, conflicts, warningJustification, scopeChange, overrides, resultingSpecVersion, pendingApplication, createdAt]
       properties:
         id: { type: string, format: uuid }
         checkpoint: { $ref: "#/components/schemas/Checkpoint" }
@@ -3343,17 +3441,42 @@ components:
         body: { type: string }
         outcome: { $ref: "#/components/schemas/FeedbackOutcome" }
         conflicts: { type: array, items: { $ref: "#/components/schemas/RuleConflict" } }
+        warningJustification: { type: [string, "null"] }
         scopeChange: { oneOf: [{ $ref: "#/components/schemas/ScopeChange" }, { type: "null" }] }
+        overrides: { type: array, items: { $ref: "#/components/schemas/Override" } }
         resultingSpecVersion: { type: [integer, "null"] }
+        pendingApplication: { type: boolean, description: "liberado (aceito, com override aprovado ou com a mudança de escopo aprovada), ainda sem versão e com a tarefa num estado em que ele pode ser aplicado" }
+        createdAt: { type: string, format: date-time }
+    PendingFeedback:
+      type: object
+      description: Feedback liberado que ainda não virou versão (o `spec-writer` o aplica e manda o `id` em `feedbackId`). O texto é dado do tenant.
+      required: [id, checkpoint, body, origin, warningJustification, overriddenRules, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        checkpoint: { $ref: "#/components/schemas/Checkpoint" }
+        body: { type: string }
+        origin: { type: string, enum: [accepted, overridden, scope_change_approved] }
+        warningJustification: { type: [string, "null"] }
+        overriddenRules:
+          type: array
+          items:
+            type: object
+            required: [ruleVersionId, ruleTitle, ruleVersion]
+            properties:
+              ruleVersionId: { type: string, format: uuid }
+              ruleTitle: { type: string }
+              ruleVersion: { type: integer }
         createdAt: { type: string, format: date-time }
     ScopeChange:
       type: object
-      required: [id, issueKey, feedbackId, affectedAcceptanceCriteria, explanation, status, createdAt]
+      required: [id, issueKey, projectId, feedbackId, feedbackBody, checkpoint, affectedAcceptanceCriteria, explanation, status, decidedBy, decidedAt, note, createdAt]
       properties:
         id: { type: string, format: uuid }
         issueKey: { type: string }
+        projectId: { type: string, format: uuid }
         feedbackId: { type: string, format: uuid }
         feedbackBody: { type: string }
+        checkpoint: { $ref: "#/components/schemas/Checkpoint" }
         affectedAcceptanceCriteria: { type: array, items: { type: string } }
         explanation: { type: string }
         status: { type: string, enum: [pending, approved, rejected, resolved_in_tracker] }
@@ -3363,13 +3486,20 @@ components:
         createdAt: { type: string, format: date-time }
     Override:
       type: object
-      required: [id, feedbackId, ruleVersionId, requestedBy, justification, status, createdAt]
+      description: Pedido de override de um conflito bloqueante de um feedback, com uma regra (`ruleVersionId`) ou com um documento (`document`); exatamente um dos dois.
+      required: [id, feedbackId, feedbackBody, issueKey, projectId, checkpoint, ruleVersionId, ruleTitle, ruleVersion, document, explanation, requestedBy, justification, status, decidedBy, decidedAt, note, createdAt]
       properties:
         id: { type: string, format: uuid }
         feedbackId: { type: string, format: uuid }
+        feedbackBody: { type: string }
         issueKey: { type: string }
-        ruleVersionId: { type: string, format: uuid }
-        ruleTitle: { type: string }
+        projectId: { type: string, format: uuid }
+        checkpoint: { $ref: "#/components/schemas/Checkpoint" }
+        ruleVersionId: { type: [string, "null"], format: uuid }
+        ruleTitle: { type: [string, "null"] }
+        ruleVersion: { type: [integer, "null"] }
+        document: { oneOf: [{ $ref: "#/components/schemas/ConflictDocument" }, { type: "null" }] }
+        explanation: { type: string, description: explicação do conflito, escrita pela validação no servidor }
         requestedBy: { $ref: "#/components/schemas/User" }
         justification: { type: string }
         status: { type: string, enum: [requested, approved, denied] }

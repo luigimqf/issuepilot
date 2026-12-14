@@ -3,13 +3,16 @@
 import { AnthropicClaudeMdRuleJudge } from "./anthropic/claude-md-consistency.js";
 import { AnthropicRuleConsistencyJudge } from "./anthropic/rule-consistency.js";
 import { AnthropicRuleSuggester } from "./anthropic/rule-suggestion.js";
+import { AnthropicFeedbackConflictJudge } from "./anthropic/feedback-conflict.js";
 import { AnthropicSpecConflictJudge } from "./anthropic/spec-conflict.js";
 import type { ClaudeMdRuleJudge } from "./claude-md-consistency/judge.js";
 import type { RuleConsistencyJudge } from "./consistency/judge.js";
 import { FakeClaudeMdRuleJudge } from "./fake/claude-md-judge.js";
 import { FakeRuleConsistencyJudge } from "./fake/judge.js";
+import { FakeFeedbackConflictJudge } from "./fake/feedback-judge.js";
 import { FakeSpecConflictJudge } from "./fake/spec-judge.js";
 import { FakeRuleSuggester } from "./fake/suggester.js";
+import type { FeedbackConflictJudge } from "./feedback-conflict/judge.js";
 import type { SpecConflictJudge } from "./spec-conflict/judge.js";
 import type { RuleSuggester } from "./suggestion/suggester.js";
 
@@ -27,6 +30,10 @@ export interface AiClients {
   specConflict: SpecConflictJudge;
   /** Presente só com `AI_PROVIDER=fake`: o juiz fake de conflito da spec, para os testes. */
   fakeSpecConflict?: FakeSpecConflictJudge;
+  /** Validação do feedback com regras, trechos da base e critérios de aceite (feature 012). */
+  feedbackConflict: FeedbackConflictJudge;
+  /** Presente só com `AI_PROVIDER=fake`: o juiz fake do feedback, para os testes. */
+  fakeFeedbackConflict?: FakeFeedbackConflictJudge;
   /** Presente só com `AI_PROVIDER=fake`, para os testes conferirem chamadas e programarem falhas. */
   fake?: FakeRuleConsistencyJudge;
   /** Presente só com `AI_PROVIDER=fake`: o juiz fake de `CLAUDE.md` × regra, para os testes. */
@@ -45,7 +52,10 @@ export function createAiClients(env: AiEnv): AiClients {
     const fakeSuggester = new FakeRuleSuggester();
     const fakeClaudeMd = new FakeClaudeMdRuleJudge();
     const fakeSpecConflict = new FakeSpecConflictJudge();
+    const fakeFeedbackConflict = new FakeFeedbackConflictJudge();
     return {
+      feedbackConflict: fakeFeedbackConflict,
+      fakeFeedbackConflict,
       specConflict: fakeSpecConflict,
       fakeSpecConflict,
       ruleConsistency: fake,
@@ -65,5 +75,6 @@ export function createAiClients(env: AiEnv): AiClients {
     ruleSuggester: new AnthropicRuleSuggester(options),
     claudeMdConsistency: new AnthropicClaudeMdRuleJudge(options),
     specConflict: new AnthropicSpecConflictJudge(options),
+    feedbackConflict: new AnthropicFeedbackConflictJudge(options),
   };
 }

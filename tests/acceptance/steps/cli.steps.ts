@@ -5,6 +5,7 @@ import { expect, type Page } from "@playwright/test";
 import { appUrl } from "../../e2e/urls.js";
 import { CliSession } from "../../support/mcp-client.js";
 import { Given, PLATFORM_TOKEN, Then, When, type Person, type World } from "./fixtures.js";
+import { parseFeedbackCommand, runFeedbackCommand } from "./feedback.shared.js";
 import { runSpecCommand } from "./spec.shared.js";
 
 const USER_CODE = /[A-Z0-9]{4}-[A-Z0-9]{4}/;
@@ -116,6 +117,9 @@ When(/^rodo "(\/issue-pilot:[^"]*)"$/, async ({ world }, command: string) => {
   } else if (command.startsWith("/issue-pilot:spec")) {
     // Feature 011: a escrita da spec é de um modelo; o teste simula o `spec-writer` com as ferramentas reais.
     await runSpecCommand(world, command.match(/--id (\S+)/)?.[1] ?? "PAG-42");
+  } else if (command.startsWith("/issue-pilot:feedback")) {
+    // Feature 012: aqui só chega a forma sem aspas (`--apply`); as outras são de feedback.steps.ts.
+    await runFeedbackCommand(world, parseFeedbackCommand(command));
   } else if (command.startsWith("/issue-pilot:approve")) {
     await run(world, "approve_checkpoint", { issueKey: command.match(/--id (\S+)/)?.[1] });
   } else {

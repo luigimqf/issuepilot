@@ -215,7 +215,12 @@ export async function runSpecCommand(
     agent: "spec-writer",
   });
   world.data.conflictOutput = checked.text;
-  await callTool(world, "save_spec", saveArgs(key, fixture, baseVersion));
+  // Feature 012: com um feedback liberado no contexto (mudança de escopo aprovada), a versão o aplica.
+  const feedbackId = world.data.specFeedbackId as string | undefined;
+  await callTool(world, "save_spec", {
+    ...saveArgs(key, fixture, baseVersion),
+    ...(feedbackId ? { feedbackId } : {}),
+  });
 }
 
 /** Leva a tarefa até `spec_review` com a versão pedida, pelo fluxo real (uma geração por versão). */

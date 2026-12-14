@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   decideTransition,
+  hasDedicatedRoute,
   invalidTransitionMessage,
   ISSUE_STATES,
   SPEC_GENERATING_TIMEOUT_MS,
@@ -13,11 +14,13 @@ import {
 const USER: TransitionActor = { type: "user" };
 const SYSTEM: TransitionActor = { type: "system" };
 const WEBHOOK: TransitionActor = { type: "webhook" };
+const SCOPE_APPROVER: TransitionActor = { type: "scope_approver" };
 const agent = (name: string): TransitionActor => ({ type: "agent", agent: name });
 
 /** As 23 transições do glossário (specs/glossario.md › Estados e ciclos de vida) e quem pode cada uma. */
 const GLOSSARY: Array<[IssueState, IssueState, string[]]> = [
-  ["needs_info", "ready", ["system"]],
+  // Feature 012: quem decide a mudança de escopo no console (PO, ou Tech Lead se o tenant permitir).
+  ["needs_info", "ready", ["system", "scope_approver"]],
   // Feature 010: a tarefa editada no Jira deixa de cumprir a Definition of Ready.
   ["ready", "needs_info", ["system"]],
   ["ready", "spec_generating", ["user"]],
@@ -47,6 +50,7 @@ const ACTORS: Array<[string, TransitionActor]> = [
   ["user", USER],
   ["system", SYSTEM],
   ["webhook", WEBHOOK],
+  ["scope_approver", SCOPE_APPROVER],
   ["agent:spec-writer", agent("spec-writer")],
   ["agent:implementer", agent("implementer")],
   ["agent:code-reviewer", agent("code-reviewer")],
@@ -98,6 +102,39 @@ describe("máquina de estados", () => {
   ] as Array<[IssueState, IssueState]>)("exemplo da spec: %s → %s é inválida", (from, to) => {
     expect(decideTransition({ from, to, actor: USER })).toEqual({ ok: false, error: "invalid" });
     expect(invalidTransitionMessage(from, to)).toBe(`Não é possível passar de ${from} para ${to}.`);
+  });
+
+  it("quem decide a mudança de escopo só faz needs_info → ready (feature 012)", () => {
+    expect(decideTransition({ from: "needs_info", to: "ready", actor: SCOPE_APPROVER })).toEqual({
+      ok: true,
+      effects: {},
+    });
+    for (const [from, to] of GLOSSARY) {
+      if (from === "needs_info" && to === "ready") continue;
+      expect(decideTransition({ from, to, actor: SCOPE_APPROVER }), `${from}→${to}`).toEqual({
+        ok: false,
+        error: "actor_not_allowed",
+      });
+    }
+    // O dev continua sem poder tirar a tarefa de needs_info.
+    expect(decideTransition({ from: "needs_info", to: "ready", actor: USER })).toEqual({
+      ok: false,
+      error: "actor_not_allowed",
+    });
+  });
+
+  it("transições que só acontecem pela rota própria", () => {
+    const dedicated = GLOSSARY.filter(([from, to]) => hasDedicatedRoute(from, to)).map(
+      ([from, to]) => `${from}→${to}`,
+    );
+    expect(dedicated.sort()).toEqual(
+      [
+        "spec_generating→spec_review",
+        "spec_review→spec_approved",
+        // Feature 012: o delta do feedback do checkpoint 2 é salvo pelo `save_spec`.
+        "impl_review→implementing",
+      ].sort(),
+    );
   });
 
   it("entrar em spec_generating guarda o estado anterior; sair dele o limpa", () => {

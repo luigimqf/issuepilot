@@ -85,6 +85,7 @@ Funcionalidade: Auditoria
 - Tech Lead com escopo de projeto vê os eventos dos seus projetos e os eventos de regras do tenant; eventos de usuários, integrações e configurações só para quem tem escopo no tenant inteiro.
 - Eventos de auditoria retidos por 5 anos; usuário anonimizado aparece como "Usuário removido" com o mesmo id.
 - Agente executado por pessoa: o MCP server envia `X-Issue-Pilot-Agent`, gravado em `actor_id` com `on_behalf_of_user_id`.
+- Deixado pronto pela 012 (2026-12-14): os eventos `feedback.submitted`, `override.requested`, `override.decided` e `scope_change.decided` existem, com os ids no payload (`feedbackId`, `overrideId`, `scopeChangeId`, versões de regra e de documento) e a justificativa do `--justify` e do override. **O texto do feedback, a explicação do conflito e a nota da decisão não vão para o evento:** o cenário "vejo o texto do feedback, a regra com versão e a explicação do conflito" lê de `feedbacks` (`body`, `conflicts`), `overrides` (`explanation`, `decision_note`) e `scope_changes` pelo id do payload (`feedbacksRepo.findFeedback`, `findConflictTargets` para título e versão). O fechamento automático de pedidos irmãos tem ator `system` e `reason: sibling_denied`; `scope_change.decided` com `status: resolved_in_tracker` também é do sistema (worker da entrada).
 
 ## Perguntas em aberto
 

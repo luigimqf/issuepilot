@@ -24,6 +24,7 @@ import {
   type TestApp,
 } from "./helpers.js";
 import {
+  apiConflict,
   conflictOf,
   contentMd,
   generating,
@@ -538,7 +539,7 @@ describe("POST /issues/{issueKey}/spec/versions", () => {
       ].join("\n"),
     );
     // Só as regras blocker entram na recusa.
-    expect(res.body.conflicts).toEqual([conflictOf(f), second]);
+    expect(res.body.conflicts).toEqual([apiConflict(conflictOf(f)), apiConflict(second)]);
     expect((await findIssue(t.db, f.tenant.id, issue.id))!.state).toBe("spec_generating");
     expect((await getSpec(f, issue.externalKey)).status).toBe(404);
     expect(await eventsFor(f, "spec.version_created", issue.id)).toEqual([]);

@@ -78,8 +78,33 @@ export interface RuleConflictFinding {
   explanation: string;
 }
 
+/** Trecho da base de conhecimento que o feedback contraria (feature 012); barra como regra `blocker`. */
+export interface DocumentConflictFinding {
+  documentId: string;
+  documentVersionId: string;
+  title: string;
+  version: number;
+  explanation: string;
+}
+
+/** Mudança de escopo vista no feedback: os critérios de aceite da spec atual que ele altera ou remove. */
+export interface ScopeChangeJobFinding {
+  detected: boolean;
+  affectedAcceptanceCriteria: string[];
+  explanation: string | null;
+}
+
+/** Quantos trechos da base entram no julgamento de um feedback, e o tamanho máximo de cada um. */
+export const FEEDBACK_CONFLICT_LIMITS = { chunks: 8, chunkContent: 4000 } as const;
+
 export type RuleConflictJobResult =
-  | { status: "ok"; conflicts: RuleConflictFinding[] }
+  | {
+      status: "ok";
+      conflicts: RuleConflictFinding[];
+      /** Só com `subject: feedback` (ausente na spec e em veredito guardado antes da feature 012). */
+      documentConflicts?: DocumentConflictFinding[];
+      scopeChange?: ScopeChangeJobFinding;
+    }
   /** A Claude API não respondeu, recusou ou devolveu saída inutilizável. */
   | { status: "unavailable" };
 

@@ -44,6 +44,9 @@ type Fixture = {
   specId: string;
   specVersionId: string;
   planTaskId: string;
+  feedbackId: string;
+  overrideId: string;
+  scopeChangeId: string;
   eventId: string;
 };
 
@@ -87,6 +90,9 @@ async function seedTenant(label: string): Promise<Fixture> {
     specId: randomUUID(),
     specVersionId: randomUUID(),
     planTaskId: randomUUID(),
+    feedbackId: randomUUID(),
+    overrideId: randomUUID(),
+    scopeChangeId: randomUUID(),
     eventId: "",
   };
   await app.begin(async (tx) => {
@@ -174,6 +180,22 @@ async function seedTenant(label: string): Promise<Fixture> {
       insert into plan_tasks (id, tenant_id, spec_id, code, description, covers_acceptance_criteria,
         status, introduced_in_version)
       values (${f.planTaskId}, ${f.tenantId}, ${f.specId}, 'T-1', 'Tarefa do plano', '{AC-1}', 'pending', 1)`;
+    await tx`
+      insert into feedbacks (id, tenant_id, issue_id, repository_id, checkpoint, source, author_user_id,
+        body, outcome, conflicts)
+      values (${f.feedbackId}, ${f.tenantId}, ${f.issueId}, ${f.repositoryId}, 'plan', 'developer',
+        ${f.userId}, 'logar o CPF', 'rejected_conflict',
+        ${tx.json([{ source: "rule", ruleVersionId: f.ruleVersionId, severity: "blocker", explanation: "x" }])})`;
+    await tx`
+      insert into overrides (id, tenant_id, feedback_id, rule_version_id, explanation, requested_by,
+        justification, status)
+      values (${f.overrideId}, ${f.tenantId}, ${f.feedbackId}, ${f.ruleVersionId}, 'x', ${f.userId},
+        'exigência do cliente', 'requested')`;
+    await tx`
+      insert into scope_changes (id, tenant_id, issue_id, feedback_id, affected_acceptance_criteria,
+        explanation, return_state, status)
+      values (${f.scopeChangeId}, ${f.tenantId}, ${f.issueId}, ${f.feedbackId}, '{AC-2}', 'Remove o AC-2.',
+        'spec_review', 'pending')`;
     const [event] = await tx`
       insert into domain_events (tenant_id, actor_type, actor_id, event_type, payload)
       values (${f.tenantId}, 'user', ${f.userId}, 'role.assigned', ${tx.json({ roleKey: "tenant_admin" })})
@@ -213,6 +235,9 @@ const BUSINESS_TABLES = [
   ["specs", "specId"],
   ["spec_versions", "specVersionId"],
   ["plan_tasks", "planTaskId"],
+  ["feedbacks", "feedbackId"],
+  ["overrides", "overrideId"],
+  ["scope_changes", "scopeChangeId"],
   ["domain_events", "eventId"],
 ] as const;
 
@@ -225,7 +250,15 @@ const APPEND_ONLY_TABLES: readonly string[] = [
 ];
 
 /** Sem DELETE para o app_user (revogar é UPDATE): só o UPDATE entra no teste genérico. */
-const NO_DELETE_TABLES: readonly string[] = ["cli_tokens", "issues", "specs", "plan_tasks"];
+const NO_DELETE_TABLES: readonly string[] = [
+  "cli_tokens",
+  "issues",
+  "specs",
+  "plan_tasks",
+  "feedbacks",
+  "overrides",
+  "scope_changes",
+];
 
 describe("RLS em todas as tabelas de negócio", () => {
   it.each(BUSINESS_TABLES)("%s: com o tenant de Acme, só linhas de Acme", async (table, idKey) => {
@@ -505,5 +538,86 @@ describe("funções SECURITY DEFINER do login", () => {
       return tx`select nullif(current_setting('app.tenant_id', true), '') as tenant`;
     });
     expect(row?.tenant).toBeNull();
+  });
+});
+
+describe("feedbacks, overrides e scope_changes (feature 012)", () => {
+  it("o app_user não apaga feedback, override nem mudança de escopo", async () => {
+    for (const [table, id] of [
+      ["feedbacks", acme.feedbackId],
+      ["overrides", acme.overrideId],
+      ["scope_changes", acme.scopeChangeId],
+    ] as const) {
+      await expect(
+        asTenant(app, acme.tenantId, (tx) => tx`delete from ${tx(table)} where id = ${id}`),
+        table,
+      ).rejects.toThrow(/permission denied/);
+    }
+  });
+
+  it("override: exatamente um entre regra e documento, e um pedido por regra do feedback", async () => {
+    const insert = (ruleVersionId: string | null, documentVersionId: string | null) =>
+      asTenant(
+        app,
+        acme.tenantId,
+        (tx) => tx`insert into overrides (id, tenant_id, feedback_id, rule_version_id,
+            document_version_id, explanation, requested_by, justification, status)
+          values (${randomUUID()}, ${acme.tenantId}, ${acme.feedbackId}, ${ruleVersionId},
+            ${documentVersionId}, 'x', ${acme.userId}, 'exigência do cliente', 'requested')`,
+      );
+    await expect(insert(null, null)).rejects.toThrow(/overrides_target_check/);
+    await expect(insert(acme.ruleVersionId, acme.documentVersionId)).rejects.toThrow(
+      /overrides_target_check/,
+    );
+    await expect(insert(acme.ruleVersionId, null)).rejects.toThrow(/overrides_feedback_rule_key/);
+    await insert(null, acme.documentVersionId);
+    await expect(insert(null, acme.documentVersionId)).rejects.toThrow(
+      /overrides_feedback_document_key/,
+    );
+    // Regra de outro tenant não entra (FK composta com o tenant).
+    await expect(insert(globex.ruleVersionId, null)).rejects.toThrow(/overrides_rule_version_fk/);
+  });
+
+  it("só uma mudança de escopo pendente por tarefa, e uma por feedback", async () => {
+    const second = randomUUID();
+    await asTenant(
+      app,
+      acme.tenantId,
+      (tx) => tx`insert into feedbacks (id, tenant_id, issue_id, repository_id, checkpoint, source,
+          author_user_id, body, outcome)
+        values (${second}, ${acme.tenantId}, ${acme.issueId}, ${acme.repositoryId}, 'plan', 'developer',
+          ${acme.userId}, 'outro', 'scope_change')`,
+    );
+    const insert = (feedbackId: string, status: string) =>
+      asTenant(
+        app,
+        acme.tenantId,
+        (tx) => tx`insert into scope_changes (id, tenant_id, issue_id, feedback_id,
+            affected_acceptance_criteria, explanation, return_state, status)
+          values (${randomUUID()}, ${acme.tenantId}, ${acme.issueId}, ${feedbackId}, '{AC-1}', 'x',
+            'spec_review', ${status}::scope_change_status)`,
+      );
+    await expect(insert(second, "pending")).rejects.toThrow(/scope_changes_pending_issue_key/);
+    await expect(insert(acme.feedbackId, "approved")).rejects.toThrow(/scope_changes_feedback_key/);
+    await insert(second, "approved");
+  });
+
+  it("a versão de spec só aponta para feedback do mesmo tenant, e um feedback gera uma versão só", async () => {
+    const insert = (version: number, feedbackId: string) =>
+      asTenant(
+        app,
+        acme.tenantId,
+        (tx) => tx`insert into spec_versions (id, tenant_id, spec_id, version, repository_id,
+            content_md, plan_json, content_sha256, acceptance_criteria, sources, created_by,
+            created_from_feedback_id)
+          values (${randomUUID()}, ${acme.tenantId}, ${acme.specId}, ${version}, ${acme.repositoryId},
+            '# Spec', ${tx.json({})}, ${"b".repeat(64)}, ${tx.json([])},
+            ${tx.json({ ruleVersionIds: [], documentVersionIds: [], claudeMdCommitSha: "abc" })},
+            ${acme.userId}, ${feedbackId})`,
+      );
+    await expect(insert(50, globex.feedbackId)).rejects.toThrow(/spec_versions_feedback_fk/);
+    await expect(insert(51, randomUUID())).rejects.toThrow(/spec_versions_feedback_fk/);
+    await insert(52, acme.feedbackId);
+    await expect(insert(53, acme.feedbackId)).rejects.toThrow(/spec_versions_feedback_key/);
   });
 });

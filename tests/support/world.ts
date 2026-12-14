@@ -656,6 +656,21 @@ export class World {
     });
   }
 
+  /**
+   * Resultado da Definition of Ready de uma tarefa gravada direto no banco (feature 012): a entrada real o
+   * grava ao importar a tarefa, e a decisão de uma mudança de escopo só leva a `ready` com a DoR passando.
+   */
+  async setIssueDor(
+    tenant: TenantFixture,
+    issueId: string,
+    result: "passed" | "missing_fields",
+  ): Promise<void> {
+    await this.asTenant(
+      tenant.id,
+      (tx) => tx`update issues set dor_result = ${result} where id = ${issueId}`,
+    );
+  }
+
   async issueRow(tenant: TenantFixture, issueId: string): Promise<IssueRow> {
     const rows = await this.asTenant(
       tenant.id,

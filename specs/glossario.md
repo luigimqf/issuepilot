@@ -45,11 +45,11 @@
 | Categoria de regra | `RuleCategory` | `compliance`, `security`, `architecture`, `code`, `business`. | "Tipo de documento" |
 | Escopo | `Scope` | Onde algo vale: `tenant`, `project` ou `repository`. | — |
 | Regra sugerida | `Rule` com `status = suggested` | Regra proposta pela IA a partir de um documento; só vale após aprovação de Tech Lead ou Admin. | "Regra ativa" |
-| Conhecimento / Documento | `KnowledgeDocument` | Documento livre da empresa indexado para busca (RAG). | "Regra" |
+| Conhecimento / Documento | `KnowledgeDocument` | Documento livre da empresa indexado para busca (RAG). Orienta a spec; na validação de um feedback, um trecho que o feedback contraria também barra (como regra `blocker`) e aceita override. | "Regra" |
 | Versão do documento | `KnowledgeDocumentVersion` | Arquivo enviado em uma versão específica, com status de ingestão. | — |
 | Trecho | `KnowledgeChunk` | Pedaço de um documento com embedding, usado na busca por similaridade. | — |
 | Citação | `SourceCitation` | Referência a documento + versão (ou regra + versão) usada em uma spec ou resposta. | — |
-| Conflito de regra | `RuleConflict` | Resultado da validação: o feedback ou a spec fere uma regra. Sempre cita a regra. | — |
+| Conflito de regra | `RuleConflict` | Resultado da validação: o feedback ou a spec fere uma regra, ou o feedback contraria um trecho da base de conhecimento. Sempre cita a regra e a versão, ou o documento e a versão. | — |
 | Override | `Override` | Aprovação explícita, por Tech Lead ou Tenant Admin, para seguir apesar de um conflito com regra. Sempre auditado. | "Feedback aceito" |
 
 ## Pipeline
@@ -106,7 +106,7 @@ Retornos:
 | De | Para | Gatilho | Quem pode |
 |---|---|---|---|
 | (entrada) | `needs_info` ou `ready` | Tarefa com label `issue-pilot` em projeto mapeado + validação da Definition of Ready | sistema |
-| `needs_info` | `ready` | DoR passa após o PO completar a tarefa, ou mudança de escopo decidida no console | sistema / PO / Tech Lead¹ |
+| `needs_info` | `ready` | DoR passa após o PO completar a tarefa, ou mudança de escopo decidida no console com a DoR passando | sistema / PO / Tech Lead¹ |
 | `ready` | `needs_info` | Tarefa editada no Jira deixa de cumprir a Definition of Ready (feature 010) | sistema |
 | `ready` | `spec_generating` | `/issue-pilot:spec` | Developer, Tech Lead |
 | `spec_generating` | `spec_review` | spec salva (`save_spec`) | agente `spec-writer` |
@@ -119,7 +119,7 @@ Retornos:
 | `quality_check` | `implementing` | gate bloqueante falhou e iteração < limite | sistema |
 | `quality_check` | `impl_review` | todos os gates bloqueantes passaram | sistema |
 | `quality_check` | `escalated` | gate falhou e iteração = limite | sistema |
-| `impl_review` | `implementing` | feedback aceito no CP2 | Developer, Tech Lead |
+| `impl_review` | `implementing` | feedback aceito no CP2, ao salvar o delta na spec (`save_spec`) | Developer, Tech Lead |
 | `impl_review` | `pr_draft` | `/issue-pilot:approve` (abre o PR draft ou reaproveita o existente) | Developer, Tech Lead |
 | `impl_review` | `needs_info` | feedback classificado como mudança de escopo | sistema |
 | `pr_draft` | `in_code_review` | `/issue-pilot:approve` (marca pronto para revisão) | Developer, Tech Lead |
@@ -170,6 +170,9 @@ requested ──► approved
           └─► denied
 ```
 
+- Um pedido por regra (ou documento) bloqueante do feedback. O feedback só é liberado com todos aprovados; um negado fecha os demais como negados.
+- A aprovação libera o feedback; quem o aplica é o dev, com `/issue-pilot:feedback --id <id> --apply`.
+
 ### Mudança de escopo (`ScopeChange`)
 
 ```
@@ -177,3 +180,5 @@ pending ──► approved   (PO, ou Tech Lead se permitido, no console)
         ├─► rejected   (idem; escopo mantido)
         └─► resolved_in_tracker (PO editou a tarefa no Jira e a DoR passou)
 ```
+
+- Decidida no console com a DoR falhando, a tarefa fica em `needs_info` até a DoR passar.
