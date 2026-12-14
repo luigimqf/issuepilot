@@ -4,8 +4,8 @@
 # Os cenários de CLI falam com o MCP server real por stdio: "rodo /issue-pilot:doc" chama `get_config_health`
 # e aceitar o rascunho chama `create_claude_md_draft` (no Claude Code, quem preenche o template é o modelo do
 # dev; aqui o teste envia o template do plugin). Sem papel declarado, o dev é Ana, Developer no tenant inteiro.
-# "Pendência bloqueante impede spec e dev" depende da feature 011 (`/issue-pilot:spec` e
-# `GET /issues/{key}/context`): a 008 entrega só a verificação, testada na API.
+# "Pendência bloqueante impede spec e dev" (feature 011): o `/issue-pilot:spec` para no `get_issue_context`,
+# que recusa com 422 (`GET /issues/{key}/context`). A parte do `dev` é da feature 013.
 # "Item" nos cenários é o grupo de checagens (ex. "CLAUDE.md" = "CLAUDE.md do projeto").
 
 Funcionalidade: Saúde da configuração
@@ -27,7 +27,6 @@ Funcionalidade: Saúde da configuração
     Quando rodo "/issue-pilot:doc"
     Então o CLAUDE.md aparece antes do template, cada um com o próximo passo
 
-  @depende-011 @fixme
   Cenário: Pendência bloqueante impede spec e dev
     Dado que o repositório não tem CLAUDE.md
     Quando rodo "/issue-pilot:spec --id PAG-42"

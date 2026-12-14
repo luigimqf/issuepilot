@@ -2,7 +2,9 @@
 # Fonte: specs/product.md (RF-014) e specs/features/009-workflow-sync/spec.md.
 # As tarefas são gravadas direto no banco (a importação do Jira é da feature 010). Quem transiciona é Ana,
 # Developer no tenant inteiro, por `POST /issues/{issueKey}/transitions`; as transições de agente levam o
-# header `X-Issue-Pilot-Agent`. O fake do Jira do worker vive em outro processo: "o Jira mostra" é conferido
+# header `X-Issue-Pilot-Agent`. Desde a feature 011, duas transições têm rota própria e é por ela que os
+# cenários passam: aprovar o plano (`spec_review → spec_approved`, `POST /issues/{issueKey}/approvals`, com a
+# spec gravada no banco) e salvar a spec (`spec_generating → spec_review`, `POST .../spec/versions`). O fake do Jira do worker vive em outro processo: "o Jira mostra" é conferido
 # pelo evento `issue.external_synced`, que registra o status e as labels aplicados (o estado do fake é
 # conferido nos testes do worker). O worker do e2e sobe sem os jobs agendados: o cenário do timeout
 # enfileira o job para o tenant do cenário.

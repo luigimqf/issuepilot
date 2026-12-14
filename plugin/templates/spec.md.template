@@ -1,0 +1,34 @@
+# Spec — <chave da tarefa>: <título da tarefa>
+
+<!-- Modelo do spec.md (Issue-Pilot). Mantenha os cinco títulos `##` como estão, nesta ordem. Tire os comentários no texto final. -->
+
+## Contexto
+
+<!-- O problema, em poucas linhas, e os critérios de aceite vindos da tarefa: um por linha, verificável. -->
+
+- AC-1: <comportamento que um teste consegue verificar>
+- AC-2: <...>
+
+## Regras aplicáveis
+
+<!-- Cada regra com título e versão; cada trecho da base de conhecimento com documento e versão. Uma linha dizendo como a spec atende. -->
+
+- "<título da regra>" (v<versão>): <como a spec atende>
+- "<documento>" · versão <n>: <o que o trecho define>
+
+## Design técnico
+
+<!-- O que muda e onde, com caminhos reais do repositório, seguindo o CLAUDE.md. Contrato, banco e testes, quando mudarem. -->
+
+## Plano
+
+<!-- Tarefas pequenas, na ordem de execução. Todo AC é coberto por ao menos uma tarefa. Código de tarefa nunca é reaproveitado. -->
+
+- T-1 (AC-1): <o que fazer>. Testes: <testes esperados>
+- T-2 (AC-2): <...>. Testes: <...>
+
+## Histórico
+
+<!-- Uma linha por versão. -->
+
+- v1: primeira versão.

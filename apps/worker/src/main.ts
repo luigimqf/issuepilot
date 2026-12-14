@@ -1,4 +1,4 @@
-import { Queue, Worker } from "bullmq";
+import { Queue, Worker, type Job } from "bullmq";
 import { createAiClients } from "@issue-pilot/ai";
 import { createDbClient } from "@issue-pilot/db";
 import {
@@ -12,6 +12,7 @@ import {
   KNOWLEDGE_RULES_SUGGEST_JOB_OPTIONS,
   knowledgeIngestJobId,
   knowledgeRulesSuggestJobId,
+  RULE_CONFLICT_CACHE_DEFAULT_TTL_SECONDS,
   RULE_CONSISTENCY_CHECK_JOB,
   RULE_CONSISTENCY_JOB_OPTIONS,
   ruleConsistencyJobId,
@@ -32,6 +33,7 @@ import { log } from "./logger.js";
 import { cancelIssueComment, enqueueIssueComment, enqueueIssueSync } from "./workflow/enqueue.js";
 import { createQueues } from "./queues.js";
 import { schedulersEnabled, syncSchedulers } from "./schedulers.js";
+import { removeAbandonedSpecJob } from "./specs/abandoned-jobs.js";
 
 const redisUrl = process.env.REDIS_URL;
 if (!redisUrl) throw new Error("Variável REDIS_URL não definida (veja .env.example).");
@@ -54,6 +56,10 @@ const prefix = process.env.QUEUE_PREFIX || "bull";
 // BullMQ exige maxRetriesPerRequest: null nas conexões dos workers.
 const connection = new Redis(redisUrl, { maxRetriesPerRequest: null });
 await connection.ping();
+// Conexão própria do cache do veredito de conflito (ADR-0014): a do BullMQ (`maxRetriesPerRequest: null`)
+// segura o comando enquanto o Redis está fora, e o julgamento ficaria parado no cache. Esta falha logo, e o
+// julgamento segue sem o cache.
+const verdictCacheRedis = connection.duplicate({ maxRetriesPerRequest: 1, commandTimeout: 1_000 });
 
 // Fila `rules`: a varredura diária reenfileira as checagens de consistência que ficaram pendentes, e a
 // checagem regra × regra encadeia a do `CLAUDE.md` (feature 008).
@@ -84,6 +90,12 @@ const issueSyncBackoffBaseMs = positiveIntEnv(
 // Tempo em spec_generating até a tarefa voltar ao estado anterior (RF-014: 2 h).
 const specGeneratingTimeoutMs =
   positiveIntEnv("SPEC_GENERATING_TIMEOUT_MINUTES", SPEC_GENERATING_TIMEOUT_MS / 60_000) * 60_000;
+
+// Por quanto tempo o veredito da validação de conflito do mesmo texto é reaproveitado (ADR-0014).
+const ruleConflictCacheTtlSeconds = positiveIntEnv(
+  "RULE_CONFLICT_CACHE_TTL_SECONDS",
+  RULE_CONFLICT_CACHE_DEFAULT_TTL_SECONDS,
+);
 
 // Recusa AI_PROVIDER=fake fora de NODE_ENV=test. A chave da Claude API só é exigida no primeiro uso.
 const ai = createAiClients(process.env);
@@ -135,6 +147,15 @@ const queues = createQueues({
   cancelIssueComment: (job) => cancelIssueComment(workflowQueue, job),
   issueSyncBackoffBaseMs,
   specGeneratingTimeoutMs,
+  specConflict: ai.specConflict,
+  // O veredito fica no Redis do worker, com o prefixo das filas (o e2e não mistura com o compose).
+  ruleConflictCache: {
+    get: (key) => verdictCacheRedis.get(`${prefix}:${key}`),
+    set: async (key, value, ttlSeconds) => {
+      await verdictCacheRedis.set(`${prefix}:${key}`, value, "EX", ttlSeconds);
+    },
+  },
+  ruleConflictCacheTtlSeconds,
 });
 
 // Recusa WORKER_SCHEDULERS=off fora de NODE_ENV=test. O e2e desliga os agendados (ver schedulers.ts).
@@ -153,6 +174,18 @@ const workers = queues.map(({ name, processor, concurrency, backoffStrategy, onC
     concurrency: concurrency ?? 1,
     ...(backoffStrategy ? { settings: { backoffStrategy } } : {}),
   });
+  // Job de espera da spec que terminou depois do prazo: ninguém lê o resultado, e ele carrega conteúdo do
+  // tenant (ver specs/abandoned-jobs.ts).
+  const dropAbandoned = (job: Job | undefined) => {
+    removeAbandonedSpecJob(job).catch((error: unknown) =>
+      log("warn", "não foi possível apagar o job vencido", {
+        queue: name,
+        error: error instanceof Error ? error.name : "erro",
+      }),
+    );
+  };
+  worker.on("completed", dropAbandoned);
+  worker.on("failed", dropAbandoned);
   if (onCompleted) {
     worker.on("completed", (job) => {
       onCompleted(job).catch((error: unknown) =>
@@ -175,6 +208,7 @@ async function shutdown(signal: string): Promise<void> {
   await rulesQueue.close();
   await knowledgeQueue.close();
   await workflowQueue.close();
+  verdictCacheRedis.disconnect();
   await connection.quit();
   await db.close();
   process.exit(0);

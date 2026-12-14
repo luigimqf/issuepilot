@@ -31,6 +31,8 @@ export interface CliSessionOptions {
   pathDirs?: string[];
   /** Arquivos gravados na pasta do repositório local antes de o MCP server subir (nome → conteúdo). */
   files?: Record<string, string>;
+  /** Faz o commit dos arquivos (feature 011: o `save_spec` grava o último commit do `CLAUDE.md`). */
+  commit?: boolean;
 }
 
 /** Pasta do executável do `git`: o mínimo que o MCP server precisa no `PATH` (lê o remote `origin`). */
@@ -87,6 +89,22 @@ export class CliSession {
     for (const [name, content] of Object.entries(options.files ?? {})) {
       writeFileSync(join(projectDir, name), content);
     }
+    if (options.commit && options.remote) {
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd: projectDir, stdio: "ignore" });
+      git("add", "--all");
+      git(
+        ...["-c", "user.name=Issue-Pilot Tests", "-c", "user.email=tests@example.com"],
+        ...[
+          "-c",
+          "commit.gpgsign=false",
+          "commit",
+          "--quiet",
+          "--message",
+          "chore: arquivos do teste",
+        ],
+      );
+    }
     if (options.token) {
       // Formato do cofre em arquivo do MCP server (apps/mcp-server/src/token-store/file.ts).
       writeFileSync(
@@ -129,6 +147,27 @@ export class CliSession {
     const file = join(this.root, "config", "credentials.json");
     if (!existsSync(file)) return null;
     return (JSON.parse(readFileSync(file, "utf8")) as { token?: string }).token ?? null;
+  }
+
+  /** Arquivo do repositório local (caminho relativo à raiz); nulo se não existe. */
+  readFile(relativePath: string): string | null {
+    const file = join(this.projectDir, relativePath);
+    return existsSync(file) ? readFileSync(file, "utf8") : null;
+  }
+
+  /** Grava um arquivo no repositório local, como o dev editando à mão. */
+  writeFile(relativePath: string, content: string): void {
+    const file = join(this.projectDir, relativePath);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, content);
+  }
+
+  /** Último commit do repositório local. */
+  headCommit(): string {
+    return execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: this.projectDir,
+      encoding: "utf8",
+    }).trim();
   }
 
   serverInfo(): { name: string; version: string } | undefined {

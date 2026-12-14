@@ -45,6 +45,17 @@ export type {
 } from "./repositories/repositories.js";
 export * as webhookDeliveriesRepo from "./repositories/webhook-deliveries.js";
 export type { WebhookDeliveryRow } from "./repositories/webhook-deliveries.js";
+export * as specsRepo from "./repositories/specs.js";
+export type {
+  NewPlanTask,
+  PlanTaskRow,
+  SpecAcceptanceCriterion,
+  SpecRow,
+  SpecSources,
+  SpecVersionInsert,
+  SpecVersionRow,
+  SpecView,
+} from "./repositories/specs.js";
 export * as issuesRepo from "./repositories/issues.js";
 export type {
   ApplyTransitionInput,

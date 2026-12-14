@@ -443,6 +443,72 @@ describe("entrada de uma tarefa (intakeIssueByKey)", () => {
     expect(await eventsOf(ctx, t, "issue.transitioned", row.id)).toEqual([]);
   });
 
+  // Correção da terceira revisão da 011: o `updated` do Jira muda também com a nossa sincronização (status e
+  // labels), com o responsável e com comentários. Só a edição do conteúdo conta para o aviso da spec.
+  it("status, labels e responsável mudam o updated do Jira, mas não a data da edição; o conteúdo muda", async () => {
+    const t = await seedWorkflowTenant(ctx);
+    await template(t, "feature", SECTIONS);
+    const issue = jira(t);
+    await intakeIssueByKey(harness().deps, { tenantId: t.tenantId, issueKey: issue.key }, webhook);
+    const imported = (await byKey(t, issue.key))!;
+    expect(imported.externalUpdatedAt).toEqual(issue.updatedAt);
+
+    const synced = edit(t, issue, {
+      status: { id: "10001", name: "Em andamento" },
+      labels: ["issue-pilot", "ip:spec_review"],
+      assignee: { accountId: `acc-${uuidv7()}`, displayName: "Outra", email: null },
+    });
+    expect(synced.updatedAt.getTime()).toBeGreaterThan(issue.updatedAt.getTime());
+    for (const context of [webhook, { trigger: "api" as const, edited: false }]) {
+      await intakeIssueByKey(
+        harness().deps,
+        { tenantId: t.tenantId, issueKey: issue.key },
+        context,
+      );
+      expect((await byKey(t, issue.key))!.externalUpdatedAt).toEqual(issue.updatedAt);
+    }
+
+    for (const changes of [
+      { summary: "Pagar com Pix" },
+      { description: `${describeWith(SECTIONS)}\n\nMais um detalhe.` },
+      { issueType: "Bug" },
+      { priority: "Low" },
+    ] satisfies Array<Partial<TrackerIssue>>) {
+      const before = (await byKey(t, issue.key))!.externalUpdatedAt!;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const edited = edit(
+        t,
+        providers.fake!.state.issues.get(`${t.siteId}/${issue.key}`)!,
+        changes,
+      );
+      await intakeIssueByKey(
+        harness().deps,
+        { tenantId: t.tenantId, issueKey: issue.key },
+        webhook,
+      );
+      const after = (await byKey(t, issue.key))!.externalUpdatedAt!;
+      expect(after, JSON.stringify(changes)).toEqual(edited.updatedAt);
+      expect(after.getTime(), JSON.stringify(changes)).toBeGreaterThan(before.getTime());
+    }
+  });
+
+  it("tarefa gravada sem o hash do conteúdo: a primeira entrada usa a data do tracker; depois, só o conteúdo", async () => {
+    const t = await seedWorkflowTenant(ctx);
+    await template(t, "feature", SECTIONS);
+    const seeded = await seedWorkflowIssue(ctx, t, "spec_review", {
+      issue: { externalSyncStatus: "synced", dorResult: "passed" },
+    });
+    const tracked = providers.fake!.state.issues.get(`${t.siteId}/${seeded.externalKey}`)!;
+    const key = { tenantId: t.tenantId, issueKey: seeded.externalKey };
+    await intakeIssueByKey(harness().deps, key, webhook);
+    expect((await byKey(t, seeded.externalKey))!.externalUpdatedAt).toEqual(tracked.updatedAt);
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    edit(t, tracked, { labels: ["issue-pilot", "ip:spec_review"] });
+    await intakeIssueByKey(harness().deps, key, webhook);
+    expect((await byKey(t, seeded.externalKey))!.externalUpdatedAt).toEqual(tracked.updatedAt);
+  });
+
   it("label removida: registra o evento, a tarefa continua na pipeline e é revalidada (P10)", async () => {
     const t = await seedWorkflowTenant(ctx);
     await template(t, "feature", SECTIONS);
@@ -783,6 +849,27 @@ describe("job issues.intake.assigned (o /issue-pilot:list)", () => {
     const third = harness();
     await processAssignedIntake(third.deps, { tenantId: t.tenantId, userId: t.userId });
     expect((await byKey(t, issue.key))!.state).toBe("ready");
+  });
+
+  it("o list depois da sincronização não conta como edição; a edição do conteúdo conta (feature 011)", async () => {
+    const { t, accountId, mine } = await setup();
+    const issue = jira(t, { assignee: mine });
+    await link(t, accountId);
+    await processAssignedIntake(harness().deps, { tenantId: t.tenantId, userId: t.userId });
+    expect((await byKey(t, issue.key))!.externalUpdatedAt).toEqual(issue.updatedAt);
+
+    // O que a nossa sincronização faz no Jira depois do save_spec: status e labels (o updated muda).
+    const synced = edit(t, issue, {
+      status: { id: "10001", name: "Em andamento" },
+      labels: ["issue-pilot", "ip:spec_review"],
+    });
+    await processAssignedIntake(harness().deps, { tenantId: t.tenantId, userId: t.userId });
+    expect((await byKey(t, issue.key))!.externalUpdatedAt).toEqual(issue.updatedAt);
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const edited = edit(t, synced, { summary: "Pagar com Pix e boleto" });
+    await processAssignedIntake(harness().deps, { tenantId: t.tenantId, userId: t.userId });
+    expect((await byKey(t, issue.key))!.externalUpdatedAt).toEqual(edited.updatedAt);
   });
 
   it("tarefa do dev que perdeu a label no Jira ainda é revalidada (não vem na busca)", async () => {

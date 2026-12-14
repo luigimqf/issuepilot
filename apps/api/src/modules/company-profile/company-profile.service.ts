@@ -36,6 +36,10 @@ const toProfile = (state: CompanyProfileState): CompanyProfile => ({
   prStandard: state.prStandard,
 });
 
+/** Linha do banco (ou nada) → `CompanyProfile` do contrato; usado também pelo contexto da spec (feature 011). */
+export const companyProfileOf = (row: CompanyProfileRow | null): CompanyProfile =>
+  toProfile(toState(row));
+
 @Injectable()
 export class CompanyProfileService {
   constructor(@Inject(DB_CLIENT) private readonly db: DbClient) {}

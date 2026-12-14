@@ -52,12 +52,14 @@ export type {
   IssueTrackerProviderFactory,
   RegisteredWebhooks,
   TemplateValidation,
+  TrackerComment,
   TrackerIssue,
   TrackerStatus,
   TrackerStatusCategory,
   TrackerUser,
 } from "./issue-tracker/issue-tracker-provider.js";
-export { missingMarkdownSections } from "./issue-tracker/template-sections.js";
+export { TRACKER_COMMENTS_DEFAULT_LIMIT } from "./issue-tracker/issue-tracker-provider.js";
+export { markdownSections, missingMarkdownSections } from "./issue-tracker/template-sections.js";
 export type {
   GitConnection,
   GitFile,

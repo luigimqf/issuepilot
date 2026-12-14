@@ -2,17 +2,19 @@
 // Webhooks dinâmicos: https://developer.atlassian.com/cloud/jira/platform/webhooks/#registering-a-webhook-using-the-rest-api--for-connect-and-oauth-2-0-apps-
 import { IntegrationError, isIntegrationError } from "../errors.js";
 import { HttpClient, type HttpOptions } from "../http.js";
-import type {
-  IssueFilters,
-  IssueTrackerConnection,
-  IssueTrackerProvider,
-  IssueTrackerProviderFactory,
-  RegisteredWebhooks,
-  TemplateValidation,
-  TrackerIssue,
-  TrackerStatus,
-  TrackerStatusCategory,
-  TrackerUser,
+import {
+  TRACKER_COMMENTS_DEFAULT_LIMIT,
+  type IssueFilters,
+  type IssueTrackerConnection,
+  type IssueTrackerProvider,
+  type IssueTrackerProviderFactory,
+  type RegisteredWebhooks,
+  type TemplateValidation,
+  type TrackerComment,
+  type TrackerIssue,
+  type TrackerStatus,
+  type TrackerStatusCategory,
+  type TrackerUser,
 } from "../issue-tracker/issue-tracker-provider.js";
 import { missingMarkdownSections } from "../issue-tracker/template-sections.js";
 import { adfToText, textToAdf } from "./adf.js";
@@ -258,6 +260,30 @@ export class JiraIssueTracker implements IssueTrackerProvider {
     return { id: comment.id };
   }
 
+  async listComments(key: string, options: { limit?: number } = {}): Promise<TrackerComment[]> {
+    const limit = options.limit ?? TRACKER_COMMENTS_DEFAULT_LIMIT;
+    const page = await this.call<{
+      comments?: Array<{
+        id?: string;
+        author?: JiraUser | null;
+        body?: unknown;
+        created?: string;
+        visibility?: unknown;
+      }>;
+    }>("GET", this.issuePath(key, `/comment?orderBy=-created&maxResults=${limit}`));
+    // Comentário restrito a um papel ou grupo do Jira (`visibility`) fica de fora: o dev pode não enxergá-lo
+    // no Jira, e a conta da integração enxerga (spec 011, P10).
+    return (page?.comments ?? [])
+      .filter((comment) => comment.id && !comment.visibility)
+      .slice(0, limit)
+      .map((comment) => ({
+        id: comment.id!,
+        author: comment.author?.displayName ?? "",
+        body: adfToText(comment.body),
+        createdAt: commentDate(comment.created),
+      }));
+  }
+
   async transition(key: string, statusId: string): Promise<void> {
     const { transitions } = await this.call<{
       transitions?: Array<{ id?: string; to?: { id?: string } }>;
@@ -331,4 +357,13 @@ export class JiraIssueTrackerFactory implements IssueTrackerProviderFactory {
   create(connection: IssueTrackerConnection): IssueTrackerProvider {
     return new JiraIssueTracker(connection, this.options);
   }
+}
+
+/**
+ * Data de um comentário do Jira. Ausente ou fora do formato vira a época (1970): uma data inválida derrubaria
+ * quem a serializa (`toISOString`), e o comentário em si continua útil.
+ */
+function commentDate(value: string | undefined): Date {
+  const date = new Date(value ?? 0);
+  return Number.isNaN(date.getTime()) ? new Date(0) : date;
 }

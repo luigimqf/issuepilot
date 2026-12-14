@@ -5,6 +5,7 @@ import { CliSession } from "../support/mcp-client.js";
 
 const TOOLS = [
   "add_issue_comment",
+  "approve_checkpoint",
   "check_rule_conflict",
   "create_claude_md_draft",
   "get_config_health",
@@ -17,12 +18,13 @@ const TOOLS = [
   "login_wait",
   "open_pull_request",
   "record_gate_result",
+  "restore_spec",
   "save_spec",
   "search_knowledge",
   "transition_issue",
 ];
 
-test("o MCP server responde por stdio e registra as dezesseis ferramentas", async () => {
+test("o MCP server responde por stdio e registra as dezoito ferramentas", async () => {
   const cli = await CliSession.start();
   try {
     expect(cli.serverInfo()?.name).toBe("issue-pilot");

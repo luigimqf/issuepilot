@@ -314,6 +314,115 @@ describe("JiraIssueTracker", () => {
     expect(calls[0]!.body).toEqual({ body: textToAdf("Spec gerada.\nVeja o plano.") });
   });
 
+  it("lê os comentários mais recentes primeiro, com o autor, o texto do ADF e a data (feature 011)", async () => {
+    const adf = (text: string) => ({
+      type: "doc",
+      version: 1,
+      content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+    });
+    const { tracker, calls } = jira({
+      "GET /issue/PAG-1/comment?orderBy=-created&maxResults=2": () =>
+        json(200, {
+          comments: [
+            {
+              id: "902",
+              author: { accountId: "acc-2", displayName: "PO Bia" },
+              body: adf("O prazo mudou para 30 minutos."),
+              created: "2026-12-10T15:00:00.000-0300",
+            },
+            {
+              id: "901",
+              author: null,
+              body: adf("Primeiro comentário."),
+              created: "2026-12-09T09:00:00.000-0300",
+            },
+            {
+              id: "900",
+              body: adf("Fora do limite pedido."),
+              created: "2026-12-08T09:00:00.000-0300",
+            },
+          ],
+        }),
+    });
+    expect(await tracker.listComments("PAG-1", { limit: 2 })).toEqual([
+      {
+        id: "902",
+        author: "PO Bia",
+        body: "O prazo mudou para 30 minutos.",
+        createdAt: new Date("2026-12-10T18:00:00.000Z"),
+      },
+      {
+        id: "901",
+        author: "",
+        body: "Primeiro comentário.",
+        createdAt: new Date("2026-12-09T12:00:00.000Z"),
+      },
+    ]);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("comentários de tarefa inexistente: not_found; resposta sem a lista: vazio", async () => {
+    const missing = jira({
+      "GET /issue/NAO-1/comment?orderBy=-created&maxResults=50": () => json(404),
+    });
+    expect(await errorCode(missing.tracker.listComments("NAO-1"))).toBe("not_found");
+    const empty = jira({
+      "GET /issue/PAG-1/comment?orderBy=-created&maxResults=50": () => json(200, {}),
+    });
+    expect(await empty.tracker.listComments("PAG-1")).toEqual([]);
+  });
+
+  it("comentário com data ausente ou fora do formato: a época, sem data inválida", async () => {
+    const adf = (text: string) => ({
+      type: "doc",
+      version: 1,
+      content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+    });
+    const { tracker } = jira({
+      "GET /issue/PAG-1/comment?orderBy=-created&maxResults=50": () =>
+        json(200, {
+          comments: [
+            { id: "1", created: "não é data", body: adf("Sem data válida.") },
+            { id: "2", body: adf("Sem data.") },
+          ],
+        }),
+    });
+    const comments = await tracker.listComments("PAG-1");
+    expect(comments.map((comment) => comment.createdAt.toISOString())).toEqual([
+      "1970-01-01T00:00:00.000Z",
+      "1970-01-01T00:00:00.000Z",
+    ]);
+  });
+
+  it("comentário restrito a um papel ou grupo (visibility) fica de fora (feature 011, P10)", async () => {
+    const adf = (text: string) => ({
+      type: "doc",
+      version: 1,
+      content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+    });
+    const { tracker } = jira({
+      "GET /issue/PAG-1/comment?orderBy=-created&maxResults=50": () =>
+        json(200, {
+          comments: [
+            {
+              id: "3",
+              body: adf("Só para administradores."),
+              visibility: { type: "role", value: "Administrators" },
+            },
+            { id: "2", body: adf("Visível a todos."), visibility: null },
+            {
+              id: "1",
+              body: adf("Só para o grupo."),
+              visibility: { type: "group", value: "jira-admins", identifier: "g-1" },
+            },
+          ],
+        }),
+    });
+    expect((await tracker.listComments("PAG-1")).map((comment) => comment.body)).toEqual([
+      "Visível a todos.",
+    ]);
+  });
+
   it("transiciona pela transição que leva ao status; sem ela, transition_unavailable", async () => {
     const routes = {
       "GET /issue/PAG-1/transitions": () =>

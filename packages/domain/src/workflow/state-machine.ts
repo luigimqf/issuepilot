@@ -90,9 +90,35 @@ export function decideTransition(input: {
   return { ok: true, effects };
 }
 
-/** Texto do 409 `INVALID_TRANSITION` (spec 009), com os nomes técnicos dos estados. */
+/** Estados de onde `/issue-pilot:spec` gera a spec (Q3 do PRD). */
+export const SPEC_GENERATION_SOURCES: readonly IssueState[] = ["ready", "spec_review", "escalated"];
+
+/** Texto da spec 011 para quem pede `spec_generating` a partir de outro estado. */
+export const SPEC_WRONG_STATE_MESSAGE =
+  "A spec só pode ser gerada nos estados ready, spec_review ou escalated.";
+
+/**
+ * Texto do 409 `INVALID_TRANSITION` (spec 009), com os nomes técnicos dos estados. Para `spec_generating`
+ * vale o texto da spec 011.
+ */
 export function invalidTransitionMessage(from: IssueState, to: IssueState): string {
+  if (to === "spec_generating" && !SPEC_GENERATION_SOURCES.includes(from)) {
+    return SPEC_WRONG_STATE_MESSAGE;
+  }
   return `Não é possível passar de ${from} para ${to}.`;
+}
+
+/**
+ * Transições que só acontecem pela rota própria (feature 011): salvar a spec (`save_spec`) e aprovar o plano
+ * (`approve`). A rota genérica de transições as recusa, com ou sem o header do agente.
+ */
+const DEDICATED_ROUTE_TRANSITIONS: ReadonlyArray<readonly [IssueState, IssueState]> = [
+  ["spec_generating", "spec_review"],
+  ["spec_review", "spec_approved"],
+];
+
+export function hasDedicatedRoute(from: IssueState, to: IssueState): boolean {
+  return DEDICATED_ROUTE_TRANSITIONS.some(([f, t]) => f === from && t === to);
 }
 
 /** Texto do 403 de transição que é de outro ator (spec 009). */

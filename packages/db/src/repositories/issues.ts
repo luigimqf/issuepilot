@@ -37,6 +37,7 @@ export type IssueInsert = Pick<
       | "dorResult"
       | "dorMissingFields"
       | "externalUpdatedAt"
+      | "externalContentSha256"
     >
   > & { externalSyncStatus?: ExternalSyncStatusValue };
 
@@ -49,8 +50,17 @@ export async function insertIssue(tx: Tx, values: IssueInsert): Promise<IssueRow
   return row!;
 }
 
-export async function findById(tx: Tx, issueId: string): Promise<IssueRow | null> {
-  const [row] = await tx.select().from(issues).where(eq(issues.id, issueId));
+/**
+ * Tarefa pelo id. Com `lock: "update"` (salvar spec e aprovar o plano, feature 011), a linha fica travada até
+ * o fim da transação: outra gravação da mesma tarefa espera e decide sobre o estado já gravado.
+ */
+export async function findById(
+  tx: Tx,
+  issueId: string,
+  options: { lock?: "update" } = {},
+): Promise<IssueRow | null> {
+  const query = tx.select().from(issues).where(eq(issues.id, issueId));
+  const [row] = options.lock ? await query.for(options.lock) : await query;
   return row ?? null;
 }
 
@@ -238,6 +248,7 @@ export type IssueMirrorPatch = Partial<
     | "assigneeUserId"
     | "externalUrl"
     | "externalUpdatedAt"
+    | "externalContentSha256"
     | "dorResult"
     | "dorMissingFields"
   >

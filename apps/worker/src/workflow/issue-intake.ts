@@ -8,6 +8,7 @@
 // pela máquina de estados (`decideTransition` + `issuesRepo.applyTransition`). Depois do commit, a
 // sincronização e o comentário vão para a fila. O conteúdo da tarefa é dado: nunca vai para evento
 // nem para log.
+import { createHash } from "node:crypto";
 import {
   appendEvent,
   eventsRepo,
@@ -49,6 +50,18 @@ import {
 import { uuidv7 } from "uuidv7";
 import type { IssueSyncEnqueueOptions } from "./enqueue.js";
 import { isRecord, isUuid, openIssueTracker, type TrackerDeps } from "./tracker.js";
+
+/**
+ * Hash do conteúdo da tarefa que a spec lê (título, descrição, tipo e prioridade, como vieram do tracker). É o
+ * que diz se a tarefa foi editada: status, labels, responsável e comentários ficam fora.
+ */
+export function trackerContentSha256(
+  issue: Pick<TrackerIssue, "summary" | "description" | "issueType" | "priority">,
+): string {
+  return createHash("sha256")
+    .update(JSON.stringify([issue.summary, issue.description, issue.issueType, issue.priority]))
+    .digest("hex");
+}
 
 export interface IssueIntakeDeps extends TrackerDeps {
   enqueueIssueSync: (job: IssueSyncJobData, options?: IssueSyncEnqueueOptions) => Promise<void>;
@@ -246,6 +259,7 @@ function apply(
         dorResult: plan.readiness.result,
         dorMissingFields: plan.readiness.missingFields,
         externalUpdatedAt: trackerIssue.updatedAt,
+        externalContentSha256: trackerContentSha256(trackerIssue),
       });
       await appendEvent(tx, {
         ...event,
@@ -316,13 +330,19 @@ function apply(
       if (moved) transitioned = true;
       else dor = null;
     }
+    // O `updated` do Jira muda também com status, labels (a nossa sincronização), responsável e comentários: a
+    // data da edição, que o aviso "alterada depois da spec" compara, só anda quando o conteúdo muda. Sem hash
+    // gravado (tarefa anterior à correção da 011), vale a data do tracker, como antes.
+    const contentSha256 = trackerContentSha256(trackerIssue);
     await issuesRepo.updateMirror(tx, issue.id, {
       title: trackerIssue.summary,
       ...(mappedType ? { issueType: mappedType } : {}),
       priority: trackerIssue.priority,
       assigneeUserId,
       externalUrl: trackerIssue.url,
-      externalUpdatedAt: trackerIssue.updatedAt,
+      ...(issue.externalContentSha256 !== contentSha256
+        ? { externalUpdatedAt: trackerIssue.updatedAt, externalContentSha256: contentSha256 }
+        : {}),
       ...(dor ? { dorResult: dor.result, dorMissingFields: dor.missingFields } : {}),
     });
     if (dor && plan.recordValidation) {

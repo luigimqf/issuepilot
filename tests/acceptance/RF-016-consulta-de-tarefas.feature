@@ -6,7 +6,8 @@
 # Ana pelo e-mail; o "list" refaz a importação sob demanda. As dos cenários de "show" e "status" são gravadas
 # direto no banco, no estado pedido.
 # "Filtro inválido" traz a lista completa dos estados (a spec abrevia com "...").
-# "Tarefa editada depois da spec" depende da tabela de specs (feature 011): fica pendente até lá.
+# Em "Tarefa editada depois da spec" (feature 011), a v1 nasce pelo fluxo real da spec (RF-017), com a spec
+# simulada, num clone de acme/payments.
 
 Funcionalidade: Consulta de tarefas no CLI
   Como dev
@@ -41,7 +42,6 @@ Funcionalidade: Consulta de tarefas no CLI
     Quando rodo "/issue-pilot:status --id PAG-42"
     Então vejo "Estado: spec_review (checkpoint 1). Próximo passo: Revise a spec e rode /issue-pilot:approve --id PAG-42 ou /issue-pilot:feedback --id PAG-42 \"...\"."
 
-  @depende-011 @fixme
   Cenário: Tarefa editada depois da spec
     Dado "PAG-42" em "spec_review" com a v1
     Quando o PO edita a descrição no Jira

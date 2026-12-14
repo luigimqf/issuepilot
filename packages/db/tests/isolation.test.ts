@@ -41,6 +41,9 @@ type Fixture = {
   chunkId: string;
   cliTokenId: string;
   issueId: string;
+  specId: string;
+  specVersionId: string;
+  planTaskId: string;
   eventId: string;
 };
 
@@ -81,6 +84,9 @@ async function seedTenant(label: string): Promise<Fixture> {
     chunkId: randomUUID(),
     cliTokenId: randomUUID(),
     issueId: randomUUID(),
+    specId: randomUUID(),
+    specVersionId: randomUUID(),
+    planTaskId: randomUUID(),
     eventId: "",
   };
   await app.begin(async (tx) => {
@@ -155,6 +161,19 @@ async function seedTenant(label: string): Promise<Fixture> {
         external_url, title, issue_type, state, state_changed_at)
       values (${f.issueId}, ${f.tenantId}, ${f.projectId}, 'jira', ${f.issueId}, 'PAG-1',
         'https://acme.atlassian.net/browse/PAG-1', 'Tarefa', 'feature', 'ready', now())`;
+    await tx`
+      insert into specs (id, tenant_id, issue_id, current_version)
+      values (${f.specId}, ${f.tenantId}, ${f.issueId}, 1)`;
+    await tx`
+      insert into spec_versions (id, tenant_id, spec_id, version, repository_id, content_md, plan_json,
+        content_sha256, acceptance_criteria, sources, created_by)
+      values (${f.specVersionId}, ${f.tenantId}, ${f.specId}, 1, ${f.repositoryId}, '# Spec',
+        ${tx.json({ specVersion: 1 })}, ${"a".repeat(64)}, ${tx.json([{ code: "AC-1", text: "x" }])},
+        ${tx.json({ ruleVersionIds: [], documentVersionIds: [], claudeMdCommitSha: "abc" })}, ${f.userId})`;
+    await tx`
+      insert into plan_tasks (id, tenant_id, spec_id, code, description, covers_acceptance_criteria,
+        status, introduced_in_version)
+      values (${f.planTaskId}, ${f.tenantId}, ${f.specId}, 'T-1', 'Tarefa do plano', '{AC-1}', 'pending', 1)`;
     const [event] = await tx`
       insert into domain_events (tenant_id, actor_type, actor_id, event_type, payload)
       values (${f.tenantId}, 'user', ${f.userId}, 'role.assigned', ${tx.json({ roleKey: "tenant_admin" })})
@@ -191,6 +210,9 @@ const BUSINESS_TABLES = [
   ["ai_usage_records", "aiUsageId"],
   ["cli_tokens", "cliTokenId"],
   ["issues", "issueId"],
+  ["specs", "specId"],
+  ["spec_versions", "specVersionId"],
+  ["plan_tasks", "planTaskId"],
   ["domain_events", "eventId"],
 ] as const;
 
@@ -199,10 +221,11 @@ const APPEND_ONLY_TABLES: readonly string[] = [
   "domain_events",
   "rule_versions",
   "ai_usage_records",
+  "spec_versions",
 ];
 
 /** Sem DELETE para o app_user (revogar é UPDATE): só o UPDATE entra no teste genérico. */
-const NO_DELETE_TABLES: readonly string[] = ["cli_tokens", "issues"];
+const NO_DELETE_TABLES: readonly string[] = ["cli_tokens", "issues", "specs", "plan_tasks"];
 
 describe("RLS em todas as tabelas de negócio", () => {
   it.each(BUSINESS_TABLES)("%s: com o tenant de Acme, só linhas de Acme", async (table, idKey) => {
@@ -349,6 +372,86 @@ describe("domain_events é append-only", () => {
         (tx) => tx`delete from domain_events where id = ${acme.eventId}`,
       ),
     ).rejects.toThrow(/append-only/);
+  });
+});
+
+describe("specs, spec_versions e plan_tasks (feature 011)", () => {
+  it("spec_versions é somente inserção: nem o app_user (grant) nem o dono (trigger) alteram ou apagam", async () => {
+    const change = (sql: Sql, statement: "update" | "delete") =>
+      asTenant(sql, acme.tenantId, (tx) =>
+        statement === "update"
+          ? tx`update spec_versions set content_md = 'x' where id = ${acme.specVersionId}`
+          : tx`delete from spec_versions where id = ${acme.specVersionId}`,
+      );
+    await expect(change(app, "update")).rejects.toThrow(/permission denied/);
+    await expect(change(app, "delete")).rejects.toThrow(/permission denied/);
+    await expect(change(migrator, "update")).rejects.toThrow(/append-only/);
+    await expect(change(migrator, "delete")).rejects.toThrow(/append-only/);
+  });
+
+  it("o app_user não apaga spec nem tarefa do plano, mas atualiza as duas", async () => {
+    for (const [table, id] of [
+      ["specs", acme.specId],
+      ["plan_tasks", acme.planTaskId],
+    ] as const) {
+      await expect(
+        asTenant(app, acme.tenantId, (tx) => tx`delete from ${tx(table)} where id = ${id}`),
+      ).rejects.toThrow(/permission denied/);
+      const updated = await asTenant(
+        app,
+        acme.tenantId,
+        (tx) => tx`update ${tx(table)} set updated_at = now() where id = ${id}`,
+      );
+      expect(updated.count).toBe(1);
+    }
+  });
+
+  it("FK composta: a spec não aponta para tarefa de outro tenant, nem a versão para spec de outro", async () => {
+    await expect(
+      asTenant(
+        app,
+        acme.tenantId,
+        (tx) => tx`insert into specs (id, tenant_id, issue_id, current_version)
+          values (${randomUUID()}, ${acme.tenantId}, ${globex.issueId}, 1)`,
+      ),
+    ).rejects.toThrow(/foreign key/);
+    await expect(
+      asTenant(
+        app,
+        acme.tenantId,
+        (tx) => tx`insert into plan_tasks (id, tenant_id, spec_id, code, description,
+            covers_acceptance_criteria, status, introduced_in_version)
+          values (${randomUUID()}, ${acme.tenantId}, ${globex.specId}, 'T-9', 'x', '{AC-1}', 'pending', 1)`,
+      ),
+    ).rejects.toThrow(/foreign key/);
+  });
+
+  it("uma spec por tarefa, uma versão por número e um código por spec", async () => {
+    const insert = (statement: (tx: TransactionSql) => Promise<unknown>) =>
+      asTenant(app, acme.tenantId, statement);
+    await expect(
+      insert(
+        (tx) => tx`insert into specs (id, tenant_id, issue_id, current_version)
+          values (${randomUUID()}, ${acme.tenantId}, ${acme.issueId}, 1)`,
+      ),
+    ).rejects.toThrow(/specs_tenant_id_issue_id_key/);
+    await expect(
+      insert(
+        (tx) => tx`insert into plan_tasks (id, tenant_id, spec_id, code, description,
+            covers_acceptance_criteria, status, introduced_in_version)
+          values (${randomUUID()}, ${acme.tenantId}, ${acme.specId}, 'T-1', 'x', '{AC-1}', 'pending', 2)`,
+      ),
+    ).rejects.toThrow(/plan_tasks_tenant_id_spec_id_code_key/);
+    await expect(
+      insert(
+        (
+          tx,
+        ) => tx`insert into spec_versions (id, tenant_id, spec_id, version, repository_id, content_md,
+            plan_json, content_sha256, acceptance_criteria, sources, created_by)
+          values (${randomUUID()}, ${acme.tenantId}, ${acme.specId}, 1, ${acme.repositoryId}, '# Spec',
+            '{}'::jsonb, ${"b".repeat(64)}, '[]'::jsonb, '{}'::jsonb, ${acme.userId})`,
+      ),
+    ).rejects.toThrow(/spec_versions_tenant_id_spec_id_version_key/);
   });
 });
 

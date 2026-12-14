@@ -21,3 +21,10 @@ export {
   type ClaudeMdRepositoryCheckResult,
   type ClaudeMdRuleCheckResult,
 } from "./claude-md-consistency.js";
+export {
+  checkRuleConflict,
+  RULE_CONFLICT_BATCH_SIZE,
+  ruleConflictCacheKey,
+  type RuleConflictCache,
+  type RuleConflictDeps,
+} from "./spec-conflict.js";

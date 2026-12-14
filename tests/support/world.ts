@@ -634,6 +634,28 @@ export class World {
     return id;
   }
 
+  /**
+   * Spec com a versão 1 e uma tarefa do plano, gravada direto no banco (feature 011): para os cenários de
+   * outras features que começam com a tarefa já em `spec_review`. Os de RF-017 geram a spec pelo fluxo real.
+   */
+  async seedSpec(tenant: TenantFixture, issueId: string): Promise<void> {
+    const [specId, versionId, taskId] = [randomUUID(), randomUUID(), randomUUID()];
+    const plan = { specVersion: 1, tasks: [{ code: "T-1", status: "pending" }] };
+    await this.asTenant(tenant.id, async (tx) => {
+      await tx`insert into specs (id, tenant_id, issue_id, current_version)
+        values (${specId}, ${tenant.id}, ${issueId}, 1)`;
+      await tx`insert into spec_versions (id, tenant_id, spec_id, version, repository_id, content_md,
+          plan_json, content_sha256, acceptance_criteria, sources, created_by)
+        values (${versionId}, ${tenant.id}, ${specId}, 1, ${randomUUID()}, '# Spec',
+          ${tx.json(plan)}, ${"0".repeat(64)}, ${tx.json([{ code: "AC-1", text: "Critério." }])},
+          ${tx.json({ ruleVersionIds: [], documentVersionIds: [], claudeMdCommitSha: "seed" })},
+          ${tenant.people.admin!.id!})`;
+      await tx`insert into plan_tasks (id, tenant_id, spec_id, code, description,
+          covers_acceptance_criteria, status, introduced_in_version)
+        values (${taskId}, ${tenant.id}, ${specId}, 'T-1', 'Tarefa do plano', '{AC-1}', 'pending', 1)`;
+    });
+  }
+
   async issueRow(tenant: TenantFixture, issueId: string): Promise<IssueRow> {
     const rows = await this.asTenant(
       tenant.id,
@@ -659,6 +681,20 @@ export class World {
         from domain_events where issue_id = ${issueId} order by id`,
     );
     return eventType ? rows.filter((row) => row.event_type === eventType) : [...rows];
+  }
+
+  /** `spec_version` dos eventos de um tipo da tarefa, do mais antigo ao mais novo (feature 011). */
+  async eventSpecVersions(
+    tenant: TenantFixture,
+    issueId: string,
+    eventType: string,
+  ): Promise<Array<number | null>> {
+    const rows = await this.asTenant(
+      tenant.id,
+      (tx) => tx<Array<{ spec_version: number | null }>>`select spec_version from domain_events
+        where issue_id = ${issueId} and event_type = ${eventType} order by id`,
+    );
+    return rows.map((row) => row.spec_version);
   }
 
   /** Eventos do tenant de um tipo, do mais antigo ao mais novo. */
@@ -751,11 +787,13 @@ export class World {
     tenant: TenantFixture,
     key: string,
     fields: Partial<Omit<TrackerIssue, "id" | "key" | "projectKey" | "url">> = {},
+    /** Id da tarefa no Jira, para a que foi gravada direto no banco (`seedIssue` usa o próprio id). */
+    externalId?: string,
   ): TrackerIssue {
     const store = this.jiraStore(tenant);
     const current = store.readIssue(key);
     const issue: TrackerIssue = {
-      id: current?.id ?? String(100000 + Math.floor(Math.random() * 900000)),
+      id: current?.id ?? externalId ?? String(100000 + Math.floor(Math.random() * 900000)),
       key,
       projectKey: key.split("-")[0]!,
       issueType: "Story",

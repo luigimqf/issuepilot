@@ -23,7 +23,7 @@ Fatias verticais em ordem de implementação. Todas as decisões foram fechadas 
 | 008 | [Saúde da configuração e onboarding](008-saude-configuracao/spec.md) | RF-012, RF-013 | 002–007 | serviço `config-health`, `/issue-pilot:doc`, `CLAUDE.md` assistido, onboarding |
 | 009 | [Máquina de estados e sincronização](009-workflow-sync/spec.md) | RF-014 | 001, 002 | 12 estados, tabela `issues`, eventos, sync com Jira, webhooks, `transition_issue` e `add_issue_comment` |
 | 010 | [Entrada na pipeline, DoR e consulta](010-listagem-dor/spec.md) | RF-015, RF-016 | 004, 007, 009 | entrada pelo webhook e pelo `list` (worker, ADR-0013), DoR, `list_issues`/`get_issue`/`get_issue_status`, `list`/`show`/`status` |
-| 011 | [Spec e checkpoint 1](011-spec-checkpoint1/spec.md) | RF-017 | 005, 006, 008, 010 | `spec-writer`, `rule-guardian`, `save_spec`, `approve` (CP1) |
+| 011 | [Spec e checkpoint 1](011-spec-checkpoint1/spec.md) | RF-017 | 005, 006, 008, 010 | contexto da spec e validação de conflito pelo worker (ADR-0014), `specs`/`spec_versions`/`plan_tasks`, `get_issue_context`/`check_rule_conflict`/`save_spec`/`approve_checkpoint`/`restore_spec`, `spec-writer`, `rule-guardian`, `spec` e `approve` (CP1) |
 | 012 | [Feedback, conflito e override](012-feedback-conflito/spec.md) | RF-018, RF-019, RF-020 | 011 | `feedback`, validação de conflito no servidor, override, mudança de escopo, Aprovações pendentes |
 | 013 | [Implementação e quality gates](013-implementacao-gates/spec.md) | RF-021, RF-022 | 011, 012 | `dev`, agentes de gate, loop e escalada, CP2 |
 | 014 | [PR, checkpoint 3 e merge](014-pr-revisao/spec.md) | RF-023, RF-024 | 013 | PR draft, `pr`, CP3, webhooks de review/merge |

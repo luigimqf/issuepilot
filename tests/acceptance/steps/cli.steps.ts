@@ -5,6 +5,7 @@ import { expect, type Page } from "@playwright/test";
 import { appUrl } from "../../e2e/urls.js";
 import { CliSession } from "../../support/mcp-client.js";
 import { Given, PLATFORM_TOKEN, Then, When, type Person, type World } from "./fixtures.js";
+import { runSpecCommand } from "./spec.shared.js";
 
 const USER_CODE = /[A-Z0-9]{4}-[A-Z0-9]{4}/;
 const PENDING_TEXT = "Aguardando a confirmação no console.";
@@ -31,6 +32,7 @@ export async function cli(world: World): Promise<CliSession> {
     env: world.data.cliEnv as Record<string, string> | undefined,
     pathDirs: world.data.cliPathDirs as string[] | undefined,
     files: world.data.cliFiles as Record<string, string> | undefined,
+    commit: world.data.cliCommit as boolean | undefined,
   });
   world.cleanup.push(() => session.close());
   world.data.cli = session;
@@ -112,8 +114,10 @@ When(/^rodo "(\/issue-pilot:[^"]*)"$/, async ({ world }, command: string) => {
       await run(world, tool, { issueKey: flag("id") });
     }
   } else if (command.startsWith("/issue-pilot:spec")) {
-    const issueKey = command.match(/--id (\S+)/)?.[1] ?? "PAG-42";
-    await run(world, "save_spec", { issueKey, markdown: "# Spec" });
+    // Feature 011: a escrita da spec é de um modelo; o teste simula o `spec-writer` com as ferramentas reais.
+    await runSpecCommand(world, command.match(/--id (\S+)/)?.[1] ?? "PAG-42");
+  } else if (command.startsWith("/issue-pilot:approve")) {
+    await run(world, "approve_checkpoint", { issueKey: command.match(/--id (\S+)/)?.[1] });
   } else {
     throw new Error(`Comando sem ferramenta mapeada no teste: ${command}`);
   }

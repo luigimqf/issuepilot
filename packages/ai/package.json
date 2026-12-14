@@ -30,6 +30,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",
+    "@issue-pilot/domain": "workspace:*",
     "zod": "catalog:"
   }
 }

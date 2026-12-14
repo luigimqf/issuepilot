@@ -73,6 +73,53 @@ describe("fake do Jira com pasta compartilhada", () => {
     ]);
   });
 
+  it("como o Jira, transição, labels e comentário mudam o updatedAt da tarefa (feature 011)", async () => {
+    const store = new FakeJiraSharedStore(dir, FAKE_JIRA_SITE.id, "acme1");
+    store.writeIssue(issue());
+    let clock = new Date("2026-12-11T10:00:00.000Z");
+    const worker = new FakeIntegrations({
+      ...CALLBACKS,
+      sharedDir: dir,
+      now: () => clock,
+    }).issueTracker.create({ siteId: FAKE_JIRA_SITE.id, accessToken: "fake-access:ok.acme1:1" });
+    const updatedAt = async () => (await worker.getIssue("PAG-42")).updatedAt.toISOString();
+
+    await worker.transition("PAG-42", "10001");
+    expect(await updatedAt()).toBe("2026-12-11T10:00:00.000Z");
+    clock = new Date("2026-12-11T10:01:00.000Z");
+    await worker.setLabels("PAG-42", ["issue-pilot", "ip:spec_review"]);
+    expect(await updatedAt()).toBe("2026-12-11T10:01:00.000Z");
+    clock = new Date("2026-12-11T10:02:00.000Z");
+    await worker.addComment("PAG-42", "Spec v1 pronta.");
+    expect(await updatedAt()).toBe("2026-12-11T10:02:00.000Z");
+  });
+
+  it("o comentário gravado por um processo é lido pelo outro, mais recentes primeiro (feature 011)", async () => {
+    const store = new FakeJiraSharedStore(dir, FAKE_JIRA_SITE.id, "acme1");
+    store.writeIssue(issue());
+    // Comentário do PO, escrito direto na pasta (como o teste faz), e um do worker.
+    store.addComment("PAG-42", {
+      id: "c-1",
+      body: "O prazo mudou.",
+      author: "PO Bia",
+      createdAt: "2026-12-10T12:00:00.000Z",
+    });
+    await tracker("fake-access:ok.acme1:1").addComment("PAG-42", "Faltam os campos: Contexto.");
+    const comments = await tracker("fake-access:ok.acme1:2").listComments("PAG-42");
+    expect(comments.map((comment) => [comment.author, comment.body])).toEqual([
+      ["Admin Acme", "Faltam os campos: Contexto."],
+      ["PO Bia", "O prazo mudou."],
+    ]);
+    expect(comments[1]!.createdAt).toEqual(new Date("2026-12-10T12:00:00.000Z"));
+    expect(
+      await tracker("fake-access:ok.acme1:2").listComments("PAG-42", { limit: 1 }),
+    ).toHaveLength(1);
+    // Outro espaço não enxerga; tarefa que não existe é not_found.
+    await expect(tracker("fake-access:ok.outro:1").listComments("PAG-42")).rejects.toMatchObject({
+      code: "not_found",
+    });
+  });
+
   it("cada conexão só enxerga as tarefas do próprio espaço (o do código da conexão)", async () => {
     new FakeJiraSharedStore(dir, FAKE_JIRA_SITE.id, "acme1").writeIssue(issue());
     const other = tracker("fake-access:ok.globex9:1");

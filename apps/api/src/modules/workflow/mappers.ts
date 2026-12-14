@@ -2,10 +2,22 @@ import type { Issue, User } from "@issue-pilot/contracts";
 import type { IssueRow } from "@issue-pilot/db";
 
 /**
- * Linha de `issues` → `Issue` do contrato. O responsável vem já lido por quem chama (nulo sem responsável),
- * para a listagem ler todos de uma vez.
+ * A tarefa foi editada no tracker depois da versão atual da spec (feature 011): a entrada grava
+ * `external_updated_at` a cada edição (feature 010), e a comparação é com a data da versão. Sem spec, falso.
  */
-export function toIssue(row: IssueRow, assignee: User | null): Issue {
+export function editedSinceSpec(row: IssueRow, spec: { createdAt: Date } | null): boolean {
+  return spec !== null && row.externalUpdatedAt !== null && row.externalUpdatedAt > spec.createdAt;
+}
+
+/**
+ * Linha de `issues` → `Issue` do contrato. O responsável e a versão atual da spec vêm já lidos por quem
+ * chama (nulos sem responsável e sem spec), para a listagem ler todos de uma vez.
+ */
+export function toIssue(
+  row: IssueRow,
+  assignee: User | null,
+  spec: { createdAt: Date } | null = null,
+): Issue {
   return {
     id: row.id,
     key: row.externalKey,
@@ -20,8 +32,7 @@ export function toIssue(row: IssueRow, assignee: User | null): Issue {
     dorMissingFields: row.dorMissingFields,
     externalUrl: row.externalUrl,
     externalSyncStatus: row.externalSyncStatus as Issue["externalSyncStatus"],
-    // A tabela de specs chega com a feature 011, que compara `external_updated_at` com a versão da spec.
-    externallyUpdatedSinceSpec: false,
+    externallyUpdatedSinceSpec: editedSinceSpec(row, spec),
     gateIteration: row.gateIteration,
     branchName: row.branchName,
   };

@@ -8,6 +8,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./spec-hash": {
+      "types": "./dist/spec-hash.d.ts",
+      "default": "./dist/spec-hash.js"
     }
   },
   "files": [

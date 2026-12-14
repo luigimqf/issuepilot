@@ -28,6 +28,8 @@ export interface AppConfig {
     deviceFlowPerIpPerMinute: number;
     deviceApprovalPerUserPerMinute: number;
     knowledgeSearchPerUserPerMinute: number;
+    /** Validações de conflito com as regras por usuário (cada texto novo é uma chamada paga à Claude API). */
+    ruleConflictPerUserPerMinute: number;
     /** Prefixo das chaves do limitador no Redis (os testes usam um por execução). */
     keyPrefix: string;
   };
@@ -42,6 +44,10 @@ export interface AppConfig {
   pluginMinVersion: string;
   /** Espera máxima pela entrada na pipeline pedida ao worker (feature 010, ADR-0013). */
   issueIntakeWaitMs: number;
+  /** Espera pelo contexto da spec lido no issue tracker pelo worker (`ISSUE_CONTEXT_WAIT_MS`; ADR-0014). */
+  issueContextWaitMs: number;
+  /** Espera pela validação de conflito no worker (`RULE_CONFLICT_WAIT_MS`; ADR-0014). */
+  ruleConflictWaitMs: number;
 }
 
 function pluginMinVersion(env: NodeJS.ProcessEnv): string {
@@ -63,6 +69,22 @@ function intEnv(env: NodeJS.ProcessEnv, name: string, fallback: number, min = 1)
 }
 
 const trimSlash = (url: string) => url.replace(/\/+$/, "");
+
+/**
+ * O cliente HTTP do MCP server desiste em 30 s: a espera pela validação de conflito precisa terminar antes,
+ * para o dev ver o 503 da API e não um erro de rede.
+ */
+const RULE_CONFLICT_MAX_WAIT_MS = 29_000;
+
+function ruleConflictWaitMs(env: NodeJS.ProcessEnv): number {
+  const value = intEnv(env, "RULE_CONFLICT_WAIT_MS", 25_000);
+  if (value > RULE_CONFLICT_MAX_WAIT_MS) {
+    throw new Error(
+      `Variável RULE_CONFLICT_WAIT_MS inválida: no máximo ${RULE_CONFLICT_MAX_WAIT_MS} (o cliente do MCP server desiste em 30 s).`,
+    );
+  }
+  return value;
+}
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const databaseUrl = env.DATABASE_URL;
@@ -96,6 +118,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
         "KNOWLEDGE_SEARCH_RATE_LIMIT_PER_USER_PER_MINUTE",
         30,
       ),
+      ruleConflictPerUserPerMinute: intEnv(env, "RULE_CONFLICT_RATE_LIMIT_PER_USER_PER_MINUTE", 20),
       keyPrefix: env.RATE_LIMIT_KEY_PREFIX || "",
     },
     trustProxyHops: intEnv(env, "TRUST_PROXY_HOPS", 0, 0),
@@ -107,5 +130,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     ),
     pluginMinVersion: pluginMinVersion(env),
     issueIntakeWaitMs: intEnv(env, "ISSUE_INTAKE_WAIT_MS", 8_000),
+    issueContextWaitMs: intEnv(env, "ISSUE_CONTEXT_WAIT_MS", 8_000),
+    ruleConflictWaitMs: ruleConflictWaitMs(env),
   };
 }
