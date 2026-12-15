@@ -36,6 +36,28 @@ export async function hasIssueEventForDelivery(
 }
 
 /**
+ * O pedido deste comentário foi gravado (`issue.comment_requested` com o `commentId`)? Feature 012: o job do
+ * comentário entra na fila antes do commit, e o worker só publica o que a transação confirmou.
+ */
+export async function hasCommentRequested(
+  tx: Tx,
+  input: { issueId: string; commentId: string },
+): Promise<boolean> {
+  const [row] = await tx
+    .select({ id: domainEvents.id })
+    .from(domainEvents)
+    .where(
+      and(
+        eq(domainEvents.issueId, input.issueId),
+        eq(domainEvents.eventType, "issue.comment_requested"),
+        sql`${domainEvents.payload}->>'commentId' = ${input.commentId}`,
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
+/**
  * Já existe `issue.intake_skipped` para esta tarefa do tracker? (feature 010: o comentário de tipo não
  * suportado é feito uma vez só, e a tarefa não tem linha em `issues` para guardar isso.)
  */

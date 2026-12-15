@@ -8,6 +8,9 @@ export const PLAN_TASK_CODE_PATTERN = "^T-[1-9][0-9]*$";
 const acCode = z.string().regex(new RegExp(ACCEPTANCE_CRITERION_CODE_PATTERN));
 const taskCode = z.string().regex(new RegExp(PLAN_TASK_CODE_PATTERN));
 
+/** Checkpoints da pipeline: plano (CP1), implementação (CP2) e pull request (CP3). */
+export const CHECKPOINTS = ["plan", "implementation", "pull_request"] as const;
+
 export const PLAN_TASK_STATUSES = ["pending", "done", "invalidated"] as const;
 export const planTaskStatusSchema = z.enum(PLAN_TASK_STATUSES);
 export type PlanTaskStatus = z.infer<typeof planTaskStatusSchema>;
@@ -123,10 +126,27 @@ export const ruleConflictCheckInputSchema = z.object({
 });
 export type RuleConflictCheckInput = z.infer<typeof ruleConflictCheckInputSchema>;
 
+export const RULE_CONFLICT_SOURCES = ["rule", "document"] as const;
+
+/** Documento da base de conhecimento citado num conflito (feature 012). */
+export const conflictDocumentSchema = z.object({
+  documentId: z.uuid(),
+  documentVersionId: z.uuid(),
+  title: z.string(),
+  version: z.int(),
+});
+export type ConflictDocument = z.infer<typeof conflictDocumentSchema>;
+
+/**
+ * Conflito com uma regra (`source: rule`, `document` nulo) ou com um trecho da base de conhecimento
+ * (`source: document`: os campos da regra nulos e `severity: blocker`; só no feedback, feature 012).
+ */
 export const ruleConflictSchema = z.object({
-  ruleVersionId: z.uuid(),
-  ruleTitle: z.string(),
-  ruleVersion: z.int(),
+  source: z.enum(RULE_CONFLICT_SOURCES),
+  ruleVersionId: z.uuid().nullable(),
+  ruleTitle: z.string().nullable(),
+  ruleVersion: z.int().nullable(),
+  document: conflictDocumentSchema.nullable(),
   severity: ruleSeveritySchema,
   explanation: z.string(),
 });
@@ -138,9 +158,9 @@ export const ruleConflictCheckSchema = z.object({
   verdict: z.enum(RULE_CONFLICT_VERDICTS),
   conflicts: z.array(ruleConflictSchema),
   scopeChange: z.object({
-    detected: z.boolean().optional(),
-    affectedAcceptanceCriteria: z.array(z.string()).optional(),
-    explanation: z.string().nullable().optional(),
+    detected: z.boolean(),
+    affectedAcceptanceCriteria: z.array(z.string()),
+    explanation: z.string().nullable(),
   }),
 });
 export type RuleConflictCheck = z.infer<typeof ruleConflictCheckSchema>;
@@ -181,11 +201,15 @@ export const SPEC_MESSAGES = {
   ruleConflictClosing: "Corrija a parte em conflito e salve de novo.",
   /** Mensagem do 422 do `save_spec`: uma linha por regra e o fecho. */
   ruleConflict: (
-    conflicts: ReadonlyArray<{ ruleTitle: string; ruleVersion: number; explanation: string }>,
+    conflicts: ReadonlyArray<{
+      ruleTitle: string | null;
+      ruleVersion: number | null;
+      explanation: string;
+    }>,
   ) =>
     [
       ...conflicts.map((c) =>
-        SPEC_MESSAGES.ruleConflictLine(c.ruleTitle, c.ruleVersion, c.explanation),
+        SPEC_MESSAGES.ruleConflictLine(c.ruleTitle ?? "", c.ruleVersion ?? 0, c.explanation),
       ),
       SPEC_MESSAGES.ruleConflictClosing,
     ].join("\n"),

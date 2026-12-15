@@ -18,6 +18,7 @@ import {
   issuesRepo,
   issueTemplatesRepo,
   projectsRepo,
+  scopeChangesRepo,
   type IntegrationRow,
   type IssueRow,
   type Tx,
@@ -329,6 +330,25 @@ function apply(
       // Outra transição mudou o estado antes: o resultado da DoR já não vale para o estado novo.
       if (moved) transitioned = true;
       else dor = null;
+      // O PO ajustou a tarefa no tracker e a DoR passou: a mudança de escopo pendente fica resolvida, sem
+      // decisão no console (feature 012).
+      if (moved && plan.transitionTo === "ready") {
+        const resolved = await scopeChangesRepo.resolvePendingInTracker(tx, issue.id);
+        if (resolved) {
+          await appendEvent(tx, {
+            ...event,
+            issueId: issue.id,
+            eventType: "scope_change.decided",
+            ...SYSTEM,
+            payload: {
+              scopeChangeId: resolved.id,
+              feedbackId: resolved.feedbackId,
+              status: resolved.status,
+              hasNote: false,
+            },
+          });
+        }
+      }
     }
     // O `updated` do Jira muda também com status, labels (a nossa sincronização), responsável e comentários: a
     // data da edição, que o aviso "alterada depois da spec" compara, só anda quando o conteúdo muda. Sem hash

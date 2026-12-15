@@ -58,6 +58,18 @@ const lgpd = [
 
 writeFileSync(join(here, "politica-lgpd.pdf"), pdf(textPage(lgpd)));
 
+// Versão 2 da política (feature 012): acrescenta a proibição de enviar CPF a terceiros, que o cenário
+// "Conflito com trecho da base de conhecimento" de RF-018 cita.
+const lgpdV2 = [
+  ...lgpd,
+  "",
+  "5. Compartilhamento com terceiros",
+  "É proibido enviar CPF ou outros dados pessoais de clientes a terceiros ou a um serviço externo",
+  "sem contrato de tratamento de dados aprovado pelo jurídico.",
+];
+
+writeFileSync(join(here, "politica-lgpd-v2.pdf"), pdf(textPage(lgpdV2)));
+
 // Página só com um retângulo desenhado, como um PDF escaneado: nenhum operador de texto.
 writeFileSync(join(here, "sem-texto.pdf"), pdf("0.9 g\n56 500 483 280 re\nf"));
 

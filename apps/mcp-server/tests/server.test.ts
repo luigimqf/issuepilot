@@ -182,9 +182,11 @@ describe("registro das ferramentas", () => {
       "login_wait",
       "open_pull_request",
       "record_gate_result",
+      "request_override",
       "restore_spec",
       "save_spec",
       "search_knowledge",
+      "submit_feedback",
       "transition_issue",
     ]);
     for (const tool of tools) {
@@ -505,7 +507,7 @@ describe("login por device flow", () => {
     expect(h.calls[0]).toMatchObject({
       method: "POST",
       path: "/cli/device-authorizations",
-      body: { clientLabel: "notebook-ana", pluginVersion: "0.5.0" },
+      body: { clientLabel: "notebook-ana", pluginVersion: "0.6.0" },
     });
     expect(h.calls[0]!.headers).not.toHaveProperty("authorization");
   });

@@ -10,6 +10,7 @@ import { IssueTemplatesModule } from "./modules/issue-templates/issue-templates.
 import { KnowledgeModule } from "./modules/knowledge/knowledge.module.js";
 import { ProjectsModule } from "./modules/projects/projects.module.js";
 import { RulesModule } from "./modules/rules/rules.module.js";
+import { FeedbackModule } from "./modules/feedback/feedback.module.js";
 import { SpecsModule } from "./modules/specs/specs.module.js";
 import { WorkflowModule } from "./modules/workflow/workflow.module.js";
 
@@ -28,6 +29,7 @@ export class AppModule {
         IssueTemplatesModule,
         WorkflowModule,
         SpecsModule,
+        FeedbackModule,
         RulesModule,
         KnowledgeModule,
         IntegrationsModule,

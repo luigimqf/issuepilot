@@ -619,6 +619,49 @@ describe("BullWorkflowQueue: contexto da spec e validação de conflito com espe
     expect(await none.queue.runRuleConflictCheck(job)).toEqual({ status: "ok", conflicts: [] });
   });
 
+  it("conflito de feedback: os conflitos com documento e a mudança de escopo também voltam (feature 012)", async () => {
+    const document = {
+      documentId: "0190a000-0000-7000-8000-000000000001",
+      documentVersionId: "0190a000-0000-7000-8000-000000000002",
+      title: "politica-lgpd.pdf",
+      version: 2,
+      explanation: "O documento proíbe enviar CPF a terceiros.",
+    };
+    const scopeChange = {
+      detected: true,
+      affectedAcceptanceCriteria: ["AC-2"],
+      explanation: "Remove o AC-2.",
+    };
+    const answer = {
+      status: "ok",
+      conflicts: [conflict],
+      documentConflicts: [document],
+      scopeChange,
+    };
+    const { queue } = runnerOf(async () => answer);
+    expect(await queue.runRuleConflictCheck({ ...conflictJob(), subject: "feedback" })).toEqual(
+      answer,
+    );
+    // Campos fora do formato viram timeout, como os das regras.
+    for (const odd of [
+      { ...answer, documentConflicts: "x" },
+      { ...answer, documentConflicts: [{ ...document, version: "2" }] },
+      { ...answer, documentConflicts: [{ ...document, documentVersionId: 7 }] },
+      {
+        ...answer,
+        scopeChange: { detected: "sim", affectedAcceptanceCriteria: [], explanation: null },
+      },
+      { ...answer, scopeChange: { ...scopeChange, affectedAcceptanceCriteria: [2] } },
+      { ...answer, scopeChange: { ...scopeChange, explanation: 7 } },
+    ]) {
+      const broken = runnerOf(async () => odd);
+      vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+      expect(await broken.queue.runRuleConflictCheck(conflictJob()), JSON.stringify(odd)).toEqual({
+        status: "timeout",
+      });
+    }
+  });
+
   it("conflito: `unavailable` do worker é repassado", async () => {
     const { queue } = runnerOf(async () => ({ status: "unavailable" }));
     expect(await queue.runRuleConflictCheck(conflictJob())).toEqual({ status: "unavailable" });

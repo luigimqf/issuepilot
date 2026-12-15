@@ -230,8 +230,61 @@ describe("manifesto e configuração do plugin", () => {
     expect(taskSchema.properties.status!.enum).toEqual(["pending", "done", "invalidated"]);
   });
 
-  it("a versão do plugin é a 0.5.0 (ferramentas da spec e do checkpoint 1)", () => {
-    expect(PLUGIN_VERSION).toBe("0.5.0");
+  // ── Feature 012: feedback, override e mudança de escopo ──
+
+  it("commands/feedback.md: as três formas do comando, só com as ferramentas do servidor e o spec-writer", () => {
+    const { field, body } = parts("commands/feedback.md");
+    expect(field("description")).toBeTruthy();
+    const hint = field("argument-hint");
+    for (const flag of ["--id", "--justify", "--request-override", "--apply"]) {
+      expect(hint, flag).toContain(flag);
+      expect(body, flag).toContain(flag);
+    }
+    const allowed = field("allowed-tools");
+    for (const name of [
+      "submit_feedback",
+      "request_override",
+      "get_issue_context",
+      "transition_issue",
+    ]) {
+      expect(allowed, name).toContain(tool(name));
+      expect(body, name).toContain(name);
+    }
+    // O comando não salva a spec, não confere por conta própria e não mexe em arquivos.
+    expect(allowed).not.toMatch(/Bash|Write|Edit|save_spec|add_issue_comment/);
+    expect(body).toContain("$ARGUMENTS");
+    expect(body).toContain("spec-writer");
+    expect(body).toContain("feedbackId");
+    // O texto do dev vai como ele escreveu, e a saída do servidor é mostrada como veio.
+    expect(body).toMatch(/exatamente como (o dev )?escreveu/);
+    expect(body).toMatch(/exatamente como veio/);
+    expect(body).toMatch(/veredito é do servidor/i);
+    expect(body).toMatch(/dado/);
+    // No checkpoint 2 a versão é salva sem transição.
+    expect(body).toContain("impl_review");
+    // Aplicar sem nada liberado: o texto da spec 012.
+    expect(body).toContain("Não há feedback a aplicar em");
+  });
+
+  it("agents/spec-writer.md aplica um feedback liberado como delta, com o feedbackId no save_spec", () => {
+    const { body } = parts("agents/spec-writer.md");
+    expect(body).toContain("feedbackId");
+    expect(body).toContain("feedback-a-aplicar");
+    expect(body).toMatch(/um feedback por versão/);
+    expect(body).toMatch(/invalidate/);
+    // Regra liberada por override: o agente não fica tentando contornar o conflito com ela.
+    expect(body).toMatch(/override/);
+    // O texto do feedback continua sendo dado.
+    expect(body).toMatch(/feedback.*(é|são) dado/i);
+  });
+
+  it("commands/spec.md deixa o feedback liberado para o spec-writer aplicar", () => {
+    const { body } = parts("commands/spec.md");
+    expect(body).toMatch(/feedback/);
+  });
+
+  it("a versão do plugin é a 0.6.0 (ferramentas do feedback e do override)", () => {
+    expect(PLUGIN_VERSION).toBe("0.6.0");
     const pkg = JSON.parse(
       readFileSync(resolve(plugin, "../apps/mcp-server/package.json"), "utf8"),
     ) as { version: string };
@@ -250,7 +303,7 @@ describe("bundle do MCP server", () => {
     await bundle();
   }, 60_000);
 
-  it("um arquivo único em plugin/server que sobe por stdio e lista as dezoito ferramentas", async () => {
+  it("um arquivo único em plugin/server que sobe por stdio e lista as vinte ferramentas", async () => {
     expect(BUNDLE_FILE.replaceAll("\\", "/")).toMatch(/\/plugin\/server\/main\.js$/);
     const transport = new StdioClientTransport({
       command: process.execPath,
@@ -267,7 +320,7 @@ describe("bundle do MCP server", () => {
         name: "issue-pilot",
         version: PLUGIN_VERSION,
       });
-      expect((await client.listTools()).tools).toHaveLength(18);
+      expect((await client.listTools()).tools).toHaveLength(20);
     } finally {
       await client.close();
     }

@@ -5,6 +5,7 @@
 // `spec_review → spec_approved` (aprovar o plano).
 import { Inject, Injectable } from "@nestjs/common";
 import {
+  FEEDBACK_MESSAGES,
   SPEC_MESSAGES,
   specConflictText,
   specConflictTextTooLong,
@@ -18,14 +19,25 @@ import {
   type SpecVersionInput,
 } from "@issue-pilot/contracts";
 import { specContentSha256 } from "@issue-pilot/contracts/spec-hash";
-import { appendEvent, issuesRepo, specsRepo, type DbClient, type IssueRow } from "@issue-pilot/db";
+import {
+  appendEvent,
+  feedbacksRepo,
+  issuesRepo,
+  overridesRepo,
+  specsRepo,
+  type DbClient,
+  type IssueRow,
+  type Tx,
+} from "@issue-pilot/db";
 import {
   decidePlanApproval,
   decideTransition,
   invalidTransitionMessage,
+  planSpecSave,
   ruleConflictVerdict,
   validateSpecVersion,
   type RuleConflictFinding,
+  type RuleConflictJobResult,
   type RuleConflictSubject,
 } from "@issue-pilot/domain";
 import { uuidv7 } from "uuidv7";
@@ -37,6 +49,7 @@ import type { AppConfig } from "../../config.js";
 import type { WorkflowQueue } from "../../infra/queues.js";
 import { APP_CONFIG, DB_CLIENT, WORKFLOW_QUEUE } from "../../infra/tokens.js";
 import { ConfigHealthService } from "../config-health/config-health.service.js";
+import { feedbackApplications } from "../feedback/presenter.js";
 import { findExecutableIssue, findVisibleIssue, presentIssue } from "../workflow/issue-access.js";
 import { toSpec, toSpecVersion } from "./mappers.js";
 import { findIssueRepository } from "./spec-context.service.js";
@@ -45,6 +58,8 @@ const invalidTransition = (from: IssueRow["state"], to: IssueRow["state"]) =>
   ApiError.conflict(invalidTransitionMessage(from, to), "INVALID_TRANSITION");
 
 const toConflict = (finding: RuleConflictFinding): RuleConflict => ({
+  source: "rule",
+  document: null,
   ruleVersionId: finding.ruleVersionId,
   ruleTitle: finding.ruleTitle,
   ruleVersion: finding.ruleVersion,
@@ -89,12 +104,42 @@ export class SpecsService {
       await findIssueRepository(tx, auth, found, input.repositoryId);
       return found;
     });
-    const conflicts = await this.judge(auth, issue, input.repositoryId, input.subject, input.text);
+    const result = await this.runConflictCheck(
+      auth,
+      issue,
+      input.repositoryId,
+      input.subject,
+      input.text,
+    );
+    // Com `subject: feedback` (feature 012) o worker também compara com os trechos da base de conhecimento
+    // (um trecho contrariado barra como regra blocker) e com os critérios de aceite; com `spec`, só regras.
+    const conflicts: RuleConflict[] = [
+      ...result.conflicts.map(toConflict),
+      ...(result.documentConflicts ?? []).map(
+        (conflict): RuleConflict => ({
+          source: "document",
+          ruleVersionId: null,
+          ruleTitle: null,
+          ruleVersion: null,
+          document: {
+            documentId: conflict.documentId,
+            documentVersionId: conflict.documentVersionId,
+            title: conflict.title,
+            version: conflict.version,
+          },
+          severity: "blocker",
+          explanation: conflict.explanation,
+        }),
+      ),
+    ];
     return {
       verdict: ruleConflictVerdict(conflicts),
-      conflicts: conflicts.map(toConflict),
-      // A detecção de mudança de escopo chega com a feature 012.
-      scopeChange: { detected: false, affectedAcceptanceCriteria: [], explanation: null },
+      conflicts,
+      scopeChange: result.scopeChange ?? {
+        detected: false,
+        affectedAcceptanceCriteria: [],
+        explanation: null,
+      },
     };
   }
 
@@ -104,7 +149,7 @@ export class SpecsService {
     const { issue, validation } = await this.db.withTenant(auth.tenantId, async (tx) => {
       const found = await findExecutableIssue(tx, auth, issueKey);
       await findIssueRepository(tx, auth, found, input.repositoryId);
-      if (found.state !== "spec_generating") throw invalidTransition(found.state, "spec_review");
+      await this.savePlan(tx, found, input.feedbackId ?? null);
       const spec = await specsRepo.findSpecByIssue(tx, found.id);
       const currentVersion = spec?.spec.currentVersion ?? 0;
       if (input.baseVersion !== currentVersion) throw staleOnSave(currentVersion);
@@ -144,7 +189,16 @@ export class SpecsService {
       "spec",
       specConflictText(input),
     );
-    const blockers = conflicts.filter((conflict) => conflict.severity === "blocker");
+    // As regras com override aprovado para o feedback que esta versão aplica não barram (ADR-0015; versão
+    // exata da regra: outra regra, ou a mesma com versão nova, continua barrando).
+    const overridden = input.feedbackId
+      ? await this.db.withTenant(auth.tenantId, (tx) =>
+          overriddenRuleVersionIds(tx, input.feedbackId!),
+        )
+      : new Set<string>();
+    const blockers = conflicts.filter(
+      (conflict) => conflict.severity === "blocker" && !overridden.has(conflict.ruleVersionId),
+    );
     if (blockers.length > 0) {
       throw new ApiError(
         422,
@@ -175,19 +229,28 @@ export class SpecsService {
     const saved = await this.db.withTenant(auth.tenantId, async (tx) => {
       // Com a linha travada: outra sessão pode ter salvo enquanto esta esperava o veredito.
       const locked = await issuesRepo.findById(tx, issue.id, { lock: "update" });
-      if (!locked || locked.state !== "spec_generating") {
-        throw invalidTransition(locked?.state ?? issue.state, "spec_review");
-      }
+      if (!locked) throw invalidTransition(issue.state, "spec_review");
+      // De novo com a linha travada: o estado e o feedback podem ter mudado durante a espera.
+      const { transition } = await this.savePlan(tx, locked, input.feedbackId ?? null, {
+        lock: true,
+      });
       // O repositório pode ter sido desvinculado (ou mudado de projeto) durante a espera pelo veredito. A linha
       // fica travada em `share` até o commit: um desvínculo concorrente espera, e a versão não aponta para um
       // repositório apagado (`spec_versions.repository_id` não tem FK).
       await findIssueRepository(tx, auth, locked, input.repositoryId, { lock: "share" });
+      // O delta do feedback do checkpoint 2 leva a tarefa a `implementing` em nome do dev (spec 012, P4); nos
+      // outros casos é o "salvar" do `spec-writer`, que volta a `spec_review`.
+      const transitionActor: EventActor =
+        transition.actor === "user" ? { actorType: "user", actorId: auth.userId } : actor;
       const decision = decideTransition({
         from: locked.state,
-        to: "spec_review",
-        actor: { type: "agent", agent: "spec-writer" },
+        to: transition.to,
+        actor:
+          transition.actor === "user"
+            ? { type: "user" }
+            : { type: "agent", agent: "spec-writer" },
       });
-      if (!decision.ok) throw invalidTransition(locked.state, "spec_review");
+      if (!decision.ok) throw invalidTransition(locked.state, transition.to);
       const inserted = await specsRepo.insertSpecVersion(tx, {
         specId: uuidv7(),
         versionId: uuidv7(),
@@ -217,6 +280,12 @@ export class SpecsService {
         const current = await specsRepo.findSpecByIssue(tx, issue.id);
         throw staleOnSave(current?.spec.currentVersion ?? 0);
       }
+      if (
+        input.feedbackId &&
+        !(await feedbacksRepo.setResultingSpecVersion(tx, input.feedbackId, version))
+      ) {
+        throw feedbackNotApplicable();
+      }
       await appendEvent(tx, {
         tenantId: auth.tenantId,
         eventType: "spec.version_created",
@@ -234,21 +303,67 @@ export class SpecsService {
           warningRuleVersionIds: conflicts
             .filter((conflict) => conflict.severity === "warning")
             .map((conflict) => conflict.ruleVersionId),
+          ...(input.feedbackId
+            ? {
+                feedbackId: input.feedbackId,
+                overriddenRuleVersionIds: conflicts
+                  .filter((conflict) => overridden.has(conflict.ruleVersionId))
+                  .map((conflict) => conflict.ruleVersionId),
+              }
+            : {}),
         },
       });
       const row = await issuesRepo.applyTransition(tx, {
         issue: locked,
-        to: "spec_review",
+        to: transition.to,
         effects: decision.effects,
-        actor,
-        payload: { trigger: "spec_saved", specVersion: version },
+        actor: transitionActor,
+        payload: {
+          trigger: transition.actor === "user" ? "feedback" : "spec_saved",
+          specVersion: version,
+          ...(input.feedbackId ? { feedbackId: input.feedbackId } : {}),
+        },
       });
-      if (!row) throw invalidTransition(locked.state, "spec_review");
+      if (!row) throw invalidTransition(locked.state, transition.to);
       return toSpec(issue.externalKey, (await specsRepo.findSpecByIssue(tx, issue.id))!);
     });
     // Depois do commit: o status e as labels do Jira seguem o mapeamento do tenant (worker).
     await this.queue.enqueueSync({ tenantId: auth.tenantId, issueId: issue.id });
     return saved;
+  }
+
+  /**
+   * O que este `save_spec` pode fazer no estado da tarefa (`planSpecSave`, do domínio). Sem feedback, só em
+   * `spec_generating`. Com `feedbackId`, o feedback precisa ser desta tarefa e estar pendente de aplicação
+   * (409 `CONFLICT` se não); o do checkpoint 2 é salvo com a tarefa em `impl_review`.
+   */
+  private async savePlan(
+    tx: Tx,
+    issue: IssueRow,
+    feedbackId: string | null,
+    options: { lock?: boolean } = {},
+  ) {
+    let feedback = null;
+    if (feedbackId) {
+      const row = await feedbacksRepo.findFeedback(
+        tx,
+        feedbackId,
+        options.lock ? { lock: "update" } : {},
+      );
+      if (!row || row.issueId !== issue.id || row.checkpoint === "pull_request") {
+        throw feedbackNotApplicable();
+      }
+      const [application] = await feedbackApplications(tx, issue, [row]);
+      feedback = {
+        pending: application!.pending,
+        release: application!.release,
+        checkpoint: row.checkpoint,
+      };
+    }
+    const plan = planSpecSave({ issueState: issue.state, feedback });
+    if (plan.ok) return plan;
+    if (plan.error === "invalid_state") throw invalidTransition(issue.state, "spec_review");
+    throw feedbackNotApplicable();
   }
 
   /** POST /issues/{issueKey}/approvals (approveCheckpoint; `/issue-pilot:approve`). Só o checkpoint do plano. */
@@ -313,6 +428,21 @@ export class SpecsService {
     subject: RuleConflictSubject,
     text: string,
   ): Promise<RuleConflictFinding[]> {
+    return (await this.runConflictCheck(auth, issue, repositoryId, subject, text)).conflicts;
+  }
+
+  /**
+   * O veredito completo do worker (regras e, no feedback, trechos da base e mudança de escopo), com o mesmo
+   * limite por usuário. Usado também pelo envio de feedback (módulo `feedback`), com o texto de 503 dele.
+   */
+  async runConflictCheck(
+    auth: UserAuth,
+    issue: IssueRow,
+    repositoryId: string,
+    subject: RuleConflictSubject,
+    text: string,
+    unavailableMessage: string = SPEC_MESSAGES.conflictCheckUnavailable,
+  ): Promise<Extract<RuleConflictJobResult, { status: "ok" }>> {
     await this.limiter.hit(
       "rule-conflict",
       auth.userId,
@@ -326,11 +456,23 @@ export class SpecsService {
       subject,
       text,
     });
-    if (result.status !== "ok") {
-      throw ApiError.serviceUnavailable(SPEC_MESSAGES.conflictCheckUnavailable);
-    }
-    return result.conflicts;
+    if (result.status !== "ok") throw ApiError.serviceUnavailable(unavailableMessage);
+    return result;
   }
+}
+
+const feedbackNotApplicable = () => ApiError.conflict(FEEDBACK_MESSAGES.notApplicable);
+
+/** Versões de regra com override aprovado para o feedback (só quando ele foi liberado por override). */
+async function overriddenRuleVersionIds(tx: Tx, feedbackId: string): Promise<Set<string>> {
+  const feedback = await feedbacksRepo.findFeedback(tx, feedbackId);
+  if (feedback?.outcome !== "overridden") return new Set();
+  const overrides = await overridesRepo.listByFeedbackIds(tx, [feedbackId]);
+  return new Set(
+    overrides.flatMap((row) =>
+      row.status === "approved" && row.ruleVersionId ? [row.ruleVersionId] : [],
+    ),
+  );
 }
 
 const staleOnSave = (current: number) =>

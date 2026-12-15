@@ -6,11 +6,13 @@ import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { call, createTestApp, issueCliToken, type TestApp } from "./helpers.js";
 import {
+  apiConflict,
   conflictOf,
   generating,
   healthyTenant,
   linkRepository,
   resetQueue,
+  reviewed,
   type SpecFixture,
 } from "./spec-helpers.js";
 
@@ -42,7 +44,7 @@ describe("POST /rule-conflict-checks", () => {
     expect(ruleConflictCheckSchema.parse(none.body)).toEqual({
       verdict: "ok",
       conflicts: [],
-      // A detecção de mudança de escopo chega com a feature 012.
+      // Com `subject: spec` não há mudança de escopo a detectar.
       scopeChange: { detected: false, affectedAcceptanceCriteria: [], explanation: null },
     });
     expect(t.workflowQueue.conflictChecks).toEqual([
@@ -64,7 +66,10 @@ describe("POST /rule-conflict-checks", () => {
     };
     const blocked = ruleConflictCheckSchema.parse((await check(f, input(f, issue))).body);
     expect(blocked.verdict).toBe("conflict");
-    expect(blocked.conflicts).toEqual([conflictOf(f, "warning"), conflictOf(f, "blocker")]);
+    expect(blocked.conflicts).toEqual([
+      apiConflict(conflictOf(f, "warning")),
+      apiConflict(conflictOf(f, "blocker")),
+    ]);
     expect(blocked.scopeChange.detected).toBe(false);
   });
 
@@ -123,5 +128,68 @@ describe("POST /rule-conflict-checks", () => {
           "Não foi possível validar a spec contra as regras agora. Tente de novo em instantes.",
       });
     }
+  });
+
+  it("subject feedback: devolve também o conflito com documento (como blocker) e a mudança de escopo (feature 012)", async () => {
+    const f = await healthyTenant(t);
+    const issue = await reviewed(t, f);
+    const documentId = "0190a000-0000-7000-8000-000000000001";
+    const documentVersionId = "0190a000-0000-7000-8000-000000000002";
+    t.workflowQueue.conflictResult = {
+      status: "ok",
+      conflicts: [conflictOf(f, "warning")],
+      documentConflicts: [
+        {
+          documentId,
+          documentVersionId,
+          title: "politica-lgpd.pdf",
+          version: 2,
+          explanation: "O documento proíbe enviar CPF a terceiros.",
+        },
+      ],
+      scopeChange: {
+        detected: true,
+        affectedAcceptanceCriteria: ["AC-2"],
+        explanation: "Remove o AC-2.",
+      },
+    };
+    const res = await call(t.baseUrl, "POST", "/rule-conflict-checks", {
+      token: f.dev,
+      body: {
+        issueKey: issue.externalKey,
+        repositoryId: f.repositoryId,
+        subject: "feedback",
+        text: "enviar o CPF a um serviço externo",
+      },
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const body = ruleConflictCheckSchema.parse(res.body);
+    // O documento conta como blocker: o veredito é `conflict`, mesmo com a regra sendo só de aviso.
+    expect(body.verdict).toBe("conflict");
+    expect(body.conflicts).toEqual([
+      apiConflict(conflictOf(f, "warning")),
+      {
+        source: "document",
+        ruleVersionId: null,
+        ruleTitle: null,
+        ruleVersion: null,
+        document: { documentId, documentVersionId, title: "politica-lgpd.pdf", version: 2 },
+        severity: "blocker",
+        explanation: "O documento proíbe enviar CPF a terceiros.",
+      },
+    ]);
+    expect(body.scopeChange).toEqual({
+      detected: true,
+      affectedAcceptanceCriteria: ["AC-2"],
+      explanation: "Remove o AC-2.",
+    });
+    // A checagem só confere: nada é registrado como feedback.
+    const listed = await call<{ data: unknown[] }>(
+      t.baseUrl,
+      "GET",
+      `/issues/${issue.externalKey}/feedback`,
+      { token: f.dev },
+    );
+    expect(listed.body.data).toEqual([]);
   });
 });

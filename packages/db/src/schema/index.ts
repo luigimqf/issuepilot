@@ -11,3 +11,4 @@ export * from "./ai.js";
 export * from "./knowledge.js";
 export * from "./issues.js";
 export * from "./specs.js";
+export * from "./feedback.js";

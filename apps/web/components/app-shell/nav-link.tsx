@@ -7,6 +7,7 @@ import {
   FolderGit2,
   GitCompareArrows,
   Home,
+  Inbox,
   Laptop,
   Plug,
   Scale,
@@ -27,10 +28,18 @@ const ICONS = {
   file: FileText,
   scale: Scale,
   book: BookOpen,
+  inbox: Inbox,
   laptop: Laptop,
 } as const;
 
-export function NavLink({ item }: { item: MenuItem }) {
+export function NavLink({
+  item,
+  badge,
+}: {
+  item: MenuItem;
+  /** Contagem no selo do item, com o complemento lido por leitores de tela; sem ela, não há selo. */
+  badge?: { count: number; label: string };
+}) {
   const pathname = usePathname();
   const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
   const Icon = ICONS[item.icon];
@@ -45,6 +54,17 @@ export function NavLink({ item }: { item: MenuItem }) {
     >
       <Icon className="size-4 shrink-0" aria-hidden />
       {item.label}
+      {badge && badge.count > 0 && (
+        <>
+          <span className="sr-only">{badge.label}</span>
+          <span
+            aria-hidden
+            className="ml-auto min-w-5 rounded-full border border-border bg-muted px-1.5 text-center text-[11px] font-semibold text-foreground"
+          >
+            {badge.count}
+          </span>
+        </>
+      )}
     </Link>
   );
 }

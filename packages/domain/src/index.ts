@@ -26,6 +26,7 @@ export * from "./rules/jobs.js";
 export * from "./rules/rule.js";
 export * from "./rules/scope.js";
 export * from "./secrets.js";
+export * from "./feedback/decision.js";
 export * from "./specs/approval.js";
 export * from "./specs/jobs.js";
 export * from "./specs/validation.js";

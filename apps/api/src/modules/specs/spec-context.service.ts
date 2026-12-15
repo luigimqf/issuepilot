@@ -8,16 +8,20 @@ import {
   SPEC_MESSAGES,
   type IssueContext,
   type IssueContextQuery,
+  type PendingFeedback,
 } from "@issue-pilot/contracts";
 import {
   companyProfilesRepo,
+  feedbacksRepo,
   issueTemplatesRepo,
+  overridesRepo,
   projectProfilesRepo,
   repositoriesRepo,
   repositoryProfilesRepo,
   rulesRepo,
   specsRepo,
   type DbClient,
+  type IssueRow,
   type RepositoryRow,
   type Tx,
 } from "@issue-pilot/db";
@@ -34,6 +38,7 @@ import type { WorkflowQueue } from "../../infra/queues.js";
 import { DB_CLIENT, WORKFLOW_QUEUE } from "../../infra/tokens.js";
 import { companyProfileOf } from "../company-profile/company-profile.service.js";
 import { ConfigHealthService } from "../config-health/config-health.service.js";
+import { pendingFeedbackApplications } from "../feedback/presenter.js";
 import { toTemplate } from "../issue-templates/issue-templates.service.js";
 import { toRepository } from "../projects/mappers.js";
 import { projectProfileOf } from "../projects/project-profile.service.js";
@@ -127,6 +132,8 @@ export class SpecContextService {
         currentSpec,
         // O que a próxima execução ainda precisa olhar: o que falta fazer e o que foi invalidado.
         pendingDelta: (currentSpec?.planTasks ?? []).filter((task) => task.status !== "done"),
+        // Feedbacks liberados e ainda sem versão (feature 012, ADR-0015): o `spec-writer` os aplica.
+        pendingFeedback: await pendingFeedbackOf(tx, issue),
       };
       return {
         ...redactDeep(context),
@@ -142,4 +149,37 @@ export class SpecContextService {
       };
     });
   }
+}
+
+/** `IssueContext.pendingFeedback`: do mais antigo para o mais novo, com as regras liberadas por override. */
+async function pendingFeedbackOf(tx: Tx, issue: IssueRow): Promise<PendingFeedback[]> {
+  const pending = await pendingFeedbackApplications(tx, issue);
+  if (pending.length === 0) return [];
+  const overrides = (
+    await overridesRepo.listByFeedbackIds(
+      tx,
+      pending.map((item) => item.feedback.id),
+    )
+  ).filter((row) => row.status === "approved" && row.ruleVersionId);
+  const targets = await feedbacksRepo.findConflictTargets(tx, {
+    ruleVersionIds: overrides.map((row) => row.ruleVersionId!),
+    documentVersionIds: [],
+  });
+  return pending.map(({ feedback, release }) => ({
+    id: feedback.id,
+    // `pending` só é verdadeiro em feedback do dev (plano ou implementação).
+    checkpoint: feedback.checkpoint,
+    body: feedback.body,
+    origin: release!,
+    warningJustification: feedback.warningJustification,
+    overriddenRules: overrides
+      .filter((row) => row.feedbackId === feedback.id)
+      .flatMap((row) => {
+        const rule = targets.rules.get(row.ruleVersionId!);
+        return rule
+          ? [{ ruleVersionId: row.ruleVersionId!, ruleTitle: rule.title, ruleVersion: rule.version }]
+          : [];
+      }),
+    createdAt: feedback.createdAt.toISOString(),
+  }));
 }

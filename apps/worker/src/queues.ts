@@ -3,6 +3,7 @@ import type {
   ClaudeMdRuleJudge,
   RuleConsistencyJudge,
   RuleSuggester,
+  FeedbackConflictJudge,
   SpecConflictJudge,
 } from "@issue-pilot/ai";
 import type { DbClient } from "@issue-pilot/db";
@@ -120,6 +121,8 @@ export interface WorkerDeps {
   cancelIssueComment: (job: IssueCommentJobData) => Promise<void>;
   /** Juiz de conflito da spec e do feedback com as regras (`@issue-pilot/ai`; feature 011). */
   specConflict: SpecConflictJudge;
+  /** Juiz do feedback: regras, trechos da base e critérios de aceite (`@issue-pilot/ai`; feature 012). */
+  feedbackConflict: FeedbackConflictJudge;
   /** Onde o veredito do conflito fica guardado (o Redis do worker; ADR-0014). */
   ruleConflictCache?: RuleConflictCache;
   /** `RULE_CONFLICT_CACHE_TTL_SECONDS` (padrão: 30 minutos). */
@@ -378,6 +381,8 @@ export function createQueues(deps: WorkerDeps): QueueDefinition[] {
           {
             db: deps.db,
             judge: deps.specConflict,
+            feedbackJudge: deps.feedbackConflict,
+            embedder: deps.embedder,
             cache: deps.ruleConflictCache,
             cacheTtlSeconds: deps.ruleConflictCacheTtlSeconds,
             onCacheError: (error) =>
@@ -391,6 +396,8 @@ export function createQueues(deps: WorkerDeps): QueueDefinition[] {
         log("info", "validação de conflito", {
           status: result.status,
           conflicts: result.status === "ok" ? result.conflicts.length : 0,
+          documentConflicts: result.status === "ok" ? (result.documentConflicts?.length ?? 0) : 0,
+          scopeChange: result.status === "ok" ? (result.scopeChange?.detected ?? false) : false,
         });
         return result;
       },

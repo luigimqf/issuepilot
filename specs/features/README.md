@@ -9,7 +9,8 @@ Fatias verticais em ordem de implementação. Todas as decisões foram fechadas 
 - **008:** implementada em 2026-12-08, com o roteiro manual (Claude Code, GitHub e Claude API reais) feito em 2026-12-09.
 - **009:** implementada em 2026-12-09 com o roteiro manual (Jira e GitHub reais) feito em 2026-12-10.
 - **010:** implementada em 2026-12-10, com o roteiro manual (Jira e Claude Code reais) feito no mesmo dia.
-- **011–015:** spec pronta para aprovação; `plan.md` e `tasks.md` são escritos (P4b/P4c) quando chegar a vez, já com o código real das anteriores.
+- **012:** implementada em 2026-12-14, com o roteiro manual (Claude Code, Claude API e Jira reais) feito no mesmo dia.
+- **013–015:** spec pronta para aprovação; `plan.md` e `tasks.md` são escritos (P4b/P4c) quando chegar a vez, já com o código real das anteriores.
 
 | # | Feature | Requisitos | Depende de | Entrega |
 |---|---|---|---|---|
@@ -24,7 +25,7 @@ Fatias verticais em ordem de implementação. Todas as decisões foram fechadas 
 | 009 | [Máquina de estados e sincronização](009-workflow-sync/spec.md) | RF-014 | 001, 002 | 12 estados, tabela `issues`, eventos, sync com Jira, webhooks, `transition_issue` e `add_issue_comment` |
 | 010 | [Entrada na pipeline, DoR e consulta](010-listagem-dor/spec.md) | RF-015, RF-016 | 004, 007, 009 | entrada pelo webhook e pelo `list` (worker, ADR-0013), DoR, `list_issues`/`get_issue`/`get_issue_status`, `list`/`show`/`status` |
 | 011 | [Spec e checkpoint 1](011-spec-checkpoint1/spec.md) | RF-017 | 005, 006, 008, 010 | contexto da spec e validação de conflito pelo worker (ADR-0014), `specs`/`spec_versions`/`plan_tasks`, `get_issue_context`/`check_rule_conflict`/`save_spec`/`approve_checkpoint`/`restore_spec`, `spec-writer`, `rule-guardian`, `spec` e `approve` (CP1) |
-| 012 | [Feedback, conflito e override](012-feedback-conflito/spec.md) | RF-018, RF-019, RF-020 | 011 | `feedback`, validação de conflito no servidor, override, mudança de escopo, Aprovações pendentes |
+| 012 | [Feedback, conflito e override](012-feedback-conflito/spec.md) | RF-018, RF-019, RF-020 | 011 | julgamento do feedback pelo worker (regras, base de conhecimento e critérios de aceite), `feedbacks`/`overrides`/`scope_changes`, `submit_feedback`/`request_override`, `save_spec` com `feedbackId` (ADR-0015), `feedback` (com `--justify`, `--request-override` e `--apply`), tela Aprovações pendentes |
 | 013 | [Implementação e quality gates](013-implementacao-gates/spec.md) | RF-021, RF-022 | 011, 012 | `dev`, agentes de gate, loop e escalada, CP2 |
 | 014 | [PR, checkpoint 3 e merge](014-pr-revisao/spec.md) | RF-023, RF-024 | 013 | PR draft, `pr`, CP3, webhooks de review/merge |
 | 015 | [Auditoria](015-console-auditoria/spec.md) | RF-025 | 001 (eventos de todas) | tela de auditoria com filtros |

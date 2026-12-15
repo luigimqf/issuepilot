@@ -56,6 +56,22 @@ export type {
   SpecVersionRow,
   SpecView,
 } from "./repositories/specs.js";
+export * as feedbacksRepo from "./repositories/feedbacks.js";
+export type {
+  ConflictTargets,
+  FeedbackConflictJson,
+  FeedbackInsert,
+  FeedbackRow,
+  ScopeVerdictJson,
+} from "./repositories/feedbacks.js";
+export * as overridesRepo from "./repositories/overrides.js";
+export type { OverrideInsert, OverrideRow, OverrideView } from "./repositories/overrides.js";
+export * as scopeChangesRepo from "./repositories/scope-changes.js";
+export type {
+  ScopeChangeInsert,
+  ScopeChangeRow,
+  ScopeChangeView,
+} from "./repositories/scope-changes.js";
 export * as issuesRepo from "./repositories/issues.js";
 export type {
   ApplyTransitionInput,

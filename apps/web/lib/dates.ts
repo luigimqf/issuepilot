@@ -11,3 +11,11 @@ const DATE = new Intl.DateTimeFormat("pt-BR", {
 
 export const formatDateTime = (iso: string) => DATE_TIME.format(new Date(iso));
 export const formatDate = (iso: string) => DATE.format(new Date(iso));
+
+const TIME = new Intl.DateTimeFormat("pt-BR", {
+  timeZone: "America/Sao_Paulo",
+  timeStyle: "short",
+});
+
+/** Só a hora ("10:32"), para frases como "em 14/12/2026 às 10:32". */
+export const formatTime = (iso: string) => TIME.format(new Date(iso));

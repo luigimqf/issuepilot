@@ -1,6 +1,10 @@
 import type { Me } from "@issue-pilot/contracts";
 import { LogOut } from "lucide-react";
 import type { ReactNode } from "react";
+import {
+  APPROVALS_PATH,
+  pendingApprovalsLabel,
+} from "@/app/(console)/aprovacoes-pendentes/approval-options";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { menuFor, primaryRoleLabel } from "@/lib/menu";
 import { NavLink } from "./nav-link";
@@ -15,7 +19,16 @@ function initials(name: string): string {
 }
 
 /** Layout do console: menu lateral filtrado pelas permissões do usuário (GET /me). */
-export function AppShell({ me, children }: { me: Me; children: ReactNode }) {
+export function AppShell({
+  me,
+  pendingApprovals = 0,
+  children,
+}: {
+  me: Me;
+  /** Overrides e mudanças de escopo aguardando a decisão de quem está logado (selo do menu). */
+  pendingApprovals?: number;
+  children: ReactNode;
+}) {
   const items = menuFor(me.permissions);
   const role = primaryRoleLabel((me.user.roleAssignments ?? []).map((a) => a.roleKey));
   return (
@@ -31,7 +44,15 @@ export function AppShell({ me, children }: { me: Me; children: ReactNode }) {
           className="flex min-w-0 flex-wrap gap-0.5 md:flex-col md:flex-nowrap"
         >
           {items.map((item) => (
-            <NavLink key={item.href} item={item} />
+            <NavLink
+              key={item.href}
+              item={item}
+              badge={
+                item.href === APPROVALS_PATH
+                  ? { count: pendingApprovals, label: pendingApprovalsLabel(pendingApprovals) }
+                  : undefined
+              }
+            />
           ))}
         </nav>
         <div className="ml-auto flex items-center gap-2 text-xs md:mt-auto md:ml-0 md:border-t md:border-border md:pt-2">

@@ -148,6 +148,7 @@ const queues = createQueues({
   issueSyncBackoffBaseMs,
   specGeneratingTimeoutMs,
   specConflict: ai.specConflict,
+  feedbackConflict: ai.feedbackConflict,
   // O veredito fica no Redis do worker, com o prefixo das filas (o e2e não mistura com o compose).
   ruleConflictCache: {
     get: (key) => verdictCacheRedis.get(`${prefix}:${key}`),

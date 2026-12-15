@@ -38,6 +38,7 @@ import {
   type AssignedIntakeJobData,
   type AssignedIntakeJobResult,
   type ClaudeMdRepositoryJobData,
+  type DocumentConflictFinding,
   type IssueCommentJobData,
   type IssueContextJobData,
   type IssueContextJobResult,
@@ -48,6 +49,7 @@ import {
   type RuleConflictJobData,
   type RuleConflictJobResult,
   type RuleConsistencyJobData,
+  type ScopeChangeJobFinding,
   type WebhookEventsJobData,
 } from "@issue-pilot/domain";
 import { Queue, QueueEvents, type JobsOptions, type QueueOptions } from "bullmq";
@@ -277,7 +279,55 @@ function parseRuleConflictResult(value: unknown): RuleConflictJobResult | null {
       explanation: conflict.explanation,
     });
   }
-  return { status: "ok", conflicts };
+  // Só com `subject: feedback` (feature 012): trechos da base contrariados e mudança de escopo.
+  let documentConflicts: DocumentConflictFinding[] | undefined;
+  if (value.documentConflicts !== undefined) {
+    if (!Array.isArray(value.documentConflicts)) return null;
+    documentConflicts = [];
+    for (const conflict of value.documentConflicts) {
+      if (
+        !isRecord(conflict) ||
+        typeof conflict.documentId !== "string" ||
+        typeof conflict.documentVersionId !== "string" ||
+        typeof conflict.title !== "string" ||
+        typeof conflict.version !== "number" ||
+        typeof conflict.explanation !== "string"
+      ) {
+        return null;
+      }
+      documentConflicts.push({
+        documentId: conflict.documentId,
+        documentVersionId: conflict.documentVersionId,
+        title: conflict.title,
+        version: conflict.version,
+        explanation: conflict.explanation,
+      });
+    }
+  }
+  let scopeChange: ScopeChangeJobFinding | undefined;
+  if (value.scopeChange !== undefined) {
+    const scope = value.scopeChange;
+    if (
+      !isRecord(scope) ||
+      typeof scope.detected !== "boolean" ||
+      !Array.isArray(scope.affectedAcceptanceCriteria) ||
+      !scope.affectedAcceptanceCriteria.every((code) => typeof code === "string") ||
+      !(scope.explanation === null || typeof scope.explanation === "string")
+    ) {
+      return null;
+    }
+    scopeChange = {
+      detected: scope.detected,
+      affectedAcceptanceCriteria: scope.affectedAcceptanceCriteria as string[],
+      explanation: scope.explanation,
+    };
+  }
+  return {
+    status: "ok",
+    conflicts,
+    ...(documentConflicts ? { documentConflicts } : {}),
+    ...(scopeChange ? { scopeChange } : {}),
+  };
 }
 
 const ISSUE_INTAKE_STATUSES = ["ok", "not_found", "tracker_unavailable"] as const;

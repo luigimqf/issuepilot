@@ -1,8 +1,8 @@
 # Feature 012 — Feedback, validação de conflito, override e mudança de escopo
 
 - **Requisitos do PRD:** RF-018, RF-019, RF-020
-- **Status:** pronta para aprovação (decisões fechadas em 2026-12-01)
-- **Aprovada por / em:** —
+- **Status:** concluída (roteiro manual feito em 2026-12-14)
+- **Aprovada por / em:** Luigi, 2026-12-14
 
 ## Objetivo
 
@@ -31,7 +31,7 @@ Funcionalidade: Feedback com validação de conflito
   Cenário: Feedback aceito no CP1
     Dado "PAG-42" em "spec_review" com a v1 (T-1, T-2, T-3)
     Quando rodo "/issue-pilot:feedback --id PAG-42 \"usar fila em vez de cron para o reprocessamento\""
-    Então um comentário com o texto e autor = eu é criado no Jira
+    Então um comentário com o texto e o meu nome no corpo é criado no Jira
     E a v2 é criada com T-3 "invalidated" e T-4 nova
     E a tarefa volta a "spec_review"
     E vejo "Feedback aceito. Spec v2 gerada: 1 tarefa nova, 1 invalidada."
@@ -67,9 +67,13 @@ Funcionalidade: Feedback com validação de conflito
   Cenário: Override aprovado
     Dado um pedido de override pendente
     Quando um Tech Lead aprova
-    Então o feedback é aplicado (nova versão de spec) com outcome "overridden"
+    Então o feedback fica com outcome "overridden"
     E a auditoria registra regra, versão, justificativa, quem pediu e quem aprovou
     E um comentário no Jira registra o override
+    E o /issue-pilot:status mostra "Override aprovado por {nome}. Rode /issue-pilot:feedback --id PAG-42 --apply para aplicar o feedback."
+    Quando rodo "/issue-pilot:feedback --id PAG-42 --apply"
+    Então a nova versão da spec é criada a partir do feedback
+    E vejo "Override aprovado por {nome}. O feedback foi aplicado na spec v2."
 
   Cenário: Override negado
     Quando um Tech Lead nega com a nota "use mascaramento"
@@ -96,7 +100,7 @@ Funcionalidade: Feedback com validação de conflito
   Cenário: PO aprova a mudança de escopo
     Dado uma mudança de escopo pendente em "PAG-42"
     Quando o PO a aprova em "Aprovações pendentes"
-    Então "PAG-42" volta a "ready" e o próximo "/issue-pilot:spec" gera a v3 aplicando o feedback
+    Então "PAG-42" volta a "ready" e o próximo "/issue-pilot:spec" gera a v2 aplicando o feedback
 
   Cenário: PO recusa a mudança de escopo
     Quando o PO a recusa com a nota "o e-mail é exigência legal"
@@ -128,7 +132,7 @@ Funcionalidade: Feedback com validação de conflito
 
 ## Interface
 
-- **Telas/mockups:** `design/telas/aprovacoes-pendentes.html` (a criar)
+- **Telas/mockups:** `design/telas/aprovacoes-pendentes.html` (aprovado por Luigi em 2026-12-14)
 - **Endpoints (do contrato):** `POST /rule-conflict-checks`, `GET|POST /issues/{issueKey}/feedback`, `POST /feedback/{feedbackId}/overrides`, `GET /overrides`, `POST /overrides/{overrideId}/decision`, `GET /scope-changes`, `POST /scope-changes/{scopeChangeId}/decision`, `POST /issues/{issueKey}/spec/versions`, `POST /issues/{issueKey}/comments`
 - **Entidades afetadas:** `Feedback`, `Override`, `ScopeChange`, `AiUsageRecord`, `SpecVersion`, `PlanTask`, `Issue`, `DomainEvent`
 
@@ -150,8 +154,51 @@ Funcionalidade: Feedback com validação de conflito
 | Console — abas | Overrides ({n}) · Mudanças de escopo ({n}) |
 | Console — botões override | Aprovar · Negar |
 | Console — botões escopo | Aprovar mudança · Manter escopo |
+| Console — subtítulo (mockup, aprovado) | Pedidos que esperam a sua decisão. Cada decisão fica registrada na auditoria. |
+| Console — apoio da aba Overrides (mockup, aprovado) | Feedbacks recusados por conflito que um dev pediu para seguir mesmo assim. Quem pediu não pode decidir o próprio pedido. |
+| Console — apoio da aba Mudanças de escopo (mockup, aprovado) | Feedbacks que alteram critérios de aceite. A tarefa fica parada até você decidir aqui ou ajustar a tarefa no Jira. |
+| Console — sem overrides (mockup, aprovado) | Nenhum override aguardando aprovação. / Os pedidos aparecem aqui quando um dev roda /issue-pilot:feedback --request-override. |
+| Console — sem mudanças (mockup, aprovado) | Nenhuma mudança de escopo aguardando decisão. / Elas aparecem aqui quando um feedback altera um critério de aceite da tarefa. |
+| Console — rótulos do item (mockup, aprovado) | Checkpoint {n} · Regra bloqueante · Documento · Feedback · Conflito · Justificativa · Critérios afetados: · O que muda · Pedido por {nome} em {data} às {hora}. · Recebida em {data} às {hora}. |
+| Console — diálogos (mockup, aprovado) | Aprovar override? · Negar override? · Aprovar mudança de escopo? · Manter o escopo? · Nota (opcional) · A nota aparece para o dev no /issue-pilot:status. · Cancelar |
+| Console — explicação: aprovar override (mockup, aprovado) | O feedback fica liberado, e o dev o aplica com /issue-pilot:feedback --apply. A decisão vira comentário na tarefa. |
+| Console — explicação: negar override (mockup, aprovado) | O feedback continua recusado. Se este feedback tiver outros pedidos pendentes, eles também são negados. A decisão vira comentário na tarefa. |
+| Console — explicação: aprovar mudança (mockup, aprovado) | A tarefa volta para a fila do dev, e a próxima spec aplica o feedback. |
+| Console — explicação: manter escopo (mockup, aprovado) | A tarefa volta para a fila do dev, e o feedback não é aplicado. |
+| Console — sucesso (mockup, aprovado) | Override aprovado. · Override negado. · Mudança de escopo aprovada. · Escopo mantido. |
+| Console — falha ao carregar (revisão de 2026-12-15, aprovado) | Não foi possível carregar as aprovações pendentes. Recarregue a página. |
 | Comentário Jira — override | Override pedido por {nome} para a regra "{regra}" (v{n}). Aguardando aprovação de um Tech Lead ou Admin. |
 | Comentário Jira — escopo | O feedback "{texto}" muda o escopo ({ACs}): {explicação}. PO, valide no Issue-Pilot ou ajuste a tarefa. |
+| Recusado por documento (P7) | Feedback recusado: conflita com o documento "{título} · versão {n}". {explicação} Você pode reformular ou pedir override. |
+| Override fora do checkpoint (409; P9) | A tarefa não está mais no checkpoint deste feedback. |
+| Override de feedback que perdeu a vez (409; revisão de 2026-12-15, aprovado) | Este feedback não pode mais ser aplicado: uma versão da spec foi salva depois dele. |
+| Feedback novo com outro pendente de aplicação (409; P10; revisão de 2026-12-15, aprovado) | Há um feedback liberado e ainda não aplicado em {key}. Rode /issue-pilot:feedback --id {key} --apply antes de enviar outro. |
+| Sem feedback a aplicar (`--apply`; plano, aprovado) | Não há feedback a aplicar em {key}. |
+| Override já pedido (409; plano, aprovado) | Este feedback já tem um pedido de override. |
+| Sem feedback recusado (`--request-override`; plano, aprovado) | Não há feedback recusado por conflito em {key} para pedir override. |
+| Tarefa sem spec (409; plano, aprovado) | A tarefa {key} ainda não tem spec. Rode /issue-pilot:spec --id {key}. |
+| Validação indisponível (503; execução, aprovado) | Não foi possível validar o feedback contra as regras agora. Tente de novo em instantes. |
+| Feedback sem conflito (409; execução, aprovado) | Só um feedback recusado por conflito aceita pedido de override. |
+| Feedback não aplicável (409 do `save_spec`; execução, aprovado) | Este feedback não pode ser aplicado: ele não está liberado, já virou versão ou a tarefa seguiu adiante. |
+| Checagem — sem conflito (`check_rule_conflict` com feedback; execução, aprovado) | Nenhum conflito com as regras, a base de conhecimento e os critérios de aceite. |
+| Checagem — regra de aviso (`check_rule_conflict` com feedback; execução, aprovado) | Este texto conflita com a regra de aviso "{regra}" (v{versão}): {explicação} |
+| Checagem — mudança de escopo (`check_rule_conflict` com feedback; execução, aprovado) | Este texto muda o escopo ({ACs}): {explicação} |
+| Pedido já decidido (409; plano, aprovado) | Este pedido já foi decidido. |
+| Mudança já decidida (409; plano, aprovado) | Esta mudança de escopo já foi decidida. |
+| Status — override pendente | Pedido de override aguardando aprovação de um Tech Lead ou Admin. |
+| Status — override aprovado | Override aprovado por {nome}. Rode /issue-pilot:feedback --id {key} --apply para aplicar o feedback. |
+| Status — feedback aceito sem versão (revisão de 2026-12-15, aprovado) | Feedback aceito e ainda não aplicado. Rode /issue-pilot:feedback --id {key} --apply para aplicar o feedback. |
+| Status — nota de quem aprovou (linha seguinte, quando houver; revisão de 2026-12-15, aprovado) | Nota de {nome}: {nota} |
+| Status — escopo pendente | Mudança de escopo aguardando a validação do PO. |
+| Status — escopo aprovado | Mudança de escopo aprovada por {nome}. Rode /issue-pilot:spec --id {key} para aplicar o feedback. |
+| Status — escopo recusado | Mudança de escopo recusada por {nome}: {nota} |
+| Comentário Jira — feedback (P2) | Feedback de {nome} (checkpoint {n}): {texto} |
+| Comentário Jira — justificativa (linha seguinte, quando houver) | Justificativa: {motivo} |
+| Comentário Jira — override por documento | Override pedido por {nome} para o documento "{título} · versão {n}". Aguardando aprovação de um Tech Lead ou Admin. |
+| Comentário Jira — override aprovado | Override aprovado por {nome} para a regra "{regra}" (v{n}). Justificativa: {justificativa} |
+| Comentário Jira — override negado | Override negado por {nome} para a regra "{regra}" (v{n}). |
+| `get_issue` — histórico | Feedback: {n} no histórico. |
+| `get_issue` — linha do feedback (uma por feedback) | {data} [{resultado}] {texto} |
 
 ## Decisões registradas
 
@@ -166,9 +213,49 @@ Funcionalidade: Feedback com validação de conflito
 - Deixado pronto pela 009 (2026-12-09): a tabela `issues` existe (migração `0014_issues`, `issuesRepo` em `@issue-pilot/db`). Quem transiciona chama `decideTransition` (`packages/domain/src/workflow/state-machine.ts`) e grava com `issuesRepo.applyTransition` na mesma transação (estado + `issue.transitioned`; devolve `null` se outra transição venceu); depois do commit, `WorkflowQueue.enqueueSync` (token `WORKFLOW_QUEUE`) pede a sincronização com o Jira. `WorkflowService` (módulo `workflow` da API) é exportado. `add_issue_comment` e `POST /issues/{issueKey}/comments` funcionam: o comentário é publicado pelo worker com o token da integração (no Jira, o autor é a conta que conectou a integração, não o dev; o cenário "autor = eu" precisa decidir como mostrar o autor). Não há tabela de comentários: o texto vive no job, e uma nova tentativa depois de resposta perdida do Jira pode duplicar o comentário. As transições `spec_review → needs_info` e `impl_review → needs_info` são do ator `system` (não passam pela rota genérica). `needs_info → ready` também só tem o ator `system` na máquina de estados: o caminho do glossário por PO ou Tech Lead (mudança de escopo decidida no console, conforme `scopeChangeApprover`) entra aqui, com o ator novo em `TRANSITIONS` e a conferência do papel no service.
 - Deixado pronto pela 010 (2026-12-10): as tarefas entram na pipeline pelo worker (`apps/worker/src/workflow/issue-intake.ts`, ADR-0013), em `ready` ou `needs_info`, com `issues.dor_result` e `dor_missing_fields`; a decisão é `planIntake` (`packages/domain/src/workflow/intake.ts`). `GET /issues`, `GET /issues/{issueKey}`, `GET /issues/{issueKey}/status` e `POST /issues/{issueKey}/dor-validation` existem (`IssueQueryService`, módulo `workflow`), com as ferramentas `list_issues`, `get_issue` e `get_issue_status` (`apps/mcp-server/src/tools/issues.ts`) e os comandos `list`, `show` e `status`. A leitura não exige permissão: é limitada aos projetos em que o usuário tem papel. O próximo passo por estado é `issueNextStep` e a linha do status é `issueStatusLine`, em `packages/contracts/src/issues.ts`; **a preencher aqui:** `IssueDetail.feedback` (hoje sempre `[]`) e a linha "Feedback: nenhum." do `get_issue`. **Mudança de escopo × DoR:** a entrada só leva a tarefa de `needs_info` a `ready` quando a DoR passa e (a) o `dor_result` gravado não era `passed`, ou (b) o gatilho foi uma edição no Jira (webhook). Uma tarefa que esta feature manda a `needs_info` com a DoR já passando não volta a `ready` por um `/issue-pilot:list`; volta quando o PO edita a tarefa no Jira. Nesse caso a entrada grava `issue.transitioned` (`needs_info → ready`, ator `system`, `trigger: dor`) e `issue.dor_validated`: é o ponto para marcar a mudança de escopo como `resolved_in_tracker` (hoje a entrada não conhece `scope_changes`; a 012 acrescenta isso em `issue-intake.ts`, na mesma transação). O próximo passo de `needs_info` sem lista de campos é "Aguarde o PO completar a tarefa no Jira."; a nota da decisão recusada no `/issue-pilot:status` entra por `IssueStatus.notices`.
 - Deixado pronto pela 011 (2026-12-11): `POST /rule-conflict-checks` e a ferramenta `check_rule_conflict` existem (a nota da 007 acima ficou superada). O julgamento roda no worker (ADR-0014): a API enfileira `rule_conflict.check` na fila `conflicts` e espera (`WorkflowQueue.runRuleConflictCheck`; sem resposta → 503); o motor é `checkRuleConflict` de `@issue-pilot/rules`, com o juiz `SpecConflictJudge` de `@issue-pilot/ai` (prompt `spec-conflict/prompt.v1.ts`, que já aceita `subject: feedback`), o consumo em `ai_usage_records` (`rule_conflict_check`, com a tarefa) e o cache do veredito por 30 minutos. **O que falta e entra aqui:** os trechos da base de conhecimento e os critérios de aceite no julgamento, a detecção de mudança de escopo (`scopeChange.detected` sai sempre `false`), e a citação de documento na recusa (`RuleConflict` só tem regra). `POST /issues/{issueKey}/spec/versions` (`SpecsService.save`) grava a versão e faz `spec_generating → spec_review`; já aceita `feedbackId`, gravado em `spec_versions.created_from_feedback_id` (**sem FK**: a 012 cria `feedbacks` e a FK). O plano é um delta (`add`, `invalidate`, `keep`), conferido por `validateSpecVersion` do domínio; `plan_tasks.code` nunca é reaproveitado. `specs.approved_version` só muda em `POST /issues/{issueKey}/approvals` (hoje só `checkpoint: plan`; o schema Zod `approvalInputSchema` precisa aceitar os outros na 013 e na 014). O agente `rule-guardian` (`plugin/agents/rule-guardian.md`) só chama `check_rule_conflict` e explica o veredito. A rota genérica de transições recusa `spec_generating → spec_review` e `spec_review → spec_approved` (403). O texto do 422 de spec é `SPEC_MESSAGES.ruleConflict`; o de feedback é desta feature.
+- 2026-12-14 (Luigi, ao preparar o plano) — P1 a P9 respondidas com as recomendações do agente:
+  - P1: o mockup `design/telas/aprovacoes-pendentes.html` é a primeira tarefa do frontend, com parada para aprovação; textos fora da tabela entram com selo "proposto".
+  - P2: o comentário do Jira sai com a conta da integração (009); o corpo começa com "Feedback de {nome do dev} (checkpoint {n}):" e o autor fica em `feedbacks.author_user_id`. O cenário "autor = eu" confere o nome no corpo.
+  - P3: a versão nova é sempre escrita pelo `spec-writer` na máquina do dev (ADR-0002) e salva por `save_spec`. Aprovar o override grava `overridden`, o evento e o comentário, e a tarefa fica onde está; o `/issue-pilot:status` avisa o dev, que aplica com `/issue-pilot:feedback --id <id> --apply` (flag nova). O contexto ganha `IssueContext.pendingFeedback`. "Override aprovado por {nome}. O feedback foi aplicado na spec v{n}." sai depois do `save_spec`.
+  - P4: no CP2, `POST /feedback` grava `accepted` e o comentário sem transicionar; o `save_spec` com o `feedbackId` de um feedback do CP2 aceita `impl_review`, grava a versão e faz `impl_review → implementing` na mesma transação (a transição sai da rota genérica). `specs.approved_version` não muda. No CP1, `POST /feedback` faz `spec_review → spec_generating` e o `save_spec` volta a `spec_review`.
+  - P5: com o `feedbackId` de um feedback `overridden`, o `save_spec` desconsidera os conflitos com as versões de regra que têm override aprovado para aquele feedback (versão exata) e registra `overriddenRuleVersionIds` em `spec.version_created`.
+  - P6: `--request-override` cria um pedido por regra (ou documento) bloqueante do último feedback recusado, com a mesma justificativa; o feedback só fica `overridden` com todos aprovados; um negado mantém a recusa e fecha os outros pedidos pendentes do mesmo feedback como negados.
+  - P7: `RuleConflict` ganha `source` (`rule` ou `document`) e a citação do documento; conflito com documento recusa como blocker e aceita override (`overrides.document_version_id`; exatamente um entre regra e documento). O veredito da spec no `save_spec` continua só contra regras (limite conhecido). O glossário passa a dizer que um trecho da base também pode barrar um feedback.
+  - P8: a decisão da mudança de escopo no console é sempre gravada, mas a tarefa só vai a `ready` se `dor_result = passed`; senão fica em `needs_info` até a entrada (010) ver a DoR passar.
+  - P9: aprovar um override com a tarefa fora do estado do checkpoint do feedback responde 409; negar continua possível.
+- 2026-12-14 (Luigi) — plano aprovado, com as decisões de margem de plan › Riscos e decisões e os textos de apoio (acrescentados à tabela "Textos da interface"). Sem nota na decisão, os textos "Override negado por {nome}" e "Mudança de escopo recusada por {nome}" terminam no nome.
+- O que mudou na execução (2026-12-14):
+  - **Contrato:** além dos 17 itens do plano, entraram os schemas `ConflictDocument` (documento citado num conflito ou num pedido de override) e `PendingFeedback` (item de `IssueContext.pendingFeedback`).
+  - **Julgamento:** o feedback tem motor e juiz próprios (`checkFeedbackConflict` em `packages/rules`, prompt `feedback-conflict/prompt.v1.ts`); o da spec não mudou. A busca na base é injetada pelo worker. Entram os 8 trechos mais próximos, cada um cortado em 4 000 caracteres. Fornecedor de embeddings fora → 503.
+  - **Feedback que perde a vez:** um feedback liberado deixa de estar pendente de aplicação quando a tarefa sai do checkpoint dele ou quando uma versão da spec é salva depois dele sem aplicá-lo.
+  - **Autor e pedido:** o feedback é sempre do dev (ator `user`), mesmo com o header de agente. Só o autor pede override do próprio feedback (para os outros, 404), e quem pediu não aprova nem nega.
+  - **Comentários:** entram na fila dentro da transação que grava (feedback, pedido ou decisão); se a fila recusa, 503 e nada é gravado. A decisão da mudança de escopo não comenta no Jira.
+  - **Avisos do status:** saem do feedback mais recente da tarefa. A nota de um override negado aparece enquanto a tarefa está no checkpoint; a de uma mudança recusada, enquanto ela está em `ready` ou `needs_info`.
+  - **CLI:** o `submit_feedback` aceito devolve uma instrução ao agente com o `feedbackId`; o texto para o dev ("Feedback aceito. Spec v{n} gerada…" ou "Override aprovado por {nome}…") sai do `save_spec`.
+  - **Console:** o item do menu aparece para quem tem `overrides.approve` ou `scope_changes.approve` em algum projeto, com o selo da contagem; cada aba só existe para quem tem a permissão dela. No sucesso o diálogo fecha e o aviso sai pelo toast; o erro aparece dentro do diálogo.
+  - **Banco:** a FK `spec_versions_feedback_fk` foi criada normal (não havia linha antiga a poupar); o enum `checkpoint` nasce na `0019_feedback`.
+  - **Limites conhecidos:**
+    - entre a decisão no console e o comando do dev, a spec ainda não reflete o feedback (o aviso no status cobre o intervalo);
+    - o veredito da spec no `save_spec` continua só contra regras: um conflito com documento liberado por override não é conferido de novo ali;
+    - o consumo do embedding da consulta é gravado sem a tarefa (`issue_id` nulo);
+    - a mudança de escopo não guarda quem enviou o feedback no contrato (`ScopeChange` não tem o autor): a tela mostra só a data;
+    - a tarefa em `needs_info` sem resultado de DoR gravado (anterior à 010) não volta a `ready` pela decisão no console, só pela edição no Jira;
+    - o `spec-writer`, o `rule-guardian` e o comando `feedback.md` são arquivos de instrução: os testes conferem a estrutura deles e as ferramentas, não o texto que o modelo escreve. O comportamento real fica para o roteiro manual.
+
+- Revisão independente (2026-12-15) — ressalvas corrigidas. Os quatro textos da revisão foram aprovados pelo Luigi em 2026-12-15.
+  - **Cenário "PO aprova a mudança de escopo":** a versão que aplica o feedback é a v2 (a mudança parte da v1; o texto dizia "v3").
+  - **Override de feedback que perdeu a vez:** pedir ou aprovar override de um feedback com uma versão da spec salva depois dele responde 409 (antes o override era aprovado e comentado no Jira, e o `--apply` não achava nada a aplicar). Negar continua possível.
+  - **Avisos do status:** o feedback aceito que ainda não virou versão (agente interrompido) ganha aviso com o `--apply`; a nota de quem aprovou um override ou uma mudança de escopo aparece numa linha depois do aviso, enquanto o feedback espera a aplicação (o diálogo já dizia "A nota aparece para o dev no /issue-pilot:status.").
+  - **Comentários:** o job que entra na fila dentro da transação leva `awaitsRequestEvent`; o worker só publica depois de achar o `issue.comment_requested`, tenta de novo enquanto não acha e, na última tentativa, desiste sem publicar (a API caiu antes do commit).
+  - **Banco:** a reversão da `0019_feedback` limpa `spec_versions.created_from_feedback_id`, para a migração poder ser reaplicada.
+  - **Mudança de escopo duplicada:** a violação de `scope_changes_pending_issue_key` vira 409 (não deveria acontecer: a tarefa com mudança pendente está em `needs_info`).
+- 2026-12-15 (Luigi) — P10 respondida com a recomendação do agente: enquanto a tarefa tiver um feedback pendente de aplicação, o envio de um feedback novo responde 409, antes do julgamento (nenhuma chamada de IA, nada gravado, nenhum comentário). O dev aplica o pendente com o `--apply` e envia o outro depois. Assim dois feedbacks enviados em sequência não ficam liberados ao mesmo tempo, e nenhum perde a vez sem aviso. O texto do 409 foi aprovado pelo Luigi em 2026-12-15.
+  - **Limite conhecido:** um override pedido antes e aprovado depois de outro feedback ser aceito no checkpoint 2 ainda deixa dois feedbacks liberados; salvar a versão de um faz o outro perder a vez.
 
 ## Perguntas em aberto
 
 <!-- O agente NÃO deve implementar nada que dependa de um item desta lista. -->
 
 Nenhuma.
+
+(P1 a P9, levantadas em 2026-12-14, e P10, de 2026-12-15, estão em "Decisões registradas".)

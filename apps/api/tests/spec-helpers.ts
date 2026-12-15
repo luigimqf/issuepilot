@@ -105,6 +105,10 @@ export async function healthyTenant(t: TestApp): Promise<SpecFixture> {
       admin: { roles: [{ roleKey: "tenant_admin" }] },
       dev: { roles: [{ roleKey: "developer" }] },
       devCrm: { roles: [{ roleKey: "developer", project: "CRM" }] },
+      // Feature 012: quem pede e quem decide overrides e mudanças de escopo.
+      dev2: { roles: [{ roleKey: "developer" }] },
+      lead: { roles: [{ roleKey: "tech_lead" }] },
+      leadCrm: { roles: [{ roleKey: "tech_lead", project: "CRM" }] },
       po: { roles: [{ roleKey: "po" }] },
       auditor: { roles: [{ roleKey: "auditor" }] },
     },
@@ -216,6 +220,13 @@ export const conflictOf = (f: SpecFixture, severity: RuleConflict["severity"] = 
   ruleVersion: 1,
   severity,
   explanation: "A spec prevê registrar o CPF nos logs.",
+});
+
+/** O achado do worker como a API o devolve (feature 012: `source` e `document` em todo conflito). */
+export const apiConflict = (finding: ReturnType<typeof conflictOf>): RuleConflict => ({
+  source: "rule",
+  document: null,
+  ...finding,
 });
 
 /** Tarefa em `spec_generating` (vinda de `ready`), pronta para o `save_spec`. */

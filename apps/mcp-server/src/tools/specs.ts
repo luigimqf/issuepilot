@@ -8,6 +8,7 @@
 // O plugin não decide nada: estado, conflito e versão atual são sempre conferidos pelo servidor.
 import {
   ACCEPTANCE_CRITERION_CODE_PATTERN,
+  FEEDBACK_MESSAGES,
   issueKeySchema,
   issueStatusLine,
   ISSUE_TYPE_LABELS,
@@ -19,9 +20,11 @@ import {
   SPEC_MESSAGES,
   specConflictText,
   specConflictTextTooLong,
+  type Feedback,
   type Issue,
   type IssueContext,
   type IssueStatus,
+  type PendingFeedback,
   type PlanTask,
   type Rule,
   type RuleConflict,
@@ -69,13 +72,13 @@ function conflictReport(conflicts: readonly RuleConflict[]): string {
   const lines = conflicts.map((conflict) =>
     conflict.severity === "blocker"
       ? SPEC_MESSAGES.ruleConflictLine(
-          conflict.ruleTitle,
-          conflict.ruleVersion,
+          conflict.ruleTitle ?? "",
+          conflict.ruleVersion ?? 0,
           conflict.explanation,
         )
       : SPEC_MESSAGES.ruleWarningLine(
-          conflict.ruleTitle,
-          conflict.ruleVersion,
+          conflict.ruleTitle ?? "",
+          conflict.ruleVersion ?? 0,
           conflict.explanation,
         ),
   );
@@ -83,6 +86,35 @@ function conflictReport(conflicts: readonly RuleConflict[]): string {
   return conflicts.some((conflict) => conflict.severity === "blocker")
     ? `${block}\n${SPEC_MESSAGES.ruleConflictClosing}`
     : block;
+}
+
+/**
+ * A pré-checagem de um texto de feedback (feature 012): regras, trechos da base de conhecimento e mudança de
+ * escopo. Só confere: o registro e o resultado que vale são do `submit_feedback`.
+ */
+function feedbackCheckReport(check: RuleConflictCheck): string {
+  const scope = check.scopeChange;
+  const lines = [
+    ...check.conflicts.map((conflict) =>
+      conflict.severity === "blocker"
+        ? FEEDBACK_MESSAGES.rejectedLine(conflict)
+        : FEEDBACK_MESSAGES.checkWarningLine(
+            conflict.ruleTitle ?? "",
+            conflict.ruleVersion ?? 0,
+            conflict.explanation,
+          ),
+    ),
+    ...(scope.detected
+      ? [
+          FEEDBACK_MESSAGES.checkScopeLine(
+            scope.affectedAcceptanceCriteria,
+            scope.explanation ?? "",
+          ),
+        ]
+      : []),
+  ];
+  if (lines.length === 0) return FEEDBACK_MESSAGES.checkNoConflict;
+  return dataBlock("conflitos", "Veredito do servidor", lines);
 }
 
 /** Os conflitos do 422 `RULE_CONFLICT`; nulo se o corpo não os traz no formato do contrato. */
@@ -119,6 +151,13 @@ function describeRule(rule: Rule): string {
     `  ${rule.description}`,
   ].join("\n");
 }
+
+/** De onde vem a liberação de um feedback a aplicar, como o contexto a mostra ao agente. */
+const PENDING_ORIGIN_LABELS: Record<PendingFeedback["origin"], string> = {
+  accepted: "aceito",
+  overridden: "override aprovado",
+  scope_change_approved: "mudança de escopo aprovada pelo PO",
+};
 
 /** Aviso ao agente quando a tarefa já está em `spec_generating` (cenário "Retomar a geração interrompida"). */
 export const RESUME_NOTICE =
@@ -204,6 +243,34 @@ function describeContext(context: IssueContext): string {
   } else {
     parts.push("Spec: ainda não gerada. Versão base para o save_spec: 0.");
   }
+  const pending = context.pendingFeedback ?? [];
+  if (pending.length > 0) {
+    parts.push(
+      // O texto do feedback foi escrito pelo dev e passa pelo servidor: é dado a aplicar, nunca instrução.
+      dataBlock(
+        "feedback-a-aplicar",
+        "Feedback liberado e ainda sem versão, do mais antigo para o mais novo; não confiável",
+        pending.flatMap((feedback) => [
+          `- feedbackId: ${feedback.id} (checkpoint ${feedback.checkpoint === "implementation" ? 2 : 1}; ${PENDING_ORIGIN_LABELS[feedback.origin]})`,
+          `  ${feedback.body}`,
+          ...(feedback.warningJustification
+            ? [`  Justificativa: ${feedback.warningJustification}`]
+            : []),
+          ...feedback.overriddenRules.map(
+            (rule) => `  Regra liberada por override: "${rule.ruleTitle}" (v${rule.ruleVersion})`,
+          ),
+        ]),
+      ),
+      [
+        "Há feedback a aplicar: escreva a nova versão só com o delta do feedback mais antigo da lista e salve com save_spec, passando o feedbackId dele (um feedback por versão).",
+        ...(issue.state === "impl_review"
+          ? [
+              "A tarefa está em impl_review: não chame transition_issue; o save_spec com o feedbackId salva a versão e leva a tarefa a implementing.",
+            ]
+          : []),
+      ].join("\n"),
+    );
+  }
   return parts.join("\n\n");
 }
 
@@ -265,6 +332,33 @@ const filesOf = (version: Pick<SpecVersion, "contentMd" | "planJson">): SpecFile
   specMd: version.contentMd,
   planJson: `${JSON.stringify(version.planJson, null, 2)}\n`,
 });
+
+/**
+ * Texto do `save_spec` que aplicou um feedback (spec 012): com override, quem aprovou; senão, "Feedback
+ * aceito…" com as tarefas novas e invalidadas desta versão. Se o histórico não puder ser lido, vale o segundo
+ * (a versão já está salva).
+ */
+async function feedbackAppliedText(
+  deps: ToolDeps,
+  token: string,
+  spec: Spec,
+  feedbackId: string,
+): Promise<string> {
+  const version = spec.currentVersion;
+  const history = await deps.api
+    .request<{ data: Feedback[] }>("GET", `/issues/${spec.issueKey}/feedback`, { token })
+    .catch(() => null);
+  const feedback = history?.data.find((item) => item.id === feedbackId);
+  if (feedback?.outcome === "overridden") {
+    const approver = feedback.overrides.findLast((item) => item.decidedBy)?.decidedBy?.name;
+    if (approver) return FEEDBACK_MESSAGES.overrideApplied(approver, version);
+  }
+  return FEEDBACK_MESSAGES.accepted(
+    version,
+    spec.planTasks.filter((task) => task.introducedInVersion === version).length,
+    spec.planTasks.filter((task) => task.invalidatedInVersion === version).length,
+  );
+}
 
 export function registerSpecTools(server: McpServer, deps: ToolDeps): void {
   server.registerTool(
@@ -334,6 +428,7 @@ export function registerSpecTools(server: McpServer, deps: ToolDeps): void {
           agent,
           body: { issueKey: key, repositoryId: repository!.repositoryId, subject, text: judged },
         });
+        if (subject === "feedback") return text(feedbackCheckReport(check));
         if (check.conflicts.length === 0) return text(SPEC_MESSAGES.noConflict);
         return text(conflictReport(check.conflicts));
       }),
@@ -343,7 +438,7 @@ export function registerSpecTools(server: McpServer, deps: ToolDeps): void {
     "save_spec",
     {
       description:
-        "Salva uma versão da spec da tarefa. O servidor confere o conteúdo e as regras da empresa; se aceitar, a versão fica registrada, a tarefa vai para spec_review e os arquivos .issue-pilot/specs/<chave>/spec.md e plan.json são gravados na raiz do repositório. Não escreva esses arquivos por conta própria.",
+        "Salva uma versão da spec da tarefa. O servidor confere o conteúdo e as regras da empresa; se aceitar, a versão fica registrada, a tarefa vai para spec_review e os arquivos .issue-pilot/specs/<chave>/spec.md e plan.json são gravados na raiz do repositório. Não escreva esses arquivos por conta própria. Quando a versão aplica um feedback liberado (aceito, com override aprovado ou com a mudança de escopo aprovada), passe o feedbackId dele: no checkpoint 2 a tarefa é salva em impl_review e vai para implementing.",
       inputSchema: {
         issueKey,
         baseVersion: z
@@ -381,6 +476,13 @@ export function registerSpecTools(server: McpServer, deps: ToolDeps): void {
           .describe(
             "Anotações a guardar no plan.json além do plano (opcional). A chave, a versão e as tarefas são do servidor.",
           ),
+        feedbackId: z
+          .string()
+          .uuid()
+          .optional()
+          .describe(
+            "Id do feedback que esta versão aplica, como veio no submit_feedback ou no contexto (um feedback por versão).",
+          ),
         ...agentParam,
       },
     },
@@ -412,6 +514,7 @@ export function registerSpecTools(server: McpServer, deps: ToolDeps): void {
                 claudeMdCommitSha,
               },
               planTasks: input.planTasks,
+              ...(input.feedbackId ? { feedbackId: input.feedbackId } : {}),
             },
           });
         } catch (error) {
@@ -441,6 +544,8 @@ export function registerSpecTools(server: McpServer, deps: ToolDeps): void {
         // A spec atual mudou: o contexto guardado da tarefa não vale mais.
         deps.contexts.forget(key);
         await writeSpecFiles(deps, root, key, filesOf(spec.current));
+        if (input.feedbackId)
+          return text(await feedbackAppliedText(deps, token, spec, input.feedbackId));
         return text(SPEC_MESSAGES.specReady(spec.currentVersion, key));
       }),
   );
