@@ -9,6 +9,7 @@ Fatias verticais em ordem de implementação. Todas as decisões foram fechadas 
 - **008:** implementada em 2026-12-08, com o roteiro manual (Claude Code, GitHub e Claude API reais) feito em 2026-12-09.
 - **009:** implementada em 2026-12-09 com o roteiro manual (Jira e GitHub reais) feito em 2026-12-10.
 - **010:** implementada em 2026-12-10, com o roteiro manual (Jira e Claude Code reais) feito no mesmo dia.
+- **016:** spec aprovada em 2026-12-14 (nasceu do roteiro manual da 012); entra antes da 013.
 - **012:** implementada em 2026-12-14, com o roteiro manual (Claude Code, Claude API e Jira reais) feito no mesmo dia.
 - **013–015:** spec pronta para aprovação; `plan.md` e `tasks.md` são escritos (P4b/P4c) quando chegar a vez, já com o código real das anteriores.
 
@@ -29,6 +30,7 @@ Fatias verticais em ordem de implementação. Todas as decisões foram fechadas 
 | 013 | [Implementação e quality gates](013-implementacao-gates/spec.md) | RF-021, RF-022 | 011, 012 | `dev`, agentes de gate, loop e escalada, CP2 |
 | 014 | [PR, checkpoint 3 e merge](014-pr-revisao/spec.md) | RF-023, RF-024 | 013 | PR draft, `pr`, CP3, webhooks de review/merge |
 | 015 | [Auditoria](015-console-auditoria/spec.md) | RF-025 | 001 (eventos de todas) | tela de auditoria com filtros |
+| 016 | [Contas vinculadas e primeiros passos](016-conta-jira-primeiros-passos/spec.md) | RF-029, RF-030 | 001, 002, 007, 008, 010 | tela Minha conta, vínculo da conta do Jira pelo próprio usuário (login na Atlassian), fim do campo do Admin, primeiros passos por permissão no Início. **Ordem:** depois da 012 e antes da 013 |
 
 **Fora do MVP:** RF-027 (analytics), RF-028 (`code-quality`).
 
