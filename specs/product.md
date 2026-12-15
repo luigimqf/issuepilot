@@ -226,7 +226,7 @@ Cenário: Remover o último Tenant Admin
 - Atribuições com `project_id` valem só para aquele projeto.
 - Toda mudança de papel gera evento de auditoria.
 - Convites expiram em 7 dias. Desativar um usuário revoga seus tokens de CLI.
-- O vínculo com a conta do Jira é feito por e-mail; quando o Jira oculta o e-mail, o Tenant Admin informa a conta Jira na tela de Usuários.
+- Contas externas de um usuário (hoje, a do Jira) são vinculadas pelo próprio usuário em Minha conta (RF-029). O Tenant Admin não informa dado de conta de outro usuário. Quando o Jira expõe o e-mail, o sistema vincula sozinho.
 
 **Fora de escopo deste requisito**
 - Papéis customizados; papel Gestão.
@@ -938,6 +938,65 @@ Cenário: Platform Admin não vê dados de negócio
 
 **Regras de negócio**
 - No MVP não há console de plataforma: o Platform Admin usa um script de operação que chama `POST /platform/tenants`.
+
+---
+
+### RF-029 — Vincular as próprias contas externas
+
+- **Prioridade:** MVP
+- **Persona:** P1, P2, P3, P4, P5
+- **História:** Como usuário, quero vincular eu mesmo a minha conta do Jira, para minhas tarefas aparecerem sem depender de um Admin.
+
+**Critérios de aceite**
+
+```gherkin
+Cenário: Vincular a conta do Jira
+  Dado que não tenho conta do Jira vinculada
+  Quando abro "Minha conta", clico em "Vincular conta do Jira" e autorizo na Atlassian
+  Então vejo "Conta do Jira vinculada."
+  E as tarefas atribuídas a essa conta aparecem no /issue-pilot:list
+
+Cenário: Conta de outro site
+  Dado que autorizei com uma conta que não existe no Jira conectado ao tenant
+  Então o vínculo é recusado e nada é gravado
+
+Cenário: Admin não informa conta de ninguém
+  Dado que sou Tenant Admin
+  Então vejo se cada usuário tem a conta vinculada, sem poder editá-la
+```
+
+**Regras de negócio**
+- Todo vínculo de conta externa é feito pelo próprio usuário, pelo login no fornecedor. O token do usuário não é guardado.
+- Uma conta externa pertence a no máximo um usuário do tenant. Desativar o usuário solta os vínculos dele.
+
+---
+
+### RF-030 — Primeiros passos por papel
+
+- **Prioridade:** MVP
+- **Persona:** P2, P3, P4
+- **História:** Como usuário no primeiro acesso, quero ver o que preciso fazer, conforme o que posso fazer no Issue-Pilot.
+
+**Critérios de aceite**
+
+```gherkin
+Cenário: Developer no primeiro acesso
+  Dado que sou Developer e acabei de aceitar o convite
+  Quando entro no console
+  Então vejo "Primeiros passos" com: vincular a conta do Jira, instalar o plugin e fazer login no CLI, conferir o repositório
+
+Cenário: Passo feito fica marcado
+  Dado que vinculei a conta do Jira
+  Quando volto ao Início
+  Então o passo aparece como feito
+
+Cenário: Dispensar
+  Quando clico em "Dispensar"
+  Então a lista não aparece mais para mim
+```
+
+**Regras de negócio**
+- Os passos saem das permissões efetivas do usuário. O Tenant Admin vê o Onboarding guiado (RF-013) enquanto ele não termina.
 
 ---
 
