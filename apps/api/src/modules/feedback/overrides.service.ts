@@ -16,8 +16,10 @@ import {
   feedbacksRepo,
   identityRepo,
   issuesRepo,
+  isUniqueViolation,
   overridesRepo,
   scopeChangesRepo,
+  specsRepo,
   type ConflictTargets,
   type DbClient,
   type FeedbackRow,
@@ -90,6 +92,10 @@ const eventPayload = (row: OverrideRow) => ({
 
 const conflict = (message: string) => ApiError.conflict(message);
 
+/** Data da versão atual da spec da tarefa: um feedback anterior a ela perdeu a vez. */
+const currentSpecDate = async (tx: Tx, issueId: string): Promise<Date | null> =>
+  (await specsRepo.currentVersionsByIssue(tx, [issueId])).get(issueId)?.createdAt ?? null;
+
 @Injectable()
 export class OverridesService {
   constructor(
@@ -138,10 +144,12 @@ export class OverridesService {
             authorUserId: feedback.authorUserId,
             checkpoint: feedback.checkpoint,
             conflicts: feedback.conflicts,
+            createdAt: feedback.createdAt,
           },
           requesterId: auth.userId,
           issueState: issue.state,
           existingRequests: existing.length,
+          currentSpecVersionCreatedAt: await currentSpecDate(tx, issue.id),
         });
         if (!decision.ok) {
           switch (decision.error) {
@@ -156,6 +164,8 @@ export class OverridesService {
               throw conflict(FEEDBACK_MESSAGES.overrideAlreadyRequested);
             case "not_in_checkpoint":
               throw conflict(FEEDBACK_MESSAGES.notInCheckpoint);
+            case "superseded":
+              throw conflict(FEEDBACK_MESSAGES.overrideSuperseded);
           }
         }
         const rows = await overridesRepo.insertOverrides(
@@ -244,6 +254,8 @@ export class OverridesService {
           decision: input.decision,
           checkpoint: feedback.checkpoint,
           issueState: issue.state,
+          feedbackCreatedAt: feedback.createdAt,
+          currentSpecVersionCreatedAt: await currentSpecDate(tx, issue.id),
           siblings,
         });
         if (!decision.ok) {
@@ -252,7 +264,9 @@ export class OverridesService {
               ? FEEDBACK_MESSAGES.requesterCannotDecide
               : decision.error === "not_in_checkpoint"
                 ? FEEDBACK_MESSAGES.notInCheckpoint
-                : FEEDBACK_MESSAGES.overrideAlreadyDecided,
+                : decision.error === "superseded"
+                  ? FEEDBACK_MESSAGES.overrideSuperseded
+                  : FEEDBACK_MESSAGES.overrideAlreadyDecided,
           );
         }
         const row = await overridesRepo.decideOverride(tx, override.id, {
@@ -325,15 +339,23 @@ export class OverridesService {
     feedback: FeedbackRow,
   ): Promise<void> {
     const scope = feedback.scopeVerdict!;
-    await scopeChangesRepo.insertScopeChange(tx, {
-      id: uuidv7(),
-      tenantId: feedback.tenantId,
-      issueId: issue.id,
-      feedbackId: feedback.id,
-      affectedAcceptanceCriteria: scope.affectedAcceptanceCriteria,
-      explanation: scope.explanation,
-      returnState: issue.state,
-    });
+    try {
+      await scopeChangesRepo.insertScopeChange(tx, {
+        id: uuidv7(),
+        tenantId: feedback.tenantId,
+        issueId: issue.id,
+        feedbackId: feedback.id,
+        affectedAcceptanceCriteria: scope.affectedAcceptanceCriteria,
+        explanation: scope.explanation,
+        returnState: issue.state,
+      });
+    } catch (error) {
+      // A tarefa já tem uma mudança de escopo pendente: ela não está mais no checkpoint.
+      if (isUniqueViolation(error, "scope_changes_pending_issue_key")) {
+        throw conflict(FEEDBACK_MESSAGES.notInCheckpoint);
+      }
+      throw error;
+    }
     await outbox.add(tx, {
       reason: "scope_change",
       actor: FEEDBACK_SYSTEM_ACTOR,

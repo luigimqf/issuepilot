@@ -22,7 +22,7 @@ Leia a chave da tarefa em `--id <chave>` (ex. `--id PAG-42`). Se o dev não info
 
 ## 3. Aplicar um feedback liberado: `--id <chave> --apply`
 
-Use depois que um override foi aprovado (o `/issue-pilot:status` avisa).
+Use depois que um override foi aprovado, ou quando um feedback aceito ficou sem versão porque a geração foi interrompida (o `/issue-pilot:status` avisa nos dois casos).
 
 1. Chame a ferramenta `get_issue_context` com `issueKey` igual à chave. Guarde o estado da tarefa ("Estado: …").
 2. Se o contexto não traz o bloco "Feedback liberado e ainda sem versão", diga ao dev "Não há feedback a aplicar em <chave>." e pare.

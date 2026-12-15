@@ -100,7 +100,7 @@ Funcionalidade: Feedback com validação de conflito
   Cenário: PO aprova a mudança de escopo
     Dado uma mudança de escopo pendente em "PAG-42"
     Quando o PO a aprova em "Aprovações pendentes"
-    Então "PAG-42" volta a "ready" e o próximo "/issue-pilot:spec" gera a v3 aplicando o feedback
+    Então "PAG-42" volta a "ready" e o próximo "/issue-pilot:spec" gera a v2 aplicando o feedback
 
   Cenário: PO recusa a mudança de escopo
     Quando o PO a recusa com a nota "o e-mail é exigência legal"
@@ -166,10 +166,13 @@ Funcionalidade: Feedback com validação de conflito
 | Console — explicação: aprovar mudança (mockup, aprovado) | A tarefa volta para a fila do dev, e a próxima spec aplica o feedback. |
 | Console — explicação: manter escopo (mockup, aprovado) | A tarefa volta para a fila do dev, e o feedback não é aplicado. |
 | Console — sucesso (mockup, aprovado) | Override aprovado. · Override negado. · Mudança de escopo aprovada. · Escopo mantido. |
+| Console — falha ao carregar (revisão de 2026-12-15, aprovado) | Não foi possível carregar as aprovações pendentes. Recarregue a página. |
 | Comentário Jira — override | Override pedido por {nome} para a regra "{regra}" (v{n}). Aguardando aprovação de um Tech Lead ou Admin. |
 | Comentário Jira — escopo | O feedback "{texto}" muda o escopo ({ACs}): {explicação}. PO, valide no Issue-Pilot ou ajuste a tarefa. |
 | Recusado por documento (P7) | Feedback recusado: conflita com o documento "{título} · versão {n}". {explicação} Você pode reformular ou pedir override. |
 | Override fora do checkpoint (409; P9) | A tarefa não está mais no checkpoint deste feedback. |
+| Override de feedback que perdeu a vez (409; revisão de 2026-12-15, aprovado) | Este feedback não pode mais ser aplicado: uma versão da spec foi salva depois dele. |
+| Feedback novo com outro pendente de aplicação (409; P10; revisão de 2026-12-15, aprovado) | Há um feedback liberado e ainda não aplicado em {key}. Rode /issue-pilot:feedback --id {key} --apply antes de enviar outro. |
 | Sem feedback a aplicar (`--apply`; plano, aprovado) | Não há feedback a aplicar em {key}. |
 | Override já pedido (409; plano, aprovado) | Este feedback já tem um pedido de override. |
 | Sem feedback recusado (`--request-override`; plano, aprovado) | Não há feedback recusado por conflito em {key} para pedir override. |
@@ -184,6 +187,8 @@ Funcionalidade: Feedback com validação de conflito
 | Mudança já decidida (409; plano, aprovado) | Esta mudança de escopo já foi decidida. |
 | Status — override pendente | Pedido de override aguardando aprovação de um Tech Lead ou Admin. |
 | Status — override aprovado | Override aprovado por {nome}. Rode /issue-pilot:feedback --id {key} --apply para aplicar o feedback. |
+| Status — feedback aceito sem versão (revisão de 2026-12-15, aprovado) | Feedback aceito e ainda não aplicado. Rode /issue-pilot:feedback --id {key} --apply para aplicar o feedback. |
+| Status — nota de quem aprovou (linha seguinte, quando houver; revisão de 2026-12-15, aprovado) | Nota de {nome}: {nota} |
 | Status — escopo pendente | Mudança de escopo aguardando a validação do PO. |
 | Status — escopo aprovado | Mudança de escopo aprovada por {nome}. Rode /issue-pilot:spec --id {key} para aplicar o feedback. |
 | Status — escopo recusado | Mudança de escopo recusada por {nome}: {nota} |
@@ -237,8 +242,20 @@ Funcionalidade: Feedback com validação de conflito
     - a tarefa em `needs_info` sem resultado de DoR gravado (anterior à 010) não volta a `ready` pela decisão no console, só pela edição no Jira;
     - o `spec-writer`, o `rule-guardian` e o comando `feedback.md` são arquivos de instrução: os testes conferem a estrutura deles e as ferramentas, não o texto que o modelo escreve. O comportamento real fica para o roteiro manual.
 
+- Revisão independente (2026-12-15) — ressalvas corrigidas. Os quatro textos da revisão foram aprovados pelo Luigi em 2026-12-15.
+  - **Cenário "PO aprova a mudança de escopo":** a versão que aplica o feedback é a v2 (a mudança parte da v1; o texto dizia "v3").
+  - **Override de feedback que perdeu a vez:** pedir ou aprovar override de um feedback com uma versão da spec salva depois dele responde 409 (antes o override era aprovado e comentado no Jira, e o `--apply` não achava nada a aplicar). Negar continua possível.
+  - **Avisos do status:** o feedback aceito que ainda não virou versão (agente interrompido) ganha aviso com o `--apply`; a nota de quem aprovou um override ou uma mudança de escopo aparece numa linha depois do aviso, enquanto o feedback espera a aplicação (o diálogo já dizia "A nota aparece para o dev no /issue-pilot:status.").
+  - **Comentários:** o job que entra na fila dentro da transação leva `awaitsRequestEvent`; o worker só publica depois de achar o `issue.comment_requested`, tenta de novo enquanto não acha e, na última tentativa, desiste sem publicar (a API caiu antes do commit).
+  - **Banco:** a reversão da `0019_feedback` limpa `spec_versions.created_from_feedback_id`, para a migração poder ser reaplicada.
+  - **Mudança de escopo duplicada:** a violação de `scope_changes_pending_issue_key` vira 409 (não deveria acontecer: a tarefa com mudança pendente está em `needs_info`).
+- 2026-12-15 (Luigi) — P10 respondida com a recomendação do agente: enquanto a tarefa tiver um feedback pendente de aplicação, o envio de um feedback novo responde 409, antes do julgamento (nenhuma chamada de IA, nada gravado, nenhum comentário). O dev aplica o pendente com o `--apply` e envia o outro depois. Assim dois feedbacks enviados em sequência não ficam liberados ao mesmo tempo, e nenhum perde a vez sem aviso. O texto do 409 foi aprovado pelo Luigi em 2026-12-15.
+  - **Limite conhecido:** um override pedido antes e aprovado depois de outro feedback ser aceito no checkpoint 2 ainda deixa dois feedbacks liberados; salvar a versão de um faz o outro perder a vez.
+
 ## Perguntas em aberto
 
 <!-- O agente NÃO deve implementar nada que dependa de um item desta lista. -->
 
-Nenhuma. (P1 a P9, levantadas em 2026-12-14, estão em "Decisões registradas".)
+Nenhuma.
+
+(P1 a P9, levantadas em 2026-12-14, e P10, de 2026-12-15, estão em "Decisões registradas".)

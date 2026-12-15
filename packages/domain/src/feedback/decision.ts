@@ -96,12 +96,32 @@ export function decideFeedbackOutcome(input: {
 
 // ── Override ──
 
+/**
+ * Uma versão da spec foi salva depois do feedback: ele perdeu a vez e não pode mais virar versão (a mesma
+ * conta de `isFeedbackPendingApplication`). Pedir ou aprovar override dele não teria efeito.
+ */
+export function isFeedbackSuperseded(input: {
+  createdAt: Date;
+  /** Data da versão atual da spec; nula se a tarefa não tem spec. */
+  currentSpecVersionCreatedAt: Date | null;
+}): boolean {
+  return (
+    input.currentSpecVersionCreatedAt !== null &&
+    input.currentSpecVersionCreatedAt.getTime() > input.createdAt.getTime()
+  );
+}
+
 export type OverrideRequestDecision =
   | { ok: true; targets: FeedbackConflictRecord[] }
   | {
       ok: false;
       error:
-        "not_rejected" | "not_author" | "warning_only" | "already_requested" | "not_in_checkpoint";
+        | "not_rejected"
+        | "not_author"
+        | "warning_only"
+        | "already_requested"
+        | "not_in_checkpoint"
+        | "superseded";
     };
 
 /** Quem pode pedir override de um feedback, e de quais conflitos (um pedido por conflito bloqueante, P6). */
@@ -111,10 +131,13 @@ export function canRequestOverride(input: {
     authorUserId: string | null;
     checkpoint: FeedbackCheckpoint;
     conflicts: readonly FeedbackConflictRecord[];
+    createdAt: Date;
   };
   requesterId: string;
   issueState: IssueState;
   existingRequests: number;
+  /** Data da versão atual da spec; nula se a tarefa não tem spec. */
+  currentSpecVersionCreatedAt: Date | null;
 }): OverrideRequestDecision {
   const { feedback } = input;
   if (feedback.outcome !== "rejected_conflict") return { ok: false, error: "not_rejected" };
@@ -124,6 +147,14 @@ export function canRequestOverride(input: {
   if (input.existingRequests > 0) return { ok: false, error: "already_requested" };
   if (input.issueState !== FEEDBACK_CHECKPOINT_STATES[feedback.checkpoint]) {
     return { ok: false, error: "not_in_checkpoint" };
+  }
+  if (
+    isFeedbackSuperseded({
+      createdAt: feedback.createdAt,
+      currentSpecVersionCreatedAt: input.currentSpecVersionCreatedAt,
+    })
+  ) {
+    return { ok: false, error: "superseded" };
   }
   return { ok: true, targets };
 }
@@ -137,7 +168,7 @@ export type OverrideDecision =
       /** Todos os pedidos do feedback aprovados: ele vira `overridden`. */
       feedbackReleased: boolean;
     }
-  | { ok: false; error: "already_decided" | "requester" | "not_in_checkpoint" };
+  | { ok: false; error: "already_decided" | "requester" | "not_in_checkpoint" | "superseded" };
 
 export function decideOverride(input: {
   override: { status: OverrideStatus; requestedBy: string };
@@ -145,6 +176,9 @@ export function decideOverride(input: {
   decision: "approved" | "denied";
   checkpoint: FeedbackCheckpoint;
   issueState: IssueState;
+  feedbackCreatedAt: Date;
+  /** Data da versão atual da spec; nula se a tarefa não tem spec. */
+  currentSpecVersionCreatedAt: Date | null;
   /** Os outros pedidos do mesmo feedback. */
   siblings: ReadonlyArray<{ id: string; status: OverrideStatus }>;
 }): OverrideDecision {
@@ -161,6 +195,15 @@ export function decideOverride(input: {
   // Aprovar só com a tarefa ainda no checkpoint do feedback (P9); negar continua possível.
   if (input.issueState !== FEEDBACK_CHECKPOINT_STATES[input.checkpoint]) {
     return { ok: false, error: "not_in_checkpoint" };
+  }
+  // Nem com uma versão da spec salva depois do feedback: aprovado, ele não poderia mais ser aplicado.
+  if (
+    isFeedbackSuperseded({
+      createdAt: input.feedbackCreatedAt,
+      currentSpecVersionCreatedAt: input.currentSpecVersionCreatedAt,
+    })
+  ) {
+    return { ok: false, error: "superseded" };
   }
   return {
     ok: true,
@@ -237,12 +280,7 @@ export function isFeedbackPendingApplication(input: {
   issueState: IssueState;
 }): boolean {
   if (!input.release || input.resultingSpecVersion !== null) return false;
-  if (
-    input.currentSpecVersionCreatedAt &&
-    input.currentSpecVersionCreatedAt.getTime() > input.createdAt.getTime()
-  ) {
-    return false;
-  }
+  if (isFeedbackSuperseded(input)) return false;
   const states =
     input.release === "scope_change_approved"
       ? SCOPE_APPLICABLE_STATES

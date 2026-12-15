@@ -255,6 +255,97 @@ describe("save_spec com feedbackId", () => {
   });
 });
 
+describe("override de um feedback que perdeu a vez", () => {
+  /** Feedback recusado e, depois dele, a v2 salva a partir de outro feedback (a tarefa volta a spec_review). */
+  async function superseded(f: SpecFixture, withRequest: boolean) {
+    const issue = await reviewed(t, f);
+    const refused = await rejected(t, f, issue.externalKey);
+    const requested = withRequest ? await ok(requestOverride(t, f, refused.id), 201) : null;
+    const accepted = await ok(send(t, f, issue.externalKey, "usar fila"), 201);
+    await ok(save(t, f, issue.externalKey, delta(f, accepted.id)), 201);
+    expect((await issueOf(f, issue.id)).state).toBe("spec_review");
+    t.workflowQueue.commentJobs.length = 0;
+    return { issue, refused, override: requested?.data[0] ?? null };
+  }
+
+  it("pedir: 409, sem pedido, comentário nem evento", async () => {
+    const f = await healthyTenant(t);
+    const { issue, refused } = await superseded(f, false);
+    const res = await requestOverride(t, f, refused.id);
+    expect(res.status, JSON.stringify(res.body)).toBe(409);
+    expect(res.body.message).toBe(FEEDBACK_MESSAGES.overrideSuperseded);
+    expect((await feedbackOf(f, issue.externalKey, refused.id)).overrides).toEqual([]);
+    expect(t.workflowQueue.commentJobs).toEqual([]);
+    expect(await issueEvents(t, f, "override.requested", issue.id)).toEqual([]);
+  });
+
+  it("aprovar o pedido feito antes da versão nova: 409 e o feedback continua recusado; negar continua possível", async () => {
+    const f = await healthyTenant(t);
+    const { issue, refused, override } = await superseded(f, true);
+    const res = await decideOverride(t, override!.id, token(f, "lead"), "approved");
+    expect(res.status, JSON.stringify(res.body)).toBe(409);
+    expect(res.body.message).toBe(FEEDBACK_MESSAGES.overrideSuperseded);
+    expect(t.workflowQueue.commentJobs).toEqual([]);
+    expect(await feedbackOf(f, issue.externalKey, refused.id)).toMatchObject({
+      outcome: "rejected_conflict",
+      pendingApplication: false,
+      overrides: [{ status: "requested" }],
+    });
+    expect((await ok(decideOverride(t, override!.id, token(f, "lead"), "denied"))).status).toBe(
+      "denied",
+    );
+  });
+});
+
+describe("feedback novo com outro pendente de aplicação (P10)", () => {
+  const refusal = (key: string) => ({
+    code: "CONFLICT",
+    message: FEEDBACK_MESSAGES.pendingApplication(key),
+  });
+
+  it("checkpoint 2: o segundo feedback recebe 409 antes do julgamento, sem gravar nem comentar", async () => {
+    const f = await healthyTenant(t);
+    const issue = await implReview(t, f);
+    const first = await ok(send(t, f, issue.externalKey, "usar fila"), 201);
+    expect(first.pendingApplication).toBe(true);
+    const checks = t.workflowQueue.conflictChecks.length;
+    t.workflowQueue.commentJobs.length = 0;
+
+    const res = await send(t, f, issue.externalKey, "usar cache");
+    expect(res.status, JSON.stringify(res.body)).toBe(409);
+    expect(res.body).toMatchObject(refusal(issue.externalKey));
+    expect(t.workflowQueue.conflictChecks).toHaveLength(checks);
+    expect(t.workflowQueue.commentJobs).toEqual([]);
+    expect((await ok(listFeedback(t, f, issue.externalKey))).data).toHaveLength(1);
+
+    await ok(save(t, f, issue.externalKey, delta(f, first.id)), 201);
+    expect((await issueOf(f, issue.id)).state).toBe("implementing");
+    expect((await feedbackOf(f, issue.externalKey, first.id)).pendingApplication).toBe(false);
+  });
+
+  it("checkpoint 1: com um override aprovado e ainda não aplicado, o feedback novo recebe 409", async () => {
+    const f = await healthyTenant(t);
+    const issue = await reviewed(t, f);
+    const released = await overridden(f, issue.externalKey);
+
+    const res = await send(t, f, issue.externalKey, "usar fila");
+    expect(res.status, JSON.stringify(res.body)).toBe(409);
+    expect(res.body).toMatchObject(refusal(issue.externalKey));
+
+    await regenerate(t, f, issue.externalKey);
+    await ok(save(t, f, issue.externalKey, delta(f, released.id)), 201);
+    const next = await ok(send(t, f, issue.externalKey, "usar fila"), 201);
+    expect(next.outcome).toBe("accepted");
+  });
+
+  it("um feedback recusado não trava o envio seguinte", async () => {
+    const f = await healthyTenant(t);
+    const issue = await reviewed(t, f);
+    await rejected(t, f, issue.externalKey);
+    expect((await ok(send(t, f, issue.externalKey, "usar fila"), 201)).outcome).toBe("accepted");
+  });
+});
+
 describe("GET /issues/{issueKey}/context — pendingFeedback", () => {
   const context = (f: SpecFixture, key: string) =>
     call(t.baseUrl, "GET", `/issues/${key}/context?repositoryId=${f.repositoryId}`, {
@@ -395,6 +486,55 @@ describe("detalhe e status da tarefa", () => {
     expect(await notices(f, other.externalKey)).not.toContain(
       FEEDBACK_MESSAGES.overrideDenied(lead.name, "use mascaramento"),
     );
+  });
+
+  it("feedback aceito e ainda sem versão: o aviso manda aplicar; some depois da versão", async () => {
+    const f = await healthyTenant(t);
+    // Checkpoint 2: a tarefa fica em impl_review até o delta ser salvo.
+    const issue = await implReview(t, f);
+    const feedback = await ok(send(t, f, issue.externalKey, "usar fila"), 201);
+    expect(await notices(f, issue.externalKey)).toEqual([
+      FEEDBACK_MESSAGES.statusAcceptedPending(issue.externalKey),
+    ]);
+    await ok(save(t, f, issue.externalKey, delta(f, feedback.id)), 201);
+    expect(await notices(f, issue.externalKey)).toEqual([]);
+    // Checkpoint 1: a geração interrompida deixa a tarefa em spec_generating com o feedback a aplicar.
+    const other = await reviewed(t, f);
+    await ok(send(t, f, other.externalKey, "usar fila"), 201);
+    expect(await notices(f, other.externalKey)).toEqual([
+      FEEDBACK_MESSAGES.statusAcceptedPending(other.externalKey),
+    ]);
+  });
+
+  it("a nota de quem aprovou aparece depois do aviso, no override e na mudança de escopo", async () => {
+    const f = await healthyTenant(t);
+    const lead = f.tenant.users.lead!;
+    const po = f.tenant.users.po!;
+    const issue = await reviewed(t, f);
+    const feedback = await rejected(t, f, issue.externalKey);
+    const { data } = await ok(requestOverride(t, f, feedback.id), 201);
+    await ok(decideOverride(t, data[0]!.id, lead.token, "approved", "mascare o CPF no log"));
+    expect(await notices(f, issue.externalKey)).toEqual([
+      FEEDBACK_MESSAGES.statusOverrideApproved(lead.name, issue.externalKey),
+      FEEDBACK_MESSAGES.statusDecisionNote(lead.name, "mascare o CPF no log"),
+    ]);
+
+    const other = await reviewed(t, f);
+    const changed = await scopeChanged(t, f, other.externalKey);
+    await setDor(t, f, other.id, "passed");
+    await ok(
+      decideScopeChange(
+        t,
+        changed.scopeChange!.id,
+        po.token,
+        "approved",
+        "combinado com o cliente",
+      ),
+    );
+    expect(await notices(f, other.externalKey)).toEqual([
+      FEEDBACK_MESSAGES.statusScopeApproved(po.name, other.externalKey),
+      FEEDBACK_MESSAGES.statusDecisionNote(po.name, "combinado com o cliente"),
+    ]);
   });
 
   it("mudança de escopo: aguardando o PO, aprovada (com o comando) e recusada (com a nota)", async () => {

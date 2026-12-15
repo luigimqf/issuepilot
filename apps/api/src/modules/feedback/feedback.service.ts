@@ -15,11 +15,13 @@ import {
   feedbacksRepo,
   identityRepo,
   issuesRepo,
+  isUniqueViolation,
   scopeChangesRepo,
   specsRepo,
   type DbClient,
   type FeedbackConflictJson,
   type IssueRow,
+  type Tx,
 } from "@issue-pilot/db";
 import {
   decideFeedbackOutcome,
@@ -37,9 +39,23 @@ import { findIssueRepository } from "../specs/spec-context.service.js";
 import { SpecsService } from "../specs/specs.service.js";
 import { findExecutableIssue, findVisibleIssue } from "../workflow/issue-access.js";
 import { CommentOutbox } from "./comment-outbox.js";
-import { FEEDBACK_SYSTEM_ACTOR, presentFeedbacks } from "./presenter.js";
+import {
+  FEEDBACK_SYSTEM_ACTOR,
+  pendingFeedbackApplications,
+  presentFeedbacks,
+} from "./presenter.js";
 
 const wrongState = () => ApiError.conflict(FEEDBACK_MESSAGES.wrongState, "INVALID_TRANSITION");
+
+/**
+ * Um feedback liberado ainda espera a versão que o aplica: outro, enviado agora, faria um dos dois perder a
+ * vez sem aviso quando a versão do primeiro fosse salva (spec 012, P10).
+ */
+async function assertNoPendingApplication(tx: Tx, issue: IssueRow): Promise<void> {
+  if ((await pendingFeedbackApplications(tx, issue)).length > 0) {
+    throw ApiError.conflict(FEEDBACK_MESSAGES.pendingApplication(issue.externalKey));
+  }
+}
 
 type Verdict = Extract<RuleConflictJobResult, { status: "ok" }>;
 
@@ -87,6 +103,7 @@ export class FeedbackService {
         throw ApiError.conflict(FEEDBACK_MESSAGES.noSpec(found.externalKey));
       }
       await findIssueRepository(tx, auth, found, input.repositoryId);
+      await assertNoPendingApplication(tx, found);
       return found;
     });
 
@@ -125,6 +142,8 @@ export class FeedbackService {
         const locked = await issuesRepo.findById(tx, issue.id, { lock: "update" });
         const checkpoint = locked ? feedbackCheckpointOf(locked.state) : null;
         if (!locked || !checkpoint) throw wrongState();
+        // De novo com a trava: dois envios ao mesmo tempo passam os dois pela primeira conferência.
+        await assertNoPendingApplication(tx, locked);
 
         const row = await feedbacksRepo.insertFeedback(tx, {
           id: feedbackId,
@@ -184,15 +203,21 @@ export class FeedbackService {
         };
 
         if (scope) {
-          await scopeChangesRepo.insertScopeChange(tx, {
-            id: uuidv7(),
-            tenantId: auth.tenantId,
-            issueId: locked.id,
-            feedbackId,
-            affectedAcceptanceCriteria: scope.affectedAcceptanceCriteria,
-            explanation: scope.explanation,
-            returnState: locked.state,
-          });
+          try {
+            await scopeChangesRepo.insertScopeChange(tx, {
+              id: uuidv7(),
+              tenantId: auth.tenantId,
+              issueId: locked.id,
+              feedbackId,
+              affectedAcceptanceCriteria: scope.affectedAcceptanceCriteria,
+              explanation: scope.explanation,
+              returnState: locked.state,
+            });
+          } catch (error) {
+            // A tarefa já tem uma mudança de escopo pendente: ela não está num checkpoint do dev.
+            if (isUniqueViolation(error, "scope_changes_pending_issue_key")) throw wrongState();
+            throw error;
+          }
           await outbox.add(tx, {
             reason: "scope_change",
             actor: FEEDBACK_SYSTEM_ACTOR,

@@ -143,10 +143,13 @@ describe("canRequestOverride", () => {
       authorUserId: "dev",
       checkpoint: "plan" as const,
       conflicts: [warning, blocker, document],
+      createdAt: new Date("2026-12-14T12:00:00Z"),
     },
     requesterId: "dev",
     issueState: "spec_review" as const,
     existingRequests: 0,
+    // A versão atual é anterior ao feedback.
+    currentSpecVersionCreatedAt: new Date("2026-12-14T11:00:00Z") as Date | null,
   };
 
   it("um alvo por conflito bloqueante", () => {
@@ -180,6 +183,24 @@ describe("canRequestOverride", () => {
       }).ok,
     ).toBe(true);
   });
+
+  it("versão da spec salva depois do feedback: ele perdeu a vez e não aceita pedido", () => {
+    expect(
+      canRequestOverride({
+        ...base,
+        currentSpecVersionCreatedAt: new Date("2026-12-14T12:00:01Z"),
+      }),
+    ).toEqual({ ok: false, error: "superseded" });
+    expect(canRequestOverride({ ...base, currentSpecVersionCreatedAt: null }).ok).toBe(true);
+    // Fora do checkpoint vem antes (P9).
+    expect(
+      canRequestOverride({
+        ...base,
+        issueState: "spec_approved",
+        currentSpecVersionCreatedAt: new Date("2026-12-14T12:00:01Z"),
+      }),
+    ).toEqual({ ok: false, error: "not_in_checkpoint" });
+  });
 });
 
 describe("decideOverride", () => {
@@ -189,6 +210,8 @@ describe("decideOverride", () => {
     decision: "approved" as const,
     checkpoint: "plan" as const,
     issueState: "spec_review" as const,
+    feedbackCreatedAt: new Date("2026-12-14T12:00:00Z"),
+    currentSpecVersionCreatedAt: new Date("2026-12-14T11:00:00Z") as Date | null,
     siblings: [] as Array<{ id: string; status: "requested" | "approved" | "denied" }>,
   };
 
@@ -243,6 +266,21 @@ describe("decideOverride", () => {
     expect(
       decideOverride({ ...base, decision: "denied", issueState: "spec_approved" }),
     ).toMatchObject({ ok: true, status: "denied" });
+  });
+
+  it("versão da spec salva depois do feedback: aprovar é recusado, negar continua possível", () => {
+    const later = new Date("2026-12-14T12:00:01Z");
+    expect(decideOverride({ ...base, currentSpecVersionCreatedAt: later })).toEqual({
+      ok: false,
+      error: "superseded",
+    });
+    expect(
+      decideOverride({ ...base, decision: "denied", currentSpecVersionCreatedAt: later }),
+    ).toMatchObject({ ok: true, status: "denied" });
+    expect(decideOverride({ ...base, currentSpecVersionCreatedAt: null })).toMatchObject({
+      ok: true,
+      status: "approved",
+    });
   });
 });
 
