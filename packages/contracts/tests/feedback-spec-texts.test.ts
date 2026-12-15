@@ -75,6 +75,7 @@ describe("textos × tabela da spec 012", () => {
     expect(M.wrongState).toBe(specText("Fora de checkpoint"));
     expect(M.empty).toBe(specText("Vazio"));
     expect(M.notInCheckpoint).toBe(specText("Override fora do checkpoint"));
+    expect(M.overrideSuperseded).toBe(specText("Override de feedback que perdeu a vez"));
     expect(M.overrideAlreadyRequested).toBe(specText("Override já pedido"));
     expect(M.overrideAlreadyDecided).toBe(specText("Pedido já decidido"));
     expect(M.conflictCheckUnavailable).toBe(specText("Validação indisponível"));
@@ -93,6 +94,9 @@ describe("textos × tabela da spec 012", () => {
       fill(specText("Sem feedback recusado"), { key: "PAG-42" }),
     );
     expect(M.noSpec("PAG-42")).toBe(fill(specText("Tarefa sem spec"), { key: "PAG-42" }));
+    expect(M.pendingApplication("PAG-42")).toBe(
+      fill(specText("Feedback novo com outro pendente de aplicação"), { key: "PAG-42" }),
+    );
   });
 
   it("override aplicado, negado e mudança de escopo", () => {
@@ -110,6 +114,12 @@ describe("textos × tabela da spec 012", () => {
     expect(M.statusOverridePending).toBe(specText("Status — override pendente"));
     expect(M.statusOverrideApproved("Ana", "PAG-42")).toBe(
       fill(specText("Status — override aprovado"), { nome: "Ana", key: "PAG-42" }),
+    );
+    expect(M.statusAcceptedPending("PAG-42")).toBe(
+      fill(specText("Status — feedback aceito sem versão"), { key: "PAG-42" }),
+    );
+    expect(M.statusDecisionNote("Ana", "mascare o CPF")).toBe(
+      fill(specText("Status — nota de quem aprovou"), { nome: "Ana", nota: "mascare o CPF" }),
     );
     expect(M.statusScopePending).toBe(specText("Status — escopo pendente"));
     expect(M.statusScopeApproved("Bia", "PAG-42")).toBe(

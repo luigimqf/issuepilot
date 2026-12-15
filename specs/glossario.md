@@ -69,6 +69,9 @@
 | Execução de gate | `GateRun` | Resultado de um agente de gate em uma iteração (passou, falhou, erro, achados). | — |
 | Iteração | `iteration` | Contador de ciclos implementar→gates; o limite padrão é 3 por tenant. | — |
 | Feedback | `Feedback` | Texto do dev (ou do revisor terceiro) em um checkpoint; passa pela validação de conflito. | "Comentário" no issue tracker |
+| Feedback liberado | `FeedbackRelease` | Feedback que pode virar versão da spec: aceito, com todos os overrides aprovados (`overridden`), ou com a mudança de escopo aprovada. | "Feedback aplicado" (já virou versão) |
+| Pendente de aplicação | `pendingApplication` / `PendingFeedback` | Feedback liberado que ainda espera a versão que o aplica: sem versão, com a tarefa num estado em que ele ainda cabe, e sem versão da spec salva depois dele. Quem aplica é o dev (`save_spec` com o `feedbackId`). | "Aprovações pendentes" (decisão no console) |
+| Perder a vez | — | Um feedback liberado deixa de estar pendente de aplicação quando a tarefa sai do checkpoint dele ou uma versão da spec é salva depois dele sem aplicá-lo. Não aceita mais pedido nem aprovação de override. | "Feedback recusado" |
 | Delta | `Delta` | Mudança na spec gerada por feedback aceito; é o que a próxima implementação executa. | — |
 | Mudança de escopo | `ScopeChange` | Feedback que altera critério de aceite ou regra de negócio; leva a tarefa a `needs_info` e é decidido pelo PO (ou Tech Lead, se o tenant permitir). | "Feedback aceito" |
 | Aprovações pendentes | `PendingApprovals` | Tela do console com overrides e mudanças de escopo aguardando decisão. | "Checkpoint" |

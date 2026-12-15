@@ -2148,7 +2148,10 @@ paths:
         `saveSpecVersion` com este feedback (ADR-0015). O feedback aceito fica com `pendingApplication: true`
         até virar versão. O comentário é publicado pelo worker com a conta da integração (o autor do feedback
         vai no corpo); se a fila não aceitar o comentário, 503 e nada é gravado. O evento `feedback.submitted`
-        registra o resultado e as regras ou documentos citados, sem o texto do feedback.
+        registra o resultado e as regras ou documentos citados, sem o texto do feedback. Enquanto a tarefa
+        tiver um feedback pendente de aplicação, o envio de outro responde 409 CONFLICT antes do julgamento
+        ("Há um feedback liberado e ainda não aplicado em {key}. Rode /issue-pilot:feedback --id {key} --apply
+        antes de enviar outro."); nada é gravado.
       operationId: submitFeedback
       x-permission: pipeline.execute
       x-feature: 012-feedback-conflito
@@ -2182,7 +2185,9 @@ paths:
         justificativa, um comentário no tracker e um evento `override.requested` por pedido. Só o autor do
         feedback pede, com `pipeline.execute` no projeto e a tarefa ainda no checkpoint do feedback. 409 CONFLICT:
         feedback que não é `rejected_conflict`; recusado só por regra `warning` (o caminho é `--justify`);
-        "Este feedback já tem um pedido de override."; "A tarefa não está mais no checkpoint deste feedback.".
+        "Este feedback já tem um pedido de override."; "A tarefa não está mais no checkpoint deste feedback.";
+        com uma versão da spec salva depois do feedback, "Este feedback não pode mais ser aplicado: uma versão
+        da spec foi salva depois dele.".
         Feedback de outro autor ou de projeto que o usuário não enxerga → 404.
       operationId: requestOverride
       x-permission: pipeline.execute
@@ -2310,7 +2315,8 @@ paths:
         Exige `overrides.approve` no projeto da tarefa; override de projeto que o usuário não enxerga → 404.
         409 CONFLICT: "Quem pediu o override não pode aprová-lo." (nem negá-lo); "Este pedido já foi decidido.";
         ao aprovar com a tarefa fora do estado do checkpoint do feedback, "A tarefa não está mais no checkpoint
-        deste feedback." (negar continua possível). Negar fecha como negados os outros pedidos pendentes do mesmo
+        deste feedback.", e com uma versão da spec salva depois do feedback, "Este feedback não pode mais ser
+        aplicado: uma versão da spec foi salva depois dele." (negar continua possível). Negar fecha como negados os outros pedidos pendentes do mesmo
         feedback. Com todos os pedidos do feedback aprovados, o feedback vira `overridden` com
         `pendingApplication: true`: a decisão não escreve spec, e o dev aplica com
         /issue-pilot:feedback --apply (ADR-0015). Se o julgamento do feedback também tinha visto mudança de
@@ -3282,7 +3288,7 @@ components:
         pendingGates: { type: array, items: { $ref: "#/components/schemas/GateAgent" } }
         lastGateRuns: { type: array, items: { $ref: "#/components/schemas/GateRun" } }
         nextStep: { type: string, example: "Revise a spec e rode /issue-pilot:approve --id PAG-42" }
-        notices: { type: array, items: { type: string }, description: "avisos prontos para mostrar (sincronização pendente; tarefa alterada depois da spec; do feedback mais recente: override aguardando, aprovado ou negado, e mudança de escopo aguardando, aprovada ou recusada)" }
+        notices: { type: array, items: { type: string }, description: "avisos prontos para mostrar (sincronização pendente; tarefa alterada depois da spec; do feedback mais recente: aceito e ainda sem versão, override aguardando, aprovado ou negado, e mudança de escopo aguardando, aprovada ou recusada; a nota de quem aprovou vem numa linha própria)" }
         blockingHealthChecks: { type: array, items: { $ref: "#/components/schemas/HealthCheck" } }
     IssueContext:
       type: object

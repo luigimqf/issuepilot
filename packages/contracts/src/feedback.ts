@@ -77,6 +77,12 @@ export const FEEDBACK_MESSAGES = {
   wrongState: "Feedback só pode ser enviado nos estados spec_review ou impl_review.",
   empty: "Escreva o feedback entre aspas.",
   notInCheckpoint: "A tarefa não está mais no checkpoint deste feedback.",
+  /** 409 do pedido e da aprovação de override de um feedback que perdeu a vez. */
+  overrideSuperseded:
+    "Este feedback não pode mais ser aplicado: uma versão da spec foi salva depois dele.",
+  /** 409 do envio: a tarefa já tem um feedback liberado esperando a versão que o aplica (spec 012, P10). */
+  pendingApplication: (key: string) =>
+    `Há um feedback liberado e ainda não aplicado em ${key}. Rode /issue-pilot:feedback --id ${key} --apply antes de enviar outro.`,
   nothingToApply: (key: string) => `Não há feedback a aplicar em ${key}.`,
   overrideAlreadyRequested: "Este feedback já tem um pedido de override.",
   nothingToOverride: (key: string) =>
@@ -102,6 +108,11 @@ export const FEEDBACK_MESSAGES = {
   statusOverridePending: "Pedido de override aguardando aprovação de um Tech Lead ou Admin.",
   statusOverrideApproved: (approver: string, key: string) =>
     `Override aprovado por ${approver}. Rode /issue-pilot:feedback --id ${key} --apply para aplicar o feedback.`,
+  /** Feedback aceito cuja versão ainda não foi salva (o agente parou no meio, por exemplo). */
+  statusAcceptedPending: (key: string) =>
+    `Feedback aceito e ainda não aplicado. Rode /issue-pilot:feedback --id ${key} --apply para aplicar o feedback.`,
+  /** Nota de quem aprovou um override ou uma mudança de escopo, numa linha própria depois do aviso. */
+  statusDecisionNote: (approver: string, note: string) => `Nota de ${approver}: ${note}`,
   statusScopePending: "Mudança de escopo aguardando a validação do PO.",
   statusScopeApproved: (approver: string, key: string) =>
     `Mudança de escopo aprovada por ${approver}. Rode /issue-pilot:spec --id ${key} para aplicar o feedback.`,
@@ -262,7 +273,8 @@ const CHECKPOINT_STATES: Record<string, string> = { plan: "spec_review", impleme
 
 /**
  * Avisos do `/issue-pilot:status` (`IssueStatus.notices`) a partir do feedback mais recente da tarefa: o que o
- * dev espera (override ou validação do PO), o que foi decidido e o comando que aplica o que foi liberado.
+ * dev espera (override ou validação do PO), o que foi decidido (com a nota de quem decidiu) e o comando que
+ * aplica o que foi liberado.
  */
 export function feedbackStatusNotices(input: {
   key: string;
@@ -278,7 +290,10 @@ export function feedbackStatusNotices(input: {
     if (scope.status === "pending") return [FEEDBACK_MESSAGES.statusScopePending];
     const decider = scope.decidedBy?.name ?? "";
     if (scope.status === "approved" && latest.pendingApplication) {
-      return [FEEDBACK_MESSAGES.statusScopeApproved(decider, key)];
+      return [
+        FEEDBACK_MESSAGES.statusScopeApproved(decider, key),
+        ...(scope.note ? [FEEDBACK_MESSAGES.statusDecisionNote(decider, scope.note)] : []),
+      ];
     }
     // A recusa aparece enquanto a tarefa espera o próximo passo do dev.
     if (scope.status === "rejected" && (state === "ready" || state === "needs_info")) {
@@ -287,10 +302,21 @@ export function feedbackStatusNotices(input: {
     return [];
   }
   const { overrides } = latest;
-  if (overrides.length === 0) return [];
+  if (overrides.length === 0) {
+    // Aceito e ainda sem versão: o dev retoma com o `--apply`.
+    return latest.outcome === "accepted" && latest.pendingApplication
+      ? [FEEDBACK_MESSAGES.statusAcceptedPending(key)]
+      : [];
+  }
   if (latest.outcome === "overridden") {
+    if (!latest.pendingApplication) return [];
     const approver = overrides.findLast((item) => item.decidedBy)?.decidedBy?.name ?? "";
-    return latest.pendingApplication ? [FEEDBACK_MESSAGES.statusOverrideApproved(approver, key)] : [];
+    const notes = overrides.flatMap((item) =>
+      item.status === "approved" && item.decidedBy && item.note
+        ? [FEEDBACK_MESSAGES.statusDecisionNote(item.decidedBy.name, item.note)]
+        : [],
+    );
+    return [FEEDBACK_MESSAGES.statusOverrideApproved(approver, key), ...new Set(notes)];
   }
   // Negado por uma pessoa (os pedidos irmãos fechados pelo sistema não têm decisor).
   const denied = overrides.find((item) => item.status === "denied" && item.decidedBy);

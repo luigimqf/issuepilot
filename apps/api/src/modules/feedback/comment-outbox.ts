@@ -1,6 +1,8 @@
 // Comentários no issue tracker pedidos dentro de uma gravação da feature 012. O texto só existe no job
 // (feature 009): ele entra na fila com a espera de 5 s antes de a transação terminar; se a transação falhar,
-// os jobs são retirados antes de rodar; se a fila recusar, a rota responde 503 e nada é gravado.
+// os jobs são retirados antes de rodar; se a fila recusar, a rota responde 503 e nada é gravado. O job leva
+// `awaitsRequestEvent`: o worker confere o `issue.comment_requested` antes de publicar, então o comentário de
+// uma transação que nunca foi confirmada (a API caiu antes do commit) não sai.
 import { WORKFLOW_MESSAGES } from "@issue-pilot/contracts";
 import { appendEvent, type Tx } from "@issue-pilot/db";
 import type { IssueCommentJobData } from "@issue-pilot/domain";
@@ -30,6 +32,9 @@ export class CommentOutbox {
       commentId: uuidv7(),
       body: input.body,
       ...(input.feedbackId ? { feedbackId: input.feedbackId } : {}),
+      // O worker só publica depois de ver o evento desta transação: se a API cair antes do commit, o
+      // comentário não sai.
+      awaitsRequestEvent: true,
     };
     try {
       await this.queue.enqueueComment(job);

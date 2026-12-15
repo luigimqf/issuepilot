@@ -31,6 +31,12 @@ export interface IssueCommentJobData {
   body: string;
   /** Feedback de que o comentário nasceu (feature 012): o worker grava nele o id do comentário publicado. */
   feedbackId?: string;
+  /**
+   * O job entrou na fila dentro da transação que grava o `issue.comment_requested` (feature 012): o worker
+   * só publica depois de achar o evento. Sem ele (a transação não terminou, ou a API caiu antes do commit),
+   * tenta de novo e, na última tentativa, desiste sem publicar.
+   */
+  awaitsRequestEvent?: boolean;
 }
 
 /** Evento do fornecedor já normalizado pelo `WebhookHandler` (só ids, status e labels). */

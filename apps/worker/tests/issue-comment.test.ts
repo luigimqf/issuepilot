@@ -1,5 +1,5 @@
 // Feature 009: o job `issue.comment` publica o comentário no Jira, com as mesmas tentativas da sincronização.
-import { createDbClient, feedbacksRepo, type DbClient } from "@issue-pilot/db";
+import { appendEvent, createDbClient, feedbacksRepo, type DbClient } from "@issue-pilot/db";
 import { createIntegrationProviders, type IntegrationProviders } from "@issue-pilot/integrations";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -114,5 +114,45 @@ describe("issue.comment", () => {
     // `feedbackId` fora do formato é ignorado: o comentário sai do mesmo jeito.
     const odd = { ...job(t.tenantId, issue.id), feedbackId: "não é uuid" };
     expect(await processIssueComment({ ...ctx }, odd, { lastAttempt: false })).toBe("posted");
+  });
+
+  it("job que espera o pedido (feature 012): sem o issue.comment_requested, tenta de novo e não publica", async () => {
+    const t = await seedWorkflowTenant(ctx);
+    const issue = await seedWorkflowIssue(ctx, t, "spec_review");
+    const data = { ...job(t.tenantId, issue.id, "Override aprovado"), awaitsRequestEvent: true };
+    const posted = () =>
+      providers.fake!.state.comments.filter(
+        (c) => c.siteId === t.siteId && c.key === issue.externalKey,
+      );
+    // A transação da API pode ainda estar aberta: o job é relançado para a próxima tentativa.
+    await expect(
+      processIssueComment({ ...ctx }, data, { lastAttempt: false }),
+    ).rejects.toMatchObject({ name: "CommentRequestNotCommittedError" });
+    // Na última tentativa o pedido nunca foi confirmado (a API caiu antes do commit): nada é publicado.
+    expect(await processIssueComment({ ...ctx }, data, { lastAttempt: true })).toBe("skipped");
+    expect(posted()).toEqual([]);
+    expect(await eventsOf(ctx, t, "issue.comment_failed", issue.id)).toEqual([]);
+
+    // O pedido de outro comentário da mesma tarefa não vale para este.
+    const record = (commentId: string) =>
+      db.withTenant(t.tenantId, (tx) =>
+        appendEvent(tx, {
+          tenantId: t.tenantId,
+          eventType: "issue.comment_requested",
+          actorType: "user",
+          actorId: t.userId,
+          projectId: issue.projectId,
+          issueId: issue.id,
+          payload: { commentId, length: data.body.length, reason: "override" },
+        }),
+      );
+    await record(uuidv7());
+    await expect(
+      processIssueComment({ ...ctx }, data, { lastAttempt: false }),
+    ).rejects.toMatchObject({ name: "CommentRequestNotCommittedError" });
+    // Com o pedido gravado, o comentário sai.
+    await record(data.commentId);
+    expect(await processIssueComment({ ...ctx }, data, { lastAttempt: false })).toBe("posted");
+    expect(posted().map((c) => c.body)).toEqual([data.body]);
   });
 });
