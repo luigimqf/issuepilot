@@ -187,7 +187,7 @@ Os textos das linhas "Menu" em diante foram propostos no mockup `design/telas/us
 - Q12: tenant criado só pelo Platform Admin, via `pnpm platform:create-tenant` (script de operação que chama `POST /platform/tenants`); sem console de plataforma no MVP.
 - Convites expiram em 7 dias.
 - Desativar um usuário revoga todos os tokens de CLI dele.
-- Q9: conta do Jira vinculada por e-mail; quando o Jira oculta o e-mail, o Admin informa a conta na tela de Usuários.
+- Q9: conta do Jira vinculada por e-mail; quando o Jira oculta o e-mail, o Admin informa a conta na tela de Usuários. **Substituída pela feature 016 (2026-12-15, ADR-0016):** cada usuário vincula a própria conta em Minha conta, e o Admin só vê se ela está vinculada. O cenário "Admin informa a conta do Jira", a ação "Informar conta do Jira" e o campo dela, acima, não valem mais.
 - Platform Admin se autentica com `PLATFORM_ADMIN_TOKEN` (segredo estático no Secrets Manager, rotacionável); rotas `/platform/*` aceitam só esse token.
 - Login do console via `IdentityProvider` (adapter WorkOS); testes usam um adapter fake habilitado só com `IDENTITY_PROVIDER=fake` e `NODE_ENV=test`.
 - Configurações do tenant (limite de iterações dos gates, quem decide mudança de escopo) ficam nesta feature, na seção "Configurações da pipeline" da tela Usuários e papéis, só para Tenant Admin.

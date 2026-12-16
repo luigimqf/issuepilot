@@ -15,6 +15,8 @@
 | Atribuição de papel | `RoleAssignment` | Liga um usuário a um papel, no tenant inteiro ou restrito a um projeto. | — |
 | Convite | `Invitation` | Convite por e-mail para entrar no tenant com papéis definidos. | — |
 | Platform Admin | `PlatformAdmin` | Operador do Issue-Pilot. Gerencia tenants; não vê dados de negócio por padrão. | "Tenant Admin" |
+| Conta vinculada | `LinkedAccount` | Conta da pessoa num fornecedor externo (hoje, só o Jira), vinculada por ela mesma em Minha conta, com login no fornecedor, ou pelo sistema, pelo e-mail. É o que liga as tarefas do Jira ao `User`. | "Integração" (conexão da empresa) |
+| Primeiros passos | `FirstSteps` | Lista no Início com o que a pessoa precisa fazer ou conhecer, conforme as permissões dela. | "Onboarding guiado" (configuração da empresa, só do Tenant Admin) |
 | Token de CLI | `CliToken` | Credencial do dev para o plugin/MCP server, emitida via device flow. No console aparece como "Dispositivo" (tela Meus dispositivos), com o rótulo da máquina. | "Credencial de integração" |
 
 ## Configuração do tenant

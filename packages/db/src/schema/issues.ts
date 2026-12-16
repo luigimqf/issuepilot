@@ -37,6 +37,11 @@ export const issues = pgTable(
     issueType: issueTypeEnum("issue_type").notNull(),
     priority: text("priority"),
     assigneeUserId: uuid("assignee_user_id"),
+    /**
+     * Conta do responsável no tracker, na última leitura (feature 016): distingue "o responsável ficou sem
+     * vínculo" (continua) de "a tarefa mudou de responsável". Nunca sai pela API.
+     */
+    externalAssigneeId: text("external_assignee_id"),
     state: issueStateEnum("state").notNull(),
     stateChangedAt: timestamp("state_changed_at", { withTimezone: true }).notNull(),
     dorMissingFields: text("dor_missing_fields")

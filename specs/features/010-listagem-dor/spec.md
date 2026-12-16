@@ -107,7 +107,7 @@ Funcionalidade: Entrada na pipeline e consulta de tarefas
 | Filtro inválido | Estado inválido: {valor}. Use um destes: {estados}. |
 | Filtro de tipo inválido | Tipo inválido: {valor}. Use um destes: feature, bug, chore, spike. |
 | Não encontrada | Tarefa não encontrada. |
-| Aviso da lista — sem conta vinculada | Sua conta do Jira ainda não está vinculada. Peça a um Admin para informá-la em Usuários. |
+| Aviso da lista — sem conta vinculada | Sua conta do Jira ainda não está vinculada. Vincule em {APP_URL}/minha-conta. |
 | Aviso da lista — Jira fora do ar ou prazo estourado | Não foi possível consultar o Jira agora. A lista pode estar desatualizada. |
 | Comentário tipo não suportado | O tipo {tipo} não é suportado pelo Issue-Pilot. Use Feature, Bug, Chore ou Spike. |
 | Linha do status | Estado: {estado} ({checkpoint}). Próximo passo: {texto} — "(checkpoint n)" só em `spec_review` (1), `impl_review` (2) e `pr_draft` (3) |
@@ -131,7 +131,7 @@ Funcionalidade: Entrada na pipeline e consulta de tarefas
 ## Decisões registradas
 
 - Q1: entram só tarefas de projeto Jira mapeado com a label `issue-pilot`; a DoR roda por webhook (criação/edição) e no `/issue-pilot:list`.
-- Q9: vínculo por e-mail; fallback manual pelo Admin (feature 001).
+- Q9: vínculo por e-mail; fallback manual pelo Admin (feature 001). **Desde a 016 (2026-12-15, ADR-0016):** no lugar do Admin, cada usuário vincula a própria conta em Minha conta, e o aviso da lista aponta para lá. O vínculo por e-mail não vale para quem desvinculou a própria conta, e ficar sem vínculo não tira a pessoa do lugar de responsável.
 - O template é lido das seções `##` da descrição (feature 004).
 - A DoR só checa a presença e o preenchimento das seções obrigatórias (sem IA).
 - Tarefa editada no Jira em `needs_info`/`ready` é revalidada; depois disso o estado não muda, `externallyUpdatedSinceSpec` fica verdadeiro e o `/issue-pilot:status` avisa.

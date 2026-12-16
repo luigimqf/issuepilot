@@ -45,6 +45,7 @@ import {
   type TrackerStatus,
   type TrackerUser,
 } from "../issue-tracker/issue-tracker-provider.js";
+import type { ExternalAccount, UserAccountLinker } from "../auth/user-account-linker.js";
 import { missingMarkdownSections } from "../issue-tracker/template-sections.js";
 import { FAKE_JIRA_DEFAULT_SPACE, FakeJiraSharedStore } from "./fake-jira-shared-store.js";
 import { GITHUB_REQUIRED_PERMISSIONS, JIRA_REQUIRED_SCOPES } from "../required-access.js";
@@ -300,6 +301,36 @@ function callbackUrl(base: string, params: Record<string, string>): string {
 
 // ── Jira ──
 
+/** Nome que o login na Atlassian (fake) devolve para a conta (`fake-link-ok.<conta>`, feature 016). */
+export const fakeLinkAccountName = (accountId: string): string => `Conta ${accountId}`;
+
+/** Conta que existe na Atlassian, mas não no site conectado (`fake-link-other-site`). */
+const FAKE_OTHER_SITE_ACCOUNT = "fake-other-site-account";
+
+/**
+ * Login do próprio usuário (feature 016): `fake-link-ok.<conta>`, `fake-link-other-site` e `fake-link-error`
+ * (Atlassian fora do ar na troca do code). Cancelar é `error=access_denied` na volta, como na conexão.
+ */
+export class FakeUserAccountLinker implements UserAccountLinker {
+  constructor(private readonly redirectUri: string) {}
+
+  authorizationUrl(state: string): string {
+    return callbackUrl(this.redirectUri, { code: "fake-link-ok.fake-user", state });
+  }
+
+  async identify(code: string): Promise<ExternalAccount> {
+    if (code === "fake-link-error") {
+      throw new IntegrationError("unavailable", "Atlassian fora do ar (fake).");
+    }
+    const accountId =
+      code === "fake-link-other-site"
+        ? FAKE_OTHER_SITE_ACCOUNT
+        : /^fake-link-ok\.(.+)$/.exec(code)?.[1];
+    if (!accountId) throw new IntegrationError("invalid_response", "Código inválido.");
+    return { accountId, displayName: fakeLinkAccountName(accountId) };
+  }
+}
+
 export class FakeIssueTrackerAuthProvider implements IssueTrackerAuthProvider {
   readonly requiredScopes = JIRA_REQUIRED_SCOPES;
 
@@ -427,6 +458,12 @@ export class FakeIssueTracker implements IssueTrackerProvider {
   async testConnection(): Promise<TrackerUser> {
     this.guard();
     return { accountId: "fake-account", displayName: FAKE_COMMENT_AUTHOR, email: null };
+  }
+
+  async findUser(accountId: string): Promise<TrackerUser | null> {
+    this.guard();
+    if (accountId === FAKE_OTHER_SITE_ACCOUNT) return null;
+    return { accountId, displayName: fakeLinkAccountName(accountId), email: null };
   }
 
   async listStatuses(projectKey?: string): Promise<TrackerStatus[]> {
@@ -742,6 +779,7 @@ export class FakeGitProvider implements GitProvider {
 export class FakeIntegrations {
   readonly state: FakeIntegrationsState;
   readonly issueTrackerAuth: FakeIssueTrackerAuthProvider;
+  readonly accountLinkers: { jira: FakeUserAccountLinker };
   readonly gitAuth: FakeGitAuthProvider;
   readonly issueTracker: IssueTrackerProviderFactory;
   readonly git: GitProviderFactory;
@@ -749,6 +787,7 @@ export class FakeIntegrations {
   constructor(options: FakeIntegrationsOptions) {
     this.state = new FakeIntegrationsState(options.now, options.sharedDir);
     this.issueTrackerAuth = new FakeIssueTrackerAuthProvider(this.state, options.jiraRedirectUri);
+    this.accountLinkers = { jira: new FakeUserAccountLinker(options.jiraRedirectUri) };
     this.gitAuth = new FakeGitAuthProvider(this.state, options.githubRedirectUri);
     this.issueTracker = {
       create: (connection) =>

@@ -6,6 +6,8 @@ import { CliAuthController } from "./cli-auth.controller.js";
 import { CliTokenAuthenticator } from "./cli-token-authenticator.service.js";
 import { CliTokenService } from "./cli-token.service.js";
 import { DeviceFlowService } from "./device-flow.service.js";
+import { FirstStepsController } from "./first-steps.controller.js";
+import { FirstStepsService } from "./first-steps.service.js";
 import { IdentityResolver } from "./identity-resolver.service.js";
 import { InvitationAcceptance } from "./invitation-acceptance.service.js";
 import { InvitationsController } from "./invitations.controller.js";
@@ -26,6 +28,7 @@ import { UserService } from "./users.service.js";
     InvitationsController,
     PlatformTenantsController,
     CliAuthController,
+    FirstStepsController,
   ],
   providers: [
     IdentityResolver,
@@ -38,6 +41,7 @@ import { UserService } from "./users.service.js";
     CliTokenService,
     CliTokenAuthenticator,
     DeviceFlowService,
+    FirstStepsService,
     // Guards globais, nesta ordem: autenticação → permissão.
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: PermissionGuard },

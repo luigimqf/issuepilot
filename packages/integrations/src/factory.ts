@@ -2,6 +2,7 @@ import type {
   GitAuthProvider,
   IssueTrackerAuthProvider,
 } from "./auth/integration-auth-provider.js";
+import type { UserAccountLinker } from "./auth/user-account-linker.js";
 import { FakeIntegrations } from "./fake/fake-integrations.js";
 import type { GitProviderFactory } from "./git/git-provider.js";
 import { GithubApp } from "./github/github-app.js";
@@ -9,6 +10,7 @@ import { GithubAuthProvider } from "./github/github-auth.js";
 import { GithubGitProviderFactory } from "./github/github-git-provider.js";
 import { GithubWebhookHandler } from "./github/github-webhook-handler.js";
 import type { IssueTrackerProviderFactory } from "./issue-tracker/issue-tracker-provider.js";
+import { JiraAccountLinker } from "./jira/jira-account-linker.js";
 import { JiraAuthProvider } from "./jira/jira-auth.js";
 import { JiraIssueTrackerFactory } from "./jira/jira-issue-tracker.js";
 import { JiraWebhookHandler } from "./jira/jira-webhook-handler.js";
@@ -17,6 +19,8 @@ import type { WebhookHandler } from "./webhooks/webhook-handler.js";
 /** Tudo o que a API e o worker usam dos fornecedores de integração. */
 export interface IntegrationProviders {
   issueTrackerAuth: IssueTrackerAuthProvider;
+  /** Vínculo da conta do próprio usuário, por fornecedor (feature 016). */
+  accountLinkers: { jira: UserAccountLinker };
   gitAuth: GitAuthProvider;
   issueTracker: IssueTrackerProviderFactory;
   git: GitProviderFactory;
@@ -97,6 +101,7 @@ export function createIntegrationProviders(
     });
     return {
       issueTrackerAuth: fake.issueTrackerAuth,
+      accountLinkers: fake.accountLinkers,
       gitAuth: fake.gitAuth,
       issueTracker: fake.issueTracker,
       git: fake.git,
@@ -122,6 +127,15 @@ export function createIntegrationProviders(
           clientId: env.JIRA_OAUTH_CLIENT_ID ?? "",
           clientSecret: env.JIRA_OAUTH_CLIENT_SECRET ?? "",
           redirectUri: env.JIRA_OAUTH_REDIRECT_URI ?? "",
+        }),
+      accountLinkers: () =>
+        lazy<IntegrationProviders["accountLinkers"]>({
+          jira: () =>
+            new JiraAccountLinker({
+              clientId: env.JIRA_OAUTH_CLIENT_ID ?? "",
+              clientSecret: env.JIRA_OAUTH_CLIENT_SECRET ?? "",
+              redirectUri: env.JIRA_OAUTH_REDIRECT_URI ?? "",
+            }),
         }),
       gitAuth: () =>
         new GithubAuthProvider(githubApp(), {

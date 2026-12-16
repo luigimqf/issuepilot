@@ -51,19 +51,22 @@ export class UserService {
     });
   }
 
-  /** PATCH /users/{id}: status (desativar/reativar) e conta do Jira, cada mudança auditada. */
+  /**
+   * PATCH /users/{id}: desativar ou reativar, com a mudança auditada. Desativar solta a conta do Jira da pessoa,
+   * para outra poder vinculá-la: o Admin não desfaz vínculo de ninguém (ADR-0016).
+   */
   async update(auth: UserAuth, userId: string, input: UserUpdateInput): Promise<User> {
     return this.db.withTenant(auth.tenantId, async (tx) => {
       const current = await identityRepo.lockUser(tx, userId);
       if (!current) throw ApiError.notFound("Usuário não encontrado.");
 
-      const event = (eventType: string) =>
+      const event = (eventType: string, extra: Record<string, string> = {}) =>
         appendEvent(tx, {
           tenantId: auth.tenantId,
           eventType,
           actorType: "user",
           actorId: auth.userId,
-          payload: { userId },
+          payload: { userId, ...extra },
         });
 
       if (input.status && input.status !== current.status) {
@@ -73,19 +76,17 @@ export class UserService {
           });
           await identityRepo.updateUser(tx, userId, { status: "deactivated" });
           await this.hooks.userDeactivated(tx, { tenantId: auth.tenantId, userId }, actorOf(auth));
+          if (current.issueTrackerAccountId !== null) {
+            await identityRepo.clearTrackerAccount(tx, userId, { disableAutoLink: false });
+            await event("user.issue_tracker_account_unlinked", {
+              provider: "jira",
+              reason: "user_deactivated",
+            });
+          }
           await event("user.deactivated");
         } else {
           await identityRepo.updateUser(tx, userId, { status: "active" });
           await event("user.reactivated");
-        }
-      }
-
-      if (input.issueTrackerAccountId !== undefined) {
-        const next = input.issueTrackerAccountId || null;
-        if (next !== current.issueTrackerAccountId) {
-          await identityRepo.updateUser(tx, userId, { issueTrackerAccountId: next });
-          // O id da conta é dado pessoal: o evento registra só quem e de quem.
-          await event("user.issue_tracker_account_updated");
         }
       }
 

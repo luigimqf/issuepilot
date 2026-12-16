@@ -2,14 +2,18 @@ import { Inject, Injectable } from "@nestjs/common";
 import type { Me, Role, Tenant, TenantSettingsInput } from "@issue-pilot/contracts";
 import { appendEvent, identityRepo, type DbClient } from "@issue-pilot/db";
 import type { UserAuth } from "../../common/guards/auth.types.js";
-import { DB_CLIENT } from "../../infra/tokens.js";
+import type { AppConfig } from "../../config.js";
+import { APP_CONFIG, DB_CLIENT } from "../../infra/tokens.js";
 import { toRole, toTenant, toUser } from "./mappers.js";
 
 const LAST_LOGIN_REFRESH_MS = 60 * 60 * 1000;
 
 @Injectable()
 export class TenantService {
-  constructor(@Inject(DB_CLIENT) private readonly db: DbClient) {}
+  constructor(
+    @Inject(DB_CLIENT) private readonly db: DbClient,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+  ) {}
 
   /** GET /me. O console chama ao abrir: registra o último acesso (no máximo uma vez por hora). */
   async me(auth: UserAuth): Promise<Me> {
@@ -24,6 +28,7 @@ export class TenantService {
         user: toUser(user, assignments),
         tenant: toTenant(auth.tenant),
         permissions: auth.permissions,
+        consoleUrl: this.config.appUrl,
       };
     });
   }

@@ -83,6 +83,8 @@ export interface RegisteredWebhooks {
 export interface IssueTrackerProvider {
   /** Chamada barata que prova que o token funciona; devolve quem é o usuário da conexão. */
   testConnection(): Promise<TrackerUser>;
+  /** Pessoa ativa do site com esta conta; nulo se não existe, está inativa ou não é conta de pessoa. */
+  findUser(accountId: string): Promise<TrackerUser | null>;
   /** Status de um projeto ou, sem `projectKey`, de todo o site. */
   listStatuses(projectKey?: string): Promise<TrackerStatus[]>;
   listAssignedIssues(user: { accountId: string }, filters?: IssueFilters): Promise<TrackerIssue[]>;

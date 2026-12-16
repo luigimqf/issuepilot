@@ -26,7 +26,6 @@ import {
   removeRoleAction,
   revokeInvitationAction,
   saveSettingsAction,
-  setJiraAccountAction,
   setUserStatusAction,
   type ActionResult,
 } from "./actions";
@@ -183,7 +182,6 @@ function People({
   const projectName = useProjectName();
   const [pending, startTransition] = useTransition();
   const [assignFor, setAssignFor] = useState<User | null>(null);
-  const [jiraFor, setJiraFor] = useState<User | null>(null);
   const [devicesFor, setDevicesFor] = useState<User | null>(null);
   const run = (action: () => Promise<ActionResult>) =>
     startTransition(async () => report(await action()));
@@ -254,15 +252,9 @@ function People({
                   </div>
                 </td>
                 <td className={`${td} hidden md:table-cell`}>
-                  {user.issueTrackerAccountId ? (
-                    <span className="font-mono text-xs" title={user.issueTrackerAccountId}>
-                      {user.issueTrackerAccountId.length > 12
-                        ? `${user.issueTrackerAccountId.slice(0, 12)}…`
-                        : user.issueTrackerAccountId}
-                    </span>
-                  ) : (
-                    <span className="text-muted-foreground">—</span>
-                  )}
+                  <span className={user.issueTrackerAccountLinked ? "" : "text-muted-foreground"}>
+                    {user.issueTrackerAccountLinked ? "Vinculada" : "Não vinculada"}
+                  </span>
                 </td>
                 <td className={td}>
                   <span className="inline-flex items-center gap-1.5">
@@ -298,9 +290,6 @@ function People({
                           <DropdownMenuItem onSelect={() => setAssignFor(user)}>
                             Atribuir papel
                           </DropdownMenuItem>
-                          <DropdownMenuItem onSelect={() => setJiraFor(user)}>
-                            Informar conta do Jira
-                          </DropdownMenuItem>
                           <DropdownMenuItem onSelect={() => setDevicesFor(user)}>
                             Dispositivos
                           </DropdownMenuItem>
@@ -326,7 +315,6 @@ function People({
         onClose={() => setAssignFor(null)}
         report={report}
       />
-      <JiraDialog user={jiraFor} onClose={() => setJiraFor(null)} report={report} />
       <UserDevicesDialog user={devicesFor} onClose={() => setDevicesFor(null)} />
     </Card>
   );
@@ -531,74 +519,6 @@ function AssignRoleDialog({
               </div>
             )}
             <RoleAndProjectFields roles={roles} />
-          </div>
-          <DialogFooter pending={pending} submitLabel="Salvar" />
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function JiraDialog({
-  user,
-  onClose,
-  report,
-}: {
-  user: User | null;
-  onClose: () => void;
-  report: (result: ActionResult) => void;
-}) {
-  const [pending, startTransition] = useTransition();
-  const [failure, setFailure] = useState<string | null>(null);
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!user) return;
-    const value = String(new FormData(event.currentTarget).get("jira") ?? "");
-    startTransition(async () => {
-      const result = await setJiraAccountAction(user.id, value);
-      if (result.ok) {
-        report(result);
-        onClose();
-      } else {
-        setFailure(result.message);
-      }
-    });
-  }
-
-  return (
-    <Dialog
-      open={user !== null}
-      onOpenChange={(open) => {
-        if (!open) {
-          setFailure(null);
-          onClose();
-        }
-      }}
-    >
-      <DialogContent
-        title="Informar conta do Jira"
-        description={user ? `${user.name} · ${user.email}` : undefined}
-      >
-        <form noValidate onSubmit={submit}>
-          <div className="flex flex-col gap-1.5 px-5 py-4">
-            <label htmlFor="jira" className="text-sm font-medium">
-              Conta do Jira
-            </label>
-            <input
-              id="jira"
-              name="jira"
-              type="text"
-              maxLength={128}
-              defaultValue={user?.issueTrackerAccountId ?? ""}
-              placeholder="5b10ac8d82e05b22cc7d4ef5"
-              aria-describedby="jira-ajuda"
-              className={cn(inputClass, "font-mono")}
-            />
-            <span id="jira-ajuda" className="text-xs text-muted-foreground">
-              Preencha só se o vínculo automático por e-mail não funcionar.
-            </span>
-            {failure && <FieldError id="jira-erro">{failure}</FieldError>}
           </div>
           <DialogFooter pending={pending} submitLabel="Salvar" />
         </form>

@@ -294,6 +294,41 @@ export class World {
   }
 
   /**
+   * Vincula a conta do Jira da pessoa pela API, como o navegador faria (feature 016): início em Minha conta e
+   * volta do fornecedor com o cookie do `state`. `code` escolhe o cenário do fake. Devolve o `resultado`.
+   */
+  async linkJiraAccount(person: Person, code: string): Promise<string | null> {
+    const started = await this.call<{ authorizeUrl: string; stateBinding: string }>(
+      "POST",
+      "/me/linked-accounts/jira/link",
+      { token: person.token },
+    );
+    if (started.status !== 200) {
+      throw new Error(`Início do vínculo falhou: ${JSON.stringify(started.body)}`);
+    }
+    const url = new URL(started.body.authorizeUrl);
+    url.searchParams.set("code", code);
+    const back = await this.request.fetch(url.toString(), {
+      maxRedirects: 0,
+      failOnStatusCode: false,
+      headers: { cookie: `${OAUTH_BINDING_COOKIE}=${started.body.stateBinding}` },
+    });
+    const location = back.headers()["location"];
+    return location ? new URL(location).searchParams.get("resultado") : null;
+  }
+
+  /** Conta do Jira gravada no usuário (a API nunca a devolve) e o responsável das tarefas dele. */
+  async trackerAccountOf(tenant: TenantFixture, userId: string): Promise<string | null> {
+    const rows = await this.asTenant(
+      tenant.id,
+      (tx) =>
+        tx<Array<{ issue_tracker_account_id: string | null }>>`
+          select issue_tracker_account_id from users where id = ${userId}`,
+    );
+    return rows[0]?.issue_tracker_account_id ?? null;
+  }
+
+  /**
    * Projeto pronto para a saúde da configuração (feature 008): Jira e GitHub conectados (fake), repositório
    * do fake vinculado, perfil do projeto, uma regra ativa, templates e DoR. Cada opção tira uma parte, para
    * o cenário que precisa dela pendente. Devolve os ids do projeto e do repositório.

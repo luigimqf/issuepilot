@@ -52,10 +52,6 @@ export async function setUserStatusAction(userId: string, status: "active" | "de
   return mutate(`/users/${userId}`, "PATCH", { status });
 }
 
-export async function setJiraAccountAction(userId: string, accountId: string) {
-  return mutate(`/users/${userId}`, "PATCH", { issueTrackerAccountId: accountId.trim() || null });
-}
-
 export async function saveSettingsAction(input: {
   gateIterationLimit: number;
   scopeChangeApprover: "po_only" | "po_or_tech_lead";

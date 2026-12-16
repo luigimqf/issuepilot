@@ -163,6 +163,18 @@ export class JiraIssueTracker implements IssueTrackerProvider {
     return user;
   }
 
+  async findUser(accountId: string): Promise<TrackerUser | null> {
+    let user: JiraUser & { active?: boolean; accountType?: string };
+    try {
+      user = await this.call("GET", `/user?${new URLSearchParams({ accountId })}`);
+    } catch (error) {
+      if (isIntegrationError(error, "not_found")) return null;
+      throw error;
+    }
+    // Conta de app ou de cliente do portal de atendimento não é de quem trabalha no site.
+    return user?.active === true && user.accountType === "atlassian" ? toUser(user) : null;
+  }
+
   async listStatuses(projectKey?: string): Promise<TrackerStatus[]> {
     const raw =
       projectKey === undefined

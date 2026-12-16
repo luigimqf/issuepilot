@@ -27,11 +27,17 @@ const PAGE_SIZE = 100;
 const issueKey = issueKeySchema.describe("Chave da tarefa no issue tracker (ex. PAG-42).");
 
 /** Aviso da lista quando a importação do issue tracker não aconteceu. */
-const SYNC_NOTICE: Partial<Record<IssueListSyncStatus, string>> = {
-  account_not_linked: ISSUE_INTAKE_MESSAGES.accountNotLinked,
-  tracker_unavailable: ISSUE_INTAKE_MESSAGES.trackerUnavailable,
-  timeout: ISSUE_INTAKE_MESSAGES.trackerUnavailable,
-};
+function syncNotice(sync: IssueListSyncStatus, consoleUrl: string): string | null {
+  switch (sync) {
+    case "account_not_linked":
+      return ISSUE_INTAKE_MESSAGES.accountNotLinked(consoleUrl);
+    case "tracker_unavailable":
+    case "timeout":
+      return ISSUE_INTAKE_MESSAGES.trackerUnavailable;
+    default:
+      return null;
+  }
+}
 
 const listLine = (issue: Issue) =>
   [
@@ -64,7 +70,7 @@ export function registerIssueTools(server: McpServer, deps: ToolDeps): void {
     },
     ({ status, type }) =>
       guarded(deps, "read", async () => {
-        const { token } = await deps.session.require("read");
+        const { token, me } = await deps.session.require("read");
         const invalidState = status?.find((value) => !ISSUE_STATES.includes(value as never));
         if (invalidState !== undefined) {
           throw new ToolError(ISSUE_INTAKE_MESSAGES.invalidState(invalidState));
@@ -96,7 +102,7 @@ export function registerIssueTools(server: McpServer, deps: ToolDeps): void {
           issues.length === 0
             ? ISSUE_INTAKE_MESSAGES.emptyList
             : dataBlock("tarefas", "Tarefas atribuídas a você", issues.map(listLine));
-        const notice = SYNC_NOTICE[sync];
+        const notice = syncNotice(sync, me.consoleUrl);
         return text(notice ? `${body}\n\n${notice}` : body);
       }),
   );

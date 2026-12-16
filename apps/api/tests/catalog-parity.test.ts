@@ -14,6 +14,12 @@ describe("catálogo de identidade: domínio = contrato", () => {
   });
 });
 
+describe("primeiros passos: domínio = contrato (feature 016)", () => {
+  it("ids, na mesma ordem", () => {
+    expect([...domain.FIRST_STEP_IDS]).toEqual([...contracts.FIRST_STEP_IDS]);
+  });
+});
+
 describe("catálogo do CLI: domínio = contrato (feature 007)", () => {
   it("agentes do plugin, motivos de revogação e alfabeto do código", () => {
     expect([...domain.AGENT_NAMES]).toEqual([...contracts.AGENT_NAMES]);

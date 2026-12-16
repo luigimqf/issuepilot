@@ -81,19 +81,33 @@ export const users = pgTable(
     workosUserId: text("workos_user_id").notNull(),
     email: citext("email").notNull(),
     name: text("name").notNull(),
+    /** Conta do Jira, vinculada pelo próprio usuário ou pelo e-mail (ADR-0016); nunca sai pela API. */
     issueTrackerAccountId: text("issue_tracker_account_id"),
+    issueTrackerAccountName: text("issue_tracker_account_name"),
+    /** A pessoa desvinculou a própria conta: o vínculo por e-mail não vale para ela até vincular de novo. */
+    issueTrackerAutoLinkDisabledAt: timestamp("issue_tracker_auto_link_disabled_at", {
+      withTimezone: true,
+    }),
     gitAccountLogin: text("git_account_login"),
     status: text("status", { enum: ["active", "deactivated"] })
       .notNull()
       .default("active"),
     lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+    firstStepsDismissedAt: timestamp("first_steps_dismissed_at", { withTimezone: true }),
+    /** Passos informativos marcados como feitos (ids de `FirstStepId`). */
+    firstStepsAcknowledged: text("first_steps_acknowledged")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
     ...timestamps,
   },
   (t) => [
     unique("users_tenant_id_id_key").on(t.tenantId, t.id),
     unique("users_tenant_id_email_key").on(t.tenantId, t.email),
     unique("users_tenant_id_workos_user_id_key").on(t.tenantId, t.workosUserId),
-    index("users_tenant_id_issue_tracker_account_id_idx").on(t.tenantId, t.issueTrackerAccountId),
+    uniqueIndex("users_tracker_account_key")
+      .on(t.tenantId, t.issueTrackerAccountId)
+      .where(sql`${t.issueTrackerAccountId} is not null`),
     check("users_status_check", sql`${t.status} in ('active', 'deactivated')`),
   ],
 );

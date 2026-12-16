@@ -180,6 +180,117 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "410": { $ref: "#/components/responses/InvitationExpired" }
+  /me/linked-accounts:
+    get:
+      tags: [identity]
+      summary: Contas externas do próprio usuário (tela Minha conta)
+      description: |
+        Um item por fornecedor (hoje, só o Jira). Nenhuma permissão é exigida: cada um só vê a própria conta.
+        Só a sessão do console; token de CLI → 403.
+      operationId: listLinkedAccounts
+      x-feature: 016-conta-jira-primeiros-passos
+      responses:
+        "200":
+          description: Contas
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/LinkedAccount" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /me/linked-accounts/{provider}/link:
+    post:
+      tags: [identity]
+      summary: Iniciar o vínculo da própria conta (login no fornecedor)
+      description: |
+        Devolve a URL de autorização, só com o escopo `read:me` (ADR-0016). A volta chega em
+        `GET /integrations/{provider}/oauth/callback`. Com uma conta já vinculada, a nova a substitui.
+        Só a sessão do console; token de CLI → 403. Sem o fornecedor conectado ao tenant → 409 CONFLICT ("O Jira
+        ainda não está conectado. Um Admin precisa conectá-lo em Integrações."); com a integração em erro → 424
+        ("Não foi possível vincular a conta do Jira. Tente de novo.").
+      operationId: startAccountLink
+      x-feature: 016-conta-jira-primeiros-passos
+      parameters:
+        - $ref: "#/components/parameters/LinkedAccountProvider"
+      responses:
+        "200":
+          description: URL para redirecionar o usuário
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountLinkStart" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "424": { $ref: "#/components/responses/IntegrationUnavailable" }
+  /me/linked-accounts/{provider}:
+    delete:
+      tags: [identity]
+      summary: Desvincular a própria conta
+      description: |
+        Quem desvincula sai do vínculo automático por e-mail até vincular de novo, e continua responsável pelas
+        tarefas. Sem conta vinculada também responde 204, sem evento. Só a sessão do console; token de CLI → 403.
+      operationId: unlinkAccount
+      x-feature: 016-conta-jira-primeiros-passos
+      parameters:
+        - $ref: "#/components/parameters/LinkedAccountProvider"
+      responses:
+        "204": { description: Desvinculada }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /me/first-steps:
+    get:
+      tags: [identity]
+      summary: Primeiros passos do usuário, conforme as permissões
+      description: |
+        `visible` é falso quando a pessoa dispensou a lista, quando tudo está feito, quando nenhum passo cabe a
+        ela ou enquanto o assistente de onboarding está aberto para ela (`users.manage` com o onboarding do tenant
+        por terminar). Só a sessão do console; token de CLI → 403.
+      operationId: getFirstSteps
+      x-feature: 016-conta-jira-primeiros-passos
+      responses:
+        "200":
+          description: Passos
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FirstSteps" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /me/first-steps/dismiss:
+    post:
+      tags: [identity]
+      summary: Dispensar os primeiros passos (só para o próprio usuário)
+      operationId: dismissFirstSteps
+      x-feature: 016-conta-jira-primeiros-passos
+      responses:
+        "204": { description: Dispensados }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /me/first-steps/{step}/acknowledge:
+    post:
+      tags: [identity]
+      summary: Marcar como feito um passo informativo
+      description: |
+        Só passo informativo: os outros saem do estado do usuário (400). Passo que não cabe às permissões do
+        usuário → 404. Marcar de novo não muda nada.
+      operationId: acknowledgeFirstStep
+      x-feature: 016-conta-jira-primeiros-passos
+      parameters:
+        - { name: step, in: path, required: true, schema: { $ref: "#/components/schemas/FirstStepId" } }
+      responses:
+        "200":
+          description: Passos atualizados
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FirstSteps" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /tenant:
     get:
       tags: [identity]
@@ -258,10 +369,12 @@ paths:
   /users/{userId}:
     patch:
       tags: [identity]
-      summary: Desativar/reativar usuário ou informar a conta do Jira
+      summary: Desativar ou reativar usuário
       description: |
         Desativar revoga todos os tokens de CLI do usuário na mesma transação, com um evento `cli_token.revoked`
-        por token (`reason: user_deactivated`).
+        por token (`reason: user_deactivated`), e solta a conta do Jira vinculada, com um evento
+        `user.issue_tracker_account_unlinked` (`reason: user_deactivated`). A conta do Jira não é aceita aqui:
+        cada usuário vincula a própria (ADR-0016). Qualquer campo desconhecido → 400.
       operationId: updateUser
       x-permission: users.manage
       x-feature: 001-tenancy-rbac
@@ -274,15 +387,16 @@ paths:
             schema:
               type: object
               minProperties: 1
+              additionalProperties: false
               properties:
                 status: { type: string, enum: [active, deactivated] }
-                issueTrackerAccountId: { type: [string, "null"], maxLength: 128 }
       responses:
         "200":
           description: Atualizado
           content:
             application/json:
               schema: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -977,6 +1091,10 @@ paths:
     get:
       tags: [integrations]
       summary: Callback do OAuth/instalação; redireciona ao console
+      description: |
+        Atende dois propósitos, gravados no `state` ao iniciar: a conexão do tenant
+        (`startIntegrationOAuth`, feature 002) e, no Jira, o vínculo da conta do próprio usuário
+        (`startAccountLink`, feature 016). Um `state` nunca serve ao outro propósito.
       operationId: integrationOAuthCallback
       security: []
       x-feature: 002-integracoes
@@ -1002,6 +1120,11 @@ paths:
             status do mapeamento, do site anterior, foram limpos e as labels mantidas; com escopos faltando, vale
             `escopos`) e `erro` (state inválido, cookie ausente ou diferente, fornecedor fora do ar, posse não confirmada ou
             quem iniciou perdeu o acesso). Com o cookie ausente ou diferente, nada é gravado e o `state` fica consumido.
+
+            No vínculo da conta do usuário, redireciona para `<APP_URL>/minha-conta?resultado=<r>`, com `vinculada`,
+            `cancelado`, `outro_site` (a conta não existe ou não está ativa no site conectado ao tenant), `em_uso`
+            (vinculada a outro usuário do tenant) ou `erro` (state inválido, vencido ou sem o cookie, fornecedor fora
+            do ar, integração desconectada ou em erro, usuário ou tenant inativo). Só `vinculada` grava.
   /integrations/{integrationId}/test:
     post:
       tags: [integrations]
@@ -2637,6 +2760,11 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    LinkedAccountProvider:
+      name: provider
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/LinkedAccountProvider" }
     Provider:
       name: provider
       in: path
@@ -2711,10 +2839,11 @@ components:
         onboardingStep: { type: string, enum: [company, integrations, users, rules_and_documents, first_project, done] }
     Me:
       type: object
-      required: [user, tenant, permissions]
+      required: [user, tenant, permissions, consoleUrl]
       properties:
         user: { $ref: "#/components/schemas/User" }
         tenant: { $ref: "#/components/schemas/Tenant" }
+        consoleUrl: { type: string, format: uri, description: endereço do console (`APP_URL`), sem barra no fim }
         permissions:
           type: array
           description: permissões efetivas; projectId nulo = tenant inteiro
@@ -2726,15 +2855,46 @@ components:
               projectId: { type: [string, "null"], format: uuid }
     User:
       type: object
-      required: [id, email, name, status]
+      required: [id, email, name, status, issueTrackerAccountLinked]
       properties:
         id: { type: string, format: uuid }
         email: { type: string, format: email }
         name: { type: string }
         status: { type: string, enum: [active, deactivated] }
-        issueTrackerAccountId: { type: [string, "null"] }
+        issueTrackerAccountLinked: { type: boolean, description: se a conta do Jira está vinculada; o id nunca sai pela API }
         roleAssignments: { type: array, items: { $ref: "#/components/schemas/RoleAssignment" } }
         lastLoginAt: { type: [string, "null"], format: date-time }
+    LinkedAccountProvider: { type: string, enum: [jira] }
+    LinkedAccount:
+      type: object
+      required: [provider, linked, accountName, available]
+      properties:
+        provider: { $ref: "#/components/schemas/LinkedAccountProvider" }
+        linked: { type: boolean }
+        accountName: { type: [string, "null"], description: nome da conta no fornecedor; nulo sem vínculo ou em vínculo anterior à feature 016 }
+        available: { type: boolean, description: o fornecedor está conectado ao tenant (dá para vincular) }
+    AccountLinkStart:
+      type: object
+      required: [authorizeUrl, stateBinding]
+      properties:
+        authorizeUrl: { type: string, format: uri }
+        stateBinding: { type: string, description: "SHA-256 do `state` em base64url; o console o grava no cookie `ip_oauth_binding`, como em `startIntegrationOAuth`" }
+    FirstStepId:
+      type: string
+      enum: [link_jira_account, install_plugin, check_repository, review_rules, review_issue_templates, review_pending_approvals]
+    FirstStep:
+      type: object
+      required: [id, done, informative]
+      properties:
+        id: { $ref: "#/components/schemas/FirstStepId" }
+        done: { type: boolean }
+        informative: { type: boolean, description: a pessoa marca como feito; os outros saem do estado do usuário }
+    FirstSteps:
+      type: object
+      required: [visible, steps]
+      properties:
+        visible: { type: boolean }
+        steps: { type: array, items: { $ref: "#/components/schemas/FirstStep" } }
     Role:
       type: object
       required: [id, key, name, permissions]

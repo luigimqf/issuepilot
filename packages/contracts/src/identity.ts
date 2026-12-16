@@ -123,17 +123,20 @@ export const userSchema = z.object({
   email: z.email(),
   name: z.string(),
   status: z.enum(USER_STATUSES),
-  issueTrackerAccountId: z.string().nullable().optional(),
+  /** Se a conta do Jira está vinculada; o id da conta nunca sai pela API (ADR-0016). */
+  issueTrackerAccountLinked: z.boolean(),
   roleAssignments: z.array(roleAssignmentSchema).optional(),
   lastLoginAt: z.iso.datetime().nullable().optional(),
 });
 export type User = z.infer<typeof userSchema>;
 
-/** Corpo de PATCH /users/{userId} (minProperties: 1). */
+/**
+ * Corpo de PATCH /users/{userId} (minProperties: 1). Estrito: a conta do Jira, que o Admin informava até a
+ * feature 016, é recusada mesmo junto com outro campo (cada usuário vincula a própria, ADR-0016).
+ */
 export const userUpdateInputSchema = z
-  .object({
+  .strictObject({
     status: z.enum(USER_STATUSES).optional(),
-    issueTrackerAccountId: z.string().trim().max(128).nullable().optional(),
   })
   .refine((value) => Object.keys(value).length > 0, { error: "Informe ao menos um campo." });
 export type UserUpdateInput = z.infer<typeof userUpdateInputSchema>;
@@ -159,6 +162,8 @@ export const meSchema = z.object({
   user: userSchema,
   tenant: tenantSchema,
   permissions: z.array(effectivePermissionSchema),
+  /** Endereço do console (`APP_URL`), para o plugin apontar telas. */
+  consoleUrl: z.url(),
 });
 export type Me = z.infer<typeof meSchema>;
 

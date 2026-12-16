@@ -1,6 +1,8 @@
 export * from "./common.js";
 export { healthResponseSchema, type HealthResponse } from "./health.js";
 export * from "./identity.js";
+export * from "./linked-accounts.js";
+export * from "./first-steps.js";
 export * from "./cli.js";
 export * from "./integrations.js";
 export * from "./projects.js";

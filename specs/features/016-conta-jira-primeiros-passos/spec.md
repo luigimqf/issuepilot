@@ -1,8 +1,8 @@
 # Feature 016 — Vínculo da própria conta do Jira e primeiros passos por papel
 
-- **Requisitos do PRD:** RF-029, RF-030. Altera a decisão Q9 da feature 001 (RF-002).
-- **Status:** aprovada
-- **Aprovada por / em:** Luigi, 2026-12-14
+- **Requisitos do PRD:** RF-029, RF-030. Altera a decisão Q9 da feature 001 (RF-003).
+- **Status:** implementada em 2026-12-15; roteiro manual (T30) aprovado em 2026-12-16
+- **Aprovada por / em:** Luigi, 2026-12-14; reconfirmada em 2026-12-15
 
 ## Problema
 
@@ -23,8 +23,8 @@ Cada usuário vincula as próprias contas externas (hoje, a do Jira), sem depend
 
 - Tela **Minha conta**, para todo usuário, com a seção **Contas vinculadas** (um item por fornecedor; hoje, só o Jira): mostra a conta vinculada e permite vincular, trocar e desvincular a própria.
 - Vínculo por **login na Atlassian** (P1): o usuário autoriza, o servidor lê o id da conta e confere que ela existe no site do Jira conectado ao tenant. Nenhum token do usuário fica guardado.
-- **Primeiros passos** na tela Início para quem não é Tenant Admin: lista de passos calculada pelas permissões, com o estado de cada um (feito ou pendente), que some quando tudo está feito ou quando a pessoa dispensa.
-- Etapa "Sua conta do Jira" para o Tenant Admin que também executa a pipeline (depois do assistente de onboarding, na mesma lista de primeiros passos).
+- **Primeiros passos** na tela Início: lista de passos calculada pelas permissões (para quem tem `users.manage`, só depois do assistente de onboarding), com o estado de cada um (feito ou pendente), que some quando tudo está feito ou quando a pessoa dispensa.
+- Desvincular, trocar ou desativar não tira a pessoa do lugar de responsável pelas tarefas (P11).
 - Texto do aviso do `/issue-pilot:list` sem conta vinculada passa a apontar para a tela Minha conta.
 - O campo "Conta do Jira" e a ação "Informar conta do Jira" saem da tela Usuários e papéis; a coluna vira só leitura. `PATCH /users/{id}` deixa de aceitar a conta.
 - Desativar um usuário solta as contas vinculadas dele.
@@ -76,6 +76,17 @@ Funcionalidade: Vincular a própria conta do Jira
     Quando clico em "Desvincular" e confirmo
     Então vejo "Conta do Jira desvinculada." e o /issue-pilot:list volta a avisar que falta o vínculo
 
+  Cenário: Desvincular mantém o responsável
+    Dado que tenho a conta vinculada e sou responsável pela tarefa "PAG-42"
+    Quando desvinculo a conta e a tarefa é lida de novo no Jira, com o mesmo responsável
+    Então continuo responsável por "PAG-42"
+    E o /issue-pilot:list não importa tarefas do Jira, mostra "PAG-42" e avisa que falta o vínculo
+
+  Cenário: Quem desvincula não é vinculado de novo pelo e-mail
+    Dado que desvinculei a minha conta e o Jira expõe o meu e-mail
+    Quando uma tarefa atribuída a mim entra na pipeline
+    Então continuo sem conta vinculada até vincular em "Minha conta"
+
   Cenário: Admin não informa conta de ninguém
     Dado que sou Tenant Admin
     Quando abro "Usuários e papéis"
@@ -89,7 +100,7 @@ Funcionalidade: Vincular a própria conta do Jira
 
   Cenário: Volta forjada
     Dado uma chamada à volta da autorização sem o estado emitido para a minha sessão
-    Então recebo erro e nada é gravado
+    Então vejo "Não foi possível vincular a conta do Jira. Tente de novo." e nada é gravado
 
   Cenário: Aviso do CLI aponta para a tela
     Dado que estou logado no CLI sem conta do Jira vinculada
@@ -106,7 +117,7 @@ Funcionalidade: Primeiros passos por papel
   Cenário: Tech Lead no primeiro acesso
     Dado que sou Tech Lead
     Quando entro no console
-    Então vejo os passos do Developer e mais: conhecer as regras do projeto, conhecer Aprovações pendentes
+    Então vejo os passos do Developer e mais: conhecer as regras do projeto, conferir os templates de tarefa, conhecer Aprovações pendentes
 
   Cenário: PO no primeiro acesso
     Dado que sou PO
@@ -128,6 +139,12 @@ Funcionalidade: Primeiros passos por papel
     Quando entro no console
     Então vejo o assistente de onboarding, e não os primeiros passos
 
+  Cenário: Tenant Admin depois do onboarding
+    Dado que sou Tenant Admin e o onboarding do tenant terminou
+    Quando entro no console
+    Então vejo: conhecer as regras do projeto, conferir os templates de tarefa, conhecer Aprovações pendentes
+    E não vejo os passos do CLI
+
   Cenário: Usuário com mais de um papel
     Dado que sou Tech Lead e PO
     Então vejo a união dos passos, sem repetição
@@ -148,20 +165,20 @@ Os passos saem das permissões efetivas, como o menu, e não do nome do papel.
 
 ## Interface
 
-- **Telas/mockups:** a criar e aprovar antes do frontend (P6): `design/telas/minha-conta.html` e o bloco "Primeiros passos" em `design/telas/inicio.html` (ou no mockup do Início que existir).
+- **Telas/mockups** (aprovados em 2026-12-15): `design/telas/minha-conta.html`, o bloco "Primeiros passos" em `design/telas/inicio.html` e `design/telas/usuarios-e-papeis.html` (coluna só leitura).
 - **Endpoints (a entrar no contrato no plano):**
   - `GET /me/linked-accounts` (um item por fornecedor, com o nome da conta)
   - `POST /me/linked-accounts/{provider}/link` (devolve a URL de autorização)
-  - `GET /me/linked-accounts/{provider}/callback` (volta do fornecedor)
+  - a volta do fornecedor usa a rota que já existe, `GET /integrations/{provider}/oauth/callback` (decisão de margem do plano)
   - `DELETE /me/linked-accounts/{provider}`
   - `PATCH /users/{id}` perde `issueTrackerAccountId`
-  - `GET /me/first-steps` e `POST /me/first-steps/dismiss`
-- **Entidades afetadas:** `User` (colunas novas para a dispensa dos primeiros passos e para os passos informativos marcados); eventos `user.issue_tracker_account_linked` (agora também com ator `user`) e `user.issue_tracker_account_unlinked`.
-- **Configuração fora do código:** o app OAuth da Atlassian precisa da API "User identity" com o escopo `read:me` e de mais uma URL de volta. Passo manual no painel da Atlassian, a detalhar no roteiro.
+  - `GET /me/first-steps`, `POST /me/first-steps/dismiss` e `POST /me/first-steps/{step}/acknowledge`
+- **Entidades afetadas:** `User` (nome da conta, saída do vínculo automático, dispensa dos primeiros passos e passos informativos marcados); `Issue` (conta do responsável no tracker, para manter o responsável sem vínculo); eventos `user.issue_tracker_account_linked` (agora também com ator `user`) e `user.issue_tracker_account_unlinked`.
+- **Configuração fora do código:** o app OAuth da Atlassian precisa da API "User identity" com o escopo `read:me` (feito na T01). A URL de volta é a mesma das integrações.
 
 ## Textos da interface
 
-Todos propostos; a aprovação é junto com o mockup.
+Aprovados por Luigi em 2026-12-15, com os mockups (T20).
 
 | Onde | Texto |
 |---|---|
@@ -178,11 +195,27 @@ Todos propostos; a aprovação é junto com o mockup.
 | Conta de outro site | Esta conta não faz parte do Jira conectado à empresa. Entre na Atlassian com a conta que você usa no trabalho. |
 | Conta em uso | Esta conta do Jira já está vinculada a outro usuário. |
 | Cancelado | Vínculo cancelado. Nada foi alterado. |
+| Outras falhas do vínculo (P14) | Não foi possível vincular a conta do Jira. Tente de novo. |
 | Jira não conectado | O Jira ainda não está conectado. Um Admin precisa conectá-lo em Integrações. |
 | Aviso do CLI (substitui o da 010) | Sua conta do Jira ainda não está vinculada. Vincule em {APP_URL}/minha-conta. |
 | Título dos primeiros passos | Primeiros passos |
 | Dispensar | Dispensar |
 | Tudo feito | Tudo pronto. Você já pode usar o Issue-Pilot. |
+| Abertura de Minha conta | As contas que o Issue-Pilot usa para achar o seu trabalho. Só você pode vincular ou desvincular as suas. |
+| Ajuda do botão principal | Você entra na Atlassian com a conta do trabalho. O Issue-Pilot lê só o id e o nome da conta, e não guarda o acesso. |
+| Com conta, sem o nome (vínculo antigo) | Vinculada |
+| Confirmação do desvínculo, título | Desvincular a conta do Jira? |
+| Confirmação do desvínculo, texto | As tarefas novas atribuídas a você no Jira deixam de aparecer no /issue-pilot:list até você vincular de novo. Você continua responsável pelas que já estão no Issue-Pilot. |
+| Falha ao desvincular | Não foi possível desvincular a conta do Jira. Tente de novo. |
+| Estado do passo | Feito · Pendente |
+| Marcar passo informativo | Marcar como feito |
+| Passo — conta do Jira | Para as suas tarefas aparecerem no /issue-pilot:list. |
+| Passo — plugin | Instale o plugin issue-pilot no Claude Code e rode /issue-pilot:login. |
+| Passo — repositório | Rode o comando na pasta do repositório. Ele mostra o que falta configurar. |
+| Passo — regras | São elas que a IA precisa seguir em cada entrega. |
+| Passo — templates | Eles dizem quais campos cada tipo de tarefa precisa ter. |
+| Passo — aprovações | É onde aparecem os pedidos que esperam a sua decisão. |
+| Botões dos passos | Abrir Minha conta · Abrir Meus dispositivos · Abrir Regras · Abrir Templates de tarefa · Abrir Aprovações pendentes |
 
 ## Decisões registradas
 
@@ -204,6 +237,22 @@ Aprovadas por Luigi em 2026-12-14 (recomendações de P1 a P9, com uma mudança 
 - **P7 (mudada pela regra geral):** só o próprio usuário vincula, troca e desvincula.
 - **P8:** nada é bloqueado; passo pendente no Início e aviso no CLI.
 - **P9:** o e-mail de convite não muda.
+
+Respondidas por Luigi em 2026-12-15, na conferência da spec contra o código e as features 001, 007, 008 e 010:
+
+- **P10:** quem desvincula a própria conta sai do vínculo automático por e-mail até vincular de novo em Minha conta. A desativação não tira a pessoa do vínculo automático.
+- **P11 (decisão do Luigi, diferente da proposta):** desvincular, trocar de conta ou ser desativado **mantém** a pessoa como responsável pelas tarefas. O responsável só muda quando muda no Jira, ou quando outro usuário vincula aquela conta. Passo que precise dos dados do usuário no Jira, ou que aja por ele, **para e diz que falta a conexão**. Hoje o único passo assim é a importação do `/issue-pilot:list`: ela não roda, e o comando mostra o aviso junto com as tarefas já gravadas. Nenhum outro comando usa a conta do usuário (comentários e transições saem pela conta da integração), então nenhum outro para. A regra vale para qualquer passo futuro desse tipo.
+- **P12:** vale a tabela de passos; o cenário do Tech Lead ganhou "conferir os templates de tarefa".
+- **P13:** terminado o onboarding, o Tenant Admin vê os passos das permissões dele, como os demais.
+- **P14:** texto único para as outras falhas do vínculo (estado forjado ou vencido, Atlassian fora do ar, integração do Jira a reconectar).
+
+### O que mudou na execução (2026-12-15)
+
+- **Corrida pela mesma conta na entrada de tarefas:** sem o savepoint previsto no plano. A entrada já refaz a transação em violação de unicidade, e na segunda passada acha o dono da conta.
+- **`User` em outras respostas:** o responsável da tarefa e o autor do feedback usam o mesmo schema. O id da conta, que saía neles, também deixou de sair.
+- **Falha ao carregar os primeiros passos:** o bloco não aparece e o resto do Início continua funcionando.
+- **Limite conhecido:** quem abre `/minha-conta` pelo link do CLI sem estar logado cai no Início depois do login (o retorno livre é proibido pela armadilha da 007).
+- **Conferido no roteiro manual (2026-12-16):** com o Jira real, a conta de fora do site recebe o aviso de outro site e a conta anterior continua vinculada. O adapter trata 404, conta inativa e conta que não é de pessoa como "outro site"; qualquer outra resposta vira a falha genérica.
 
 ## Perguntas em aberto
 

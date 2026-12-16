@@ -165,3 +165,22 @@ export function planIntake(input: IntakeInput): IntakePlan {
     comment: !passed && (dorChanged || transitionTo === "needs_info"),
   };
 }
+
+/**
+ * Responsável da tarefa depois de uma leitura do tracker (feature 016, P11). Desvincular, trocar de conta ou ser
+ * desativado não tira a pessoa do lugar: sem usuário vinculado à conta, fica quem estava, desde que a conta no
+ * tracker seja a mesma da última leitura. Conta diferente, ou nenhuma, quer dizer que o responsável mudou lá.
+ */
+export function resolveKeptAssignee(input: {
+  /** Tarefa já na pipeline; nula se está entrando agora. */
+  current: { assigneeUserId: string | null; externalAssigneeId: string | null } | null;
+  /** Conta do responsável nesta leitura. */
+  externalAssigneeId: string | null;
+  /** Usuário vinculado a essa conta. */
+  linkedUserId: string | null;
+}): string | null {
+  const { current, externalAssigneeId, linkedUserId } = input;
+  if (externalAssigneeId === null) return null;
+  if (linkedUserId !== null) return linkedUserId;
+  return current?.externalAssigneeId === externalAssigneeId ? current.assigneeUserId : null;
+}

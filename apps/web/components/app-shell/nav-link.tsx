@@ -11,6 +11,7 @@ import {
   Laptop,
   Plug,
   Scale,
+  User,
   Users,
 } from "lucide-react";
 import Link from "next/link";
@@ -30,6 +31,7 @@ const ICONS = {
   book: BookOpen,
   inbox: Inbox,
   laptop: Laptop,
+  user: User,
 } as const;
 
 export function NavLink({

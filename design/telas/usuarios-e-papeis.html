@@ -7,6 +7,7 @@
     <!--
       Mockup da feature 001 (RF-003): tela Usuários e papéis + seção Configurações da pipeline.
       Feature 007 (RF-011): ação "Dispositivos" no menu "Mais ações" de cada usuário (estados "Dispositivos").
+      Feature 016 (RF-029): a conta do Jira é só leitura; cada pessoa vincula a própria em Minha conta.
       Textos da tabela "Textos da interface" de specs/features/001-tenancy-rbac/spec.md.
       Textos marcados com o selo "proposto" NÃO estão na spec e precisam de aprovação.
       Cores, fontes e raios de design/tokens.json (claro e escuro).
@@ -223,7 +224,6 @@
       <button data-state="lista" aria-pressed="true">Lista</button>
       <button data-state="convite">Diálogo de convite</button>
       <button data-state="convite-erro">Convite com erro</button>
-      <button data-state="conta-jira">Conta do Jira</button>
       <button data-state="dispositivos">Dispositivos (feature 007)</button>
       <button data-state="dispositivos-vazio">Dispositivos: nenhum</button>
       <button data-state="erros">Erros e sucesso</button>
@@ -289,14 +289,14 @@
                 <tr>
                   <td><div class="person"><span>Luigi Souza</span><small>luigi@acme.com</small></div></td>
                   <td><div class="badges"><span class="badge">Tenant Admin <button aria-label="Remover papel Tenant Admin"><svg class="icon" style="width:12px;height:12px"><use href="#i-x" /></svg></button></span></div></td>
-                  <td class="hide-sm subtle">—</td>
+                  <td class="hide-sm subtle">Não vinculada</td>
                   <td><span class="status"><span class="dot"></span>Ativo</span></td>
                   <td><div class="actions"><button class="btn btn-ghost btn-sm" aria-label="Mais ações para Luigi Souza"><svg class="icon"><use href="#i-more" /></svg></button></div></td>
                 </tr>
                 <tr>
                   <td><div class="person"><span>Marina Lopes</span><small>marina@acme.com</small></div></td>
                   <td><div class="badges"><span class="badge">Tech Lead <button aria-label="Remover papel Tech Lead"><svg class="icon" style="width:12px;height:12px"><use href="#i-x" /></svg></button></span></div></td>
-                  <td class="hide-sm mono">5b10ac8d82e0…</td>
+                  <td class="hide-sm">Vinculada</td>
                   <td><span class="status"><span class="dot"></span>Ativo</span></td>
                   <td><div class="actions"><button class="btn btn-ghost btn-sm" aria-label="Mais ações para Marina Lopes"><svg class="icon"><use href="#i-more" /></svg></button></div></td>
                 </tr>
@@ -308,14 +308,14 @@
                       <button class="btn btn-ghost btn-sm" style="height:22px">+ Atribuir papel<span class="proposed">proposto</span></button>
                     </div>
                   </td>
-                  <td class="hide-sm subtle">—</td>
+                  <td class="hide-sm subtle">Não vinculada</td>
                   <td><span class="status"><span class="dot"></span>Ativo</span></td>
                   <td><div class="actions"><button class="btn btn-ghost btn-sm" aria-label="Mais ações para Ana Ribeiro"><svg class="icon"><use href="#i-more" /></svg></button></div></td>
                 </tr>
                 <tr>
                   <td><div class="person"><span>Pedro Alves</span><small>pedro@acme.com</small></div></td>
                   <td><div class="badges"><span class="badge">PO / PM</span></div></td>
-                  <td class="hide-sm subtle">—</td>
+                  <td class="hide-sm subtle">Não vinculada</td>
                   <td><span class="status"><span class="dot off"></span>Desativado<span class="proposed">proposto</span></span></td>
                   <td><div class="actions"><button class="btn btn-sm">Reativar<span class="proposed">proposto</span></button></div></td>
                 </tr>
@@ -323,7 +323,7 @@
             </table>
           </div>
           <p class="help" style="padding: 0 1rem 0.75rem" data-hide="vazio">
-            Menu "Mais ações": Atribuir papel · Informar conta do Jira · Desativar<span class="proposed">proposto</span>
+            Menu "Mais ações": Atribuir papel · Dispositivos · Desativar<span class="proposed">proposto</span>
           </p>
           <div class="empty" data-show="vazio">
             <svg><use href="#i-users" /></svg>
@@ -447,27 +447,6 @@
       </div>
     </div>
 
-    <!-- ───────────── Diálogo: conta do Jira ───────────── -->
-    <div class="overlay" id="jira-dialog" hidden>
-      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="jira-title">
-        <header>
-          <h2 id="jira-title">Informar conta do Jira<span class="proposed">proposto</span></h2>
-          <p class="subtle" style="margin: 0.25rem 0 0">Ana Ribeiro · ana@acme.com</p>
-        </header>
-        <div class="body">
-          <div class="field">
-            <label for="jira">Conta do Jira</label>
-            <input id="jira" type="text" class="mono" placeholder="5b10ac8d82e05b22cc7d4ef5" />
-            <span class="help">Preencha só se o vínculo automático por e-mail não funcionar.</span>
-          </div>
-        </div>
-        <footer>
-          <button class="btn">Cancelar<span class="proposed">proposto</span></button>
-          <button class="btn btn-primary">Salvar<span class="proposed">proposto</span></button>
-        </footer>
-      </div>
-    </div>
-
     <!-- ───────────── Diálogo: dispositivos de um usuário (feature 007) ─────────────
          Aberto por "Mais ações" → "Dispositivos" na linha do usuário (item novo do menu, proposto).
          Só quem tem users.manage vê a ação. Revogar pede confirmação no próprio diálogo. -->
@@ -534,7 +513,6 @@
       const consoleView = document.getElementById("console");
       const noTenant = document.getElementById("no-tenant");
       const invite = document.getElementById("invite-dialog");
-      const jira = document.getElementById("jira-dialog");
       const devices = document.getElementById("devices-dialog");
 
       function setState(state) {
@@ -542,7 +520,6 @@
         consoleView.hidden = state === "sem-tenant";
         noTenant.hidden = state !== "sem-tenant";
         invite.hidden = !(state === "convite" || state === "convite-erro");
-        jira.hidden = state !== "conta-jira";
         devices.hidden = !(state === "dispositivos" || state === "dispositivos-vazio");
         document.querySelectorAll("[data-show]").forEach((el) => (el.hidden = el.dataset.show !== state));
         document.querySelectorAll("[data-hide]").forEach((el) => (el.hidden = el.dataset.hide === state));

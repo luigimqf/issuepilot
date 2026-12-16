@@ -12,6 +12,7 @@ import {
   normalizeFieldLabel,
   OPT_IN_LABEL,
   planIntake,
+  resolveKeptAssignee,
   type IntakeCurrent,
   type IssueState,
   type Readiness,
@@ -287,5 +288,26 @@ describe("jobs da entrada (ADR-0013)", () => {
     expect(ASSIGNED_INTAKE_JOB).toBe("issues.intake.assigned");
     expect(ISSUE_INTAKE_JOB_OPTIONS.attempts).toBe(1);
     expect(ASSIGNED_INTAKE_JOB_OPTIONS.attempts).toBe(1);
+  });
+});
+
+describe("responsável sem conta vinculada (feature 016, P11)", () => {
+  const kept = { assigneeUserId: "ana", externalAssigneeId: "acc-ana" };
+  it.each([
+    ["conta vinculada a um usuário: é ele", kept, "acc-ana", "bia", "bia"],
+    ["mesma conta, sem vínculo: continua quem estava", kept, "acc-ana", null, "ana"],
+    ["outra conta, sem vínculo: ninguém", kept, "acc-bia", null, null],
+    ["outra conta, vinculada: o dono dela", kept, "acc-bia", "bia", "bia"],
+    ["sem responsável no tracker: ninguém", kept, null, null, null],
+    ["tarefa nova sem vínculo: ninguém", null, "acc-ana", null, null],
+    [
+      "responsável gravado sem a conta da última leitura: ninguém",
+      { assigneeUserId: "ana", externalAssigneeId: null },
+      "acc-ana",
+      null,
+      null,
+    ],
+  ] as const)("%s", (_label, current, externalAssigneeId, linkedUserId, expected) => {
+    expect(resolveKeptAssignee({ current, externalAssigneeId, linkedUserId })).toBe(expected);
   });
 });

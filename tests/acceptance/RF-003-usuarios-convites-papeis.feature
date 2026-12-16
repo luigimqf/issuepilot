@@ -1,7 +1,7 @@
 # language: pt
 # Fonte: specs/product.md (RF-003) e specs/features/001-tenancy-rbac/spec.md.
-# "Admin informa a conta do Jira" (feature 010): a tarefa nasce no Jira (fake) sem o e-mail do responsável; depois
-# que o Admin informa a conta, o /issue-pilot:list de Ana a importa.
+# O cenário "Admin informa a conta do Jira" saiu na feature 016: cada usuário vincula a própria conta (ADR-0016).
+# Os cenários que o substituem estão em RF-029-contas-vinculadas.feature.
 
 Funcionalidade: Usuários, convites e papéis
   Como Tenant Admin
@@ -49,11 +49,6 @@ Funcionalidade: Usuários, convites e papéis
     Dado Ana com dois tokens de CLI ativos
     Quando o Tenant Admin desativa Ana
     Então os dois tokens são revogados e o próximo comando dela no CLI falha
-
-  Cenário: Admin informa a conta do Jira
-    Dado que o Jira não expôs o e-mail de Ana
-    Quando o Tenant Admin informa a conta Jira de Ana
-    Então as tarefas atribuídas a essa conta passam a aparecer no /issue-pilot:list de Ana
 
   Cenário: Configurações da pipeline
     Dado que sou Tenant Admin

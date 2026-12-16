@@ -283,8 +283,8 @@ describe("manifesto e configuração do plugin", () => {
     expect(body).toMatch(/feedback/);
   });
 
-  it("a versão do plugin é a 0.6.0 (ferramentas do feedback e do override)", () => {
-    expect(PLUGIN_VERSION).toBe("0.6.0");
+  it("a versão do plugin é a 0.6.1 (aviso da conta do Jira aponta para Minha conta)", () => {
+    expect(PLUGIN_VERSION).toBe("0.6.1");
     const pkg = JSON.parse(
       readFileSync(resolve(plugin, "../apps/mcp-server/package.json"), "utf8"),
     ) as { version: string };

@@ -40,7 +40,8 @@ export function toUser(row: UserRow, assignments?: readonly AssignmentRow[]): Us
     email: row.email,
     name: row.name,
     status: row.status,
-    issueTrackerAccountId: row.issueTrackerAccountId ?? null,
+    // Só se está vinculada: o id e o nome da conta nunca saem daqui (ADR-0016).
+    issueTrackerAccountLinked: row.issueTrackerAccountId !== null,
     ...(assignments ? { roleAssignments: assignments.map(toRoleAssignment) } : {}),
     lastLoginAt: row.lastLoginAt?.toISOString() ?? null,
   };
