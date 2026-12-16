@@ -190,3 +190,4 @@ Uma tarefa só está pronta quando lint, typecheck e todos os testes passam e o 
 - Commitar segredos ou `.env`. Use `.env.example`.
 - Fazer deploy em produção ou rodar migração destrutiva sem aprovação humana.
 - Desativar ou pular testes para o CI passar.
+- Commitar o roteiro manual de uma feature (`specs/features/<feature>/roteiro-manual.md`): ele é temporário, só para os testes do usuário, e está no `.gitignore`. O que importa dele (resultado de cada passo, achados) vai para o Registro de `tasks.md`.
