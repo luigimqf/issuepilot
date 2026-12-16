@@ -1,17 +1,9 @@
 "use server";
 
-import {
-  OAUTH_BINDING_COOKIE,
-  OAUTH_BINDING_MAX_AGE_SECONDS,
-  oauthBindingCookiePath,
-  type Integration,
-  type IntegrationProvider,
-  type OAuthStartResponse,
-} from "@issue-pilot/contracts";
+import type { Integration, IntegrationProvider, OAuthStartResponse } from "@issue-pilot/contracts";
 import { revalidatePath } from "next/cache";
-import { cookies } from "next/headers";
 import { apiFetch } from "@/lib/api";
-import { appUrl, publicApiUrl } from "@/lib/env";
+import { setOAuthBindingCookie } from "@/lib/oauth-binding";
 
 export type IntegrationActionResult<T = undefined> =
   { ok: true; data: T } | { ok: false; code: string; message: string };
@@ -29,13 +21,7 @@ export async function startConnectionAction(
     method: "POST",
   });
   if (!result.ok) return { ok: false, code: result.error.code, message: result.error.message };
-  (await cookies()).set(OAUTH_BINDING_COOKIE, result.data.stateBinding, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: appUrl().startsWith("https:"),
-    path: oauthBindingCookiePath(publicApiUrl(), provider),
-    maxAge: OAUTH_BINDING_MAX_AGE_SECONDS,
-  });
+  await setOAuthBindingCookie(provider, result.data.stateBinding);
   return { ok: true, data: result.data.authorizeUrl };
 }
 

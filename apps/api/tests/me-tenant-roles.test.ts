@@ -2,6 +2,7 @@
 // "Configurações da pipeline" e "Limite de iterações inválido" na camada de API).
 import { meSchema, roleListSchema, tenantSchema } from "@issue-pilot/contracts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { APP_CONFIG } from "../src/infra/tokens.js";
 import {
   call,
   createTestApp,
@@ -52,6 +53,8 @@ describe("GET /me — Login no console", () => {
     ]);
     expect(me.permissions).toContainEqual({ permission: "users.manage", projectId: null });
     expect(me.user.lastLoginAt).toEqual(expect.any(String));
+    expect(me.user.issueTrackerAccountLinked).toBe(false);
+    expect(me.consoleUrl).toBe(t.app.get(APP_CONFIG).appUrl);
   });
 
   it("permissões restritas a projeto aparecem com o projectId", async () => {

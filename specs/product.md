@@ -1081,7 +1081,7 @@ Todas as perguntas em aberto foram respondidas em 2026-12-01 (Luigi). Novas dúv
 | Q6 | Onde roda a validação de conflito | No servidor, com Claude API (ADR-0007) |
 | Q7 | Sugestão de regras | No worker, com Claude API, após a indexação (ADR-0007) |
 | Q8 | Equipe | Sem entidade no MVP; `team_id` reservado |
-| Q9 | Vínculo de usuário Jira | Por e-mail; fallback manual pelo Admin |
+| Q9 | Vínculo de usuário Jira | Pelo próprio usuário, com login na Atlassian (RF-029, ADR-0016, 2026-12-15); por e-mail, quando o Jira o expõe. Substitui "fallback manual pelo Admin" |
 | Q10 | `pr-writer` | Entra no MVP |
 | Q11 | Hook | Bloqueia push e abertura de PR sem gates; commits livres |
 | Q12 | Criação de tenant | Só Platform Admin, por script de operação |

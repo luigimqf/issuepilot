@@ -10,6 +10,7 @@ describe("menu por permissão", () => {
       "Usuários e papéis",
       "Projetos",
       "Meus dispositivos",
+      "Minha conta",
     ]);
   });
 
@@ -23,6 +24,7 @@ describe("menu por permissão", () => {
       "Projetos",
       "Regras",
       "Meus dispositivos",
+      "Minha conta",
     ]);
   });
 
@@ -43,6 +45,7 @@ describe("menu por permissão", () => {
       "Base de conhecimento",
       "Aprovações pendentes",
       "Meus dispositivos",
+      "Minha conta",
     ]);
     expect(labelsFor("po")).toEqual([
       "Início",
@@ -53,6 +56,7 @@ describe("menu por permissão", () => {
       "Base de conhecimento",
       "Aprovações pendentes",
       "Meus dispositivos",
+      "Minha conta",
     ]);
     expect(labelsFor("tech_lead")).toEqual([
       "Início",
@@ -62,6 +66,7 @@ describe("menu por permissão", () => {
       "Base de conhecimento",
       "Aprovações pendentes",
       "Meus dispositivos",
+      "Minha conta",
     ]);
   });
 
@@ -69,7 +74,12 @@ describe("menu por permissão", () => {
     const items = menuFor([
       { permission: "users.manage", projectId: "0190a000-0000-7000-8000-000000000001" },
     ]);
-    expect(items.map((i) => i.label)).toEqual(["Início", "Projetos", "Meus dispositivos"]);
+    expect(items.map((i) => i.label)).toEqual([
+      "Início",
+      "Projetos",
+      "Meus dispositivos",
+      "Minha conta",
+    ]);
   });
 
   it("Projetos para todos os papéis (/projetos), inclusive Developer, PO e Auditor", () => {
@@ -79,7 +89,12 @@ describe("menu por permissão", () => {
       );
       expect(items.find((i) => i.label === "Projetos")?.href).toBe("/projetos");
     }
-    expect(menuFor([]).map((i) => i.label)).toEqual(["Início", "Projetos", "Meus dispositivos"]);
+    expect(menuFor([]).map((i) => i.label)).toEqual([
+      "Início",
+      "Projetos",
+      "Meus dispositivos",
+      "Minha conta",
+    ]);
   });
 
   // Feature 004.
@@ -95,7 +110,7 @@ describe("menu por permissão", () => {
     expect(labelsFor("tech_lead")).not.toContain("Perfil da empresa");
     expect(labelsFor("tech_lead")).toContain("Templates de tarefa");
     for (const role of ["developer", "auditor"] as const) {
-      expect(labelsFor(role)).toEqual(["Início", "Projetos", "Meus dispositivos"]);
+      expect(labelsFor(role)).toEqual(["Início", "Projetos", "Meus dispositivos", "Minha conta"]);
     }
   });
 
@@ -110,6 +125,7 @@ describe("menu por permissão", () => {
       "Projetos",
       "Templates de tarefa",
       "Meus dispositivos",
+      "Minha conta",
     ]);
     expect(restricted.find((i) => i.label === "Templates de tarefa")?.href).toBe(
       "/templates-de-tarefa",
@@ -139,6 +155,7 @@ describe("menu por permissão", () => {
       "Projetos",
       "Regras",
       "Meus dispositivos",
+      "Minha conta",
     ]);
     expect(restricted.find((i) => i.label === "Regras")?.href).toBe("/regras");
   });
@@ -171,18 +188,22 @@ describe("menu por permissão", () => {
   });
 
   // Feature 007.
-  it("Meus dispositivos para todos os papéis, no fim do menu", () => {
+  it("Meus dispositivos e Minha conta para todos os papéis, no fim do menu", () => {
     for (const role of Object.keys(BASE_ROLES) as RoleKey[]) {
       const items = menuFor(
         BASE_ROLES[role].permissions.map((permission) => ({ permission, projectId: null })),
       );
-      expect(items.at(-1)).toMatchObject({
+      expect(items.at(-2)).toMatchObject({
         href: "/meus-dispositivos",
         label: "Meus dispositivos",
         icon: "laptop",
       });
     }
-    expect(menuFor([]).at(-1)?.label).toBe("Meus dispositivos");
+    expect(
+      menuFor([])
+        .slice(-2)
+        .map((i) => i.label),
+    ).toEqual(["Meus dispositivos", "Minha conta"]);
   });
 
   // Feature 012.
@@ -204,7 +225,7 @@ describe("menu por permissão", () => {
       expect(
         restricted.map((i) => i.label),
         permission,
-      ).toEqual(["Início", "Projetos", "Aprovações pendentes", "Meus dispositivos"]);
+      ).toEqual(["Início", "Projetos", "Aprovações pendentes", "Meus dispositivos", "Minha conta"]);
       expect(restricted.find((i) => i.label === "Aprovações pendentes")?.href).toBe(
         "/aprovacoes-pendentes",
       );

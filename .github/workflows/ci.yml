@@ -20,7 +20,9 @@ jobs:
 
   build-and-test:
     name: Lint, typecheck, testes e build
-    runs-on: ubuntu-latest
+    # Fixo em 24.04: na imagem 26.04 (ubuntu-latest desde 2026-12), o repositório apt da Microsoft
+    # que vem nela responde 403 e o `playwright install --with-deps` falha no apt-get update.
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: pgvector/pgvector:pg16

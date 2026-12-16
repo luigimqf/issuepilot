@@ -616,6 +616,130 @@ describe("entrada de uma tarefa (intakeIssueByKey)", () => {
     expect((await byKey(t, first.key))!.assigneeUserId).toBeNull();
   });
 
+  describe("contas vinculadas pelo próprio usuário (feature 016)", () => {
+    const userOf = (t: WorkflowTenant, id = t.userId) =>
+      db.withTenant(t.tenantId, (tx) => identityRepo.findUserById(tx, id));
+    async function addUser(t: WorkflowTenant, name: string) {
+      const id = uuidv7();
+      await db.withTenant(t.tenantId, (tx) =>
+        identityRepo.insertUser(tx, {
+          id,
+          tenantId: t.tenantId,
+          workosUserId: `user_${id}`,
+          email: `${name}-${id}@exemplo.com`,
+          name,
+        }),
+      );
+      return id;
+    }
+    const set = (t: WorkflowTenant, userId: string, accountId: string) =>
+      db.withTenant(t.tenantId, (tx) =>
+        identityRepo.setTrackerAccount(tx, userId, { accountId, accountName: "Nome" }),
+      );
+    const clear = (t: WorkflowTenant, userId: string, disableAutoLink: boolean) =>
+      db.withTenant(t.tenantId, (tx) =>
+        identityRepo.clearTrackerAccount(tx, userId, { disableAutoLink }),
+      );
+    const intake = (t: WorkflowTenant, key: string) =>
+      intakeIssueByKey(harness().deps, { tenantId: t.tenantId, issueKey: key }, webhook);
+    const account = (accountId: string, email: string | null = null) => ({
+      accountId,
+      displayName: "Ana no Jira",
+      email,
+    });
+
+    async function ready() {
+      const t = await seedWorkflowTenant(ctx);
+      await template(t, "feature", SECTIONS);
+      return t;
+    }
+
+    it("o vínculo por e-mail grava o nome; vínculo antigo sem nome é completado na leitura", async () => {
+      const t = await ready();
+      const email = (await userOf(t))!.email;
+      await intake(t, jira(t, { assignee: account("acc-1", email) }).key);
+      expect(await userOf(t)).toMatchObject({
+        issueTrackerAccountId: "acc-1",
+        issueTrackerAccountName: "Ana no Jira",
+      });
+      const [event] = await eventsOf(ctx, t, "user.issue_tracker_account_linked");
+      expect(event!.payload).toEqual({ userId: t.userId, provider: "jira" });
+
+      await db.withTenant(t.tenantId, (tx) =>
+        identityRepo.updateUser(tx, t.userId, { issueTrackerAccountName: null }),
+      );
+      await intake(t, jira(t, { assignee: account("acc-1") }).key);
+      expect((await userOf(t))!.issueTrackerAccountName).toBe("Ana no Jira");
+    });
+
+    it("quem desvinculou não é vinculado de novo pelo e-mail; quem foi reativado, sim", async () => {
+      const t = await ready();
+      const email = (await userOf(t))!.email;
+      await clear(t, t.userId, true);
+      const first = jira(t, { assignee: account("acc-1", email) });
+      await intake(t, first.key);
+      expect((await userOf(t))!.issueTrackerAccountId).toBeNull();
+      expect((await byKey(t, first.key))!.assigneeUserId).toBeNull();
+      expect(await eventsOf(ctx, t, "user.issue_tracker_account_linked")).toEqual([]);
+
+      const other = await ready();
+      await clear(other, other.userId, false);
+      const second = jira(other, {
+        assignee: account("acc-1", (await userOf(other))!.email),
+      });
+      await intake(other, second.key);
+      expect((await byKey(other, second.key))!.assigneeUserId).toBe(other.userId);
+    });
+
+    it("desvincular ou trocar mantém o responsável enquanto a conta no Jira for a mesma", async () => {
+      const t = await ready();
+      await set(t, t.userId, "acc-1");
+      const issue = jira(t, { assignee: account("acc-1") });
+      await intake(t, issue.key);
+      expect(await byKey(t, issue.key)).toMatchObject({
+        assigneeUserId: t.userId,
+        externalAssigneeId: "acc-1",
+      });
+      const read = async (changes: Partial<TrackerIssue>) => {
+        edit(t, issue, changes);
+        await intake(t, issue.key);
+        return (await byKey(t, issue.key))!.assigneeUserId;
+      };
+
+      await clear(t, t.userId, true);
+      expect(await read({ summary: "Outro título" })).toBe(t.userId);
+      await set(t, t.userId, "acc-2");
+      expect(await read({ summary: "Mais um título" })).toBe(t.userId);
+      // Outra pessoa vincula aquela conta: a tarefa é dela.
+      const bia = await addUser(t, "bia");
+      await set(t, bia, "acc-1");
+      expect(await read({ summary: "Ainda outro" })).toBe(bia);
+      // O responsável mudou no Jira para alguém sem vínculo: ninguém.
+      expect(await read({ assignee: account("acc-9") })).toBeNull();
+      expect(await read({ assignee: null })).toBeNull();
+      expect((await byKey(t, issue.key))!.externalAssigneeId).toBeNull();
+    });
+
+    it("conta vinculada por outra pessoa durante a entrada: a tarefa entra, com o dono da conta", async () => {
+      const t = await ready();
+      const email = (await userOf(t))!.email;
+      const bia = await addUser(t, "bia");
+      const issue = jira(t, { assignee: account("acc-1", email) });
+      let running: Promise<unknown> | undefined;
+      await db.withTenant(t.tenantId, async (tx) => {
+        await identityRepo.setTrackerAccount(tx, bia, { accountId: "acc-1", accountName: "Bia" });
+        // Ainda sem commit: a entrada não vê o vínculo de Bia e tenta o de Ana, pelo e-mail.
+        running = intake(t, issue.key);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      });
+      await running;
+      expect((await byKey(t, issue.key))!.assigneeUserId).toBe(bia);
+      expect((await userOf(t))!.issueTrackerAccountId).toBeNull();
+      expect(await eventsOf(ctx, t, "issue.imported")).toHaveLength(1);
+      expect(await eventsOf(ctx, t, "user.issue_tracker_account_linked")).toEqual([]);
+    });
+  });
+
   it("consulta (não edição) não tira de needs_info a tarefa cuja DoR já passava", async () => {
     const t = await seedWorkflowTenant(ctx);
     await template(t, "feature", SECTIONS);

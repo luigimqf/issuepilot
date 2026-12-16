@@ -28,6 +28,7 @@ export type IssueInsert = Pick<
       IssueRow,
       | "priority"
       | "assigneeUserId"
+      | "externalAssigneeId"
       | "stateChangedAt"
       | "previousState"
       | "gateIteration"
@@ -246,6 +247,7 @@ export type IssueMirrorPatch = Partial<
     | "issueType"
     | "priority"
     | "assigneeUserId"
+    | "externalAssigneeId"
     | "externalUrl"
     | "externalUpdatedAt"
     | "externalContentSha256"

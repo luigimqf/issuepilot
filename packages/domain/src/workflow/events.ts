@@ -12,8 +12,7 @@ export type WorkflowEventType =
   | "issue.imported"
   | "issue.dor_validated"
   | "issue.opt_in_label_removed"
-  | "issue.intake_skipped"
-  | "user.issue_tracker_account_linked";
+  | "issue.intake_skipped";
 
 /** Ator `system` dos jobs do worker (`actor_id`). */
 export const WORKFLOW_SYSTEM_ACTORS = {

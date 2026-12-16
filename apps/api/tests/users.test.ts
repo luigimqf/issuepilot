@@ -1,7 +1,8 @@
 // T12: GET /users, PATCH /users/{id}, POST /users/{id}/role-assignments, DELETE /role-assignments/{id}
-// (cenários "Último Tenant Admin", "Sem permissão para gerenciar usuários", "Admin informa a conta do Jira",
+// (cenários "Último Tenant Admin", "Sem permissão para gerenciar usuários", "Admin não informa conta de ninguém" e
 // "Usuário só vê dados do próprio tenant" e "Recurso de outro tenant pelo id" na camada de API).
 import { roleAssignmentSchema, userListSchema, userSchema } from "@issue-pilot/contracts";
+import { identityRepo } from "@issue-pilot/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { UserLifecycleHooks } from "../src/modules/identity/user-lifecycle.hooks.js";
 import {
@@ -97,26 +98,61 @@ describe("PATCH /users/{id}", () => {
     expect(res.body).toMatchObject({ code: "NOT_FOUND" });
   });
 
-  it("Admin informa a conta do Jira", async () => {
-    const res = await asAdmin("PATCH", `/users/${acme.users.ana!.id}`, {
-      issueTrackerAccountId: "5b10ac8d82e05b22cc7d4ef5",
-    });
-    expect(res.status).toBe(200);
-    expect(userSchema.parse(res.body).issueTrackerAccountId).toBe("5b10ac8d82e05b22cc7d4ef5");
-    const events = await eventsOf(t.db, acme.id, "user.issue_tracker_account_updated");
-    expect(events.at(-1)).toMatchObject({
-      actorId: acme.users.admin!.id,
-      payload: { userId: acme.users.ana!.id },
-    });
-    // O id da conta é dado pessoal: não vai para o payload do evento.
-    expect(JSON.stringify(events.at(-1)?.payload)).not.toContain("5b10ac8d82e05b22cc7d4ef5");
+  it("a conta do Jira é recusada, sozinha ou com outro campo (ADR-0016)", async () => {
+    const path = `/users/${acme.users.ana!.id}`;
+    for (const body of [
+      { issueTrackerAccountId: "acc-1" },
+      { issueTrackerAccountId: null },
+      { status: "deactivated", issueTrackerAccountId: "acc-1" },
+    ]) {
+      const res = await asAdmin("PATCH", path, body);
+      expect(res.status).toBe(400);
+      expect(res.body).toMatchObject({ code: "VALIDATION_ERROR" });
+    }
+    const user = await t.db.withTenant(acme.id, (tx) =>
+      identityRepo.findUserById(tx, acme.users.ana!.id),
+    );
+    expect(user).toMatchObject({ status: "active", issueTrackerAccountId: null });
   });
 
-  it("limpa a conta do Jira com null", async () => {
-    const res = await asAdmin("PATCH", `/users/${acme.users.ana!.id}`, {
-      issueTrackerAccountId: null,
+  it("a lista diz só se a conta está vinculada; o id e o nome da conta nunca saem", async () => {
+    await t.db.withTenant(acme.id, (tx) =>
+      identityRepo.setTrackerAccount(tx, acme.users.ana!.id, {
+        accountId: "acc-secreta",
+        accountName: "Ana no Jira",
+      }),
+    );
+    const res = await asAdmin("GET", "/users");
+    const linked = new Map(
+      userListSchema.parse(res.body).data!.map((u) => [u.id, u.issueTrackerAccountLinked]),
+    );
+    expect(linked.get(acme.users.ana!.id)).toBe(true);
+    expect(linked.get(acme.users.lead!.id)).toBe(false);
+    expect(JSON.stringify(res.body)).not.toMatch(/acc-secreta|Ana no Jira|issueTrackerAccountId/);
+  });
+
+  it("desativar solta a conta, com o evento na mesma transação; sem conta, sem evento", async () => {
+    const res = await asAdmin("PATCH", `/users/${acme.users.ana!.id}`, { status: "deactivated" });
+    expect(userSchema.parse(res.body).issueTrackerAccountLinked).toBe(false);
+    const events = await eventsOf(t.db, acme.id, "user.issue_tracker_account_unlinked");
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      actorType: "user",
+      actorId: acme.users.admin!.id,
+      payload: { userId: acme.users.ana!.id, provider: "jira", reason: "user_deactivated" },
     });
-    expect(userSchema.parse(res.body).issueTrackerAccountId).toBeNull();
+    const user = await t.db.withTenant(acme.id, (tx) =>
+      identityRepo.findUserById(tx, acme.users.ana!.id),
+    );
+    expect(user).toMatchObject({
+      issueTrackerAccountId: null,
+      issueTrackerAccountName: null,
+      issueTrackerAutoLinkDisabledAt: null,
+    });
+    await asAdmin("PATCH", `/users/${acme.users.ana!.id}`, { status: "active" });
+    await asAdmin("PATCH", `/users/${acme.users.ana!.id}`, { status: "deactivated" });
+    expect(await eventsOf(t.db, acme.id, "user.issue_tracker_account_unlinked")).toHaveLength(1);
+    await asAdmin("PATCH", `/users/${acme.users.ana!.id}`, { status: "active" });
   });
 
   it("desativar chama o gancho onUserDeactivated e grava user.deactivated; reativar grava user.reactivated", async () => {
@@ -134,7 +170,9 @@ describe("PATCH /users/{id}", () => {
 
     const back = await asAdmin("PATCH", `/users/${acme.users.ana!.id}`, { status: "active" });
     expect(userSchema.parse(back.body).status).toBe("active");
-    expect(await eventsOf(t.db, acme.id, "user.reactivated")).toHaveLength(1);
+    expect((await eventsOf(t.db, acme.id, "user.reactivated")).at(-1)).toMatchObject({
+      payload: { userId: acme.users.ana!.id },
+    });
   });
 
   it("não desativa o único Tenant Admin → 409 LAST_TENANT_ADMIN", async () => {

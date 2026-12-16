@@ -1,9 +1,12 @@
 // Fluxo de conexão (spec 002): início (URL de autorização com state) e callback. O callback nunca devolve
-// erro HTTP ao navegador: sempre redireciona para a tela de Integrações com `resultado`.
+// erro HTTP ao navegador: sempre redireciona para o console com `resultado`. Ele atende dois propósitos, gravados
+// no state: a conexão do tenant (tela Integrações) e o vínculo da conta do usuário (tela Minha conta, feature
+// 016), que segue em `LinkedAccountsService`.
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import {
   OAUTH_BINDING_COOKIE,
   oauthBindingCookiePath,
+  type AccountLinkResult,
   type IntegrationProvider,
   type OAuthCallbackQuery,
   type OAuthResult,
@@ -42,9 +45,11 @@ import {
 } from "../../infra/tokens.js";
 
 import { JiraWebhookSyncService } from "./jira-webhook-sync.service.js";
+import { LinkedAccountsService } from "./linked-accounts.service.js";
 import { clearStatusesAfterSiteChange } from "./status-mappings-site-change.js";
 import {
   bindingMatches,
+  isAccountLinkState,
   OAuthStateStore,
   type ConsumeResult,
   type OAuthStatePayload,
@@ -80,6 +85,11 @@ export interface CallbackOutcome {
   tenantId?: string;
 }
 
+/** Volta do vínculo da conta do usuário (feature 016). */
+export interface AccountLinkOutcome {
+  accountLink: AccountLinkResult;
+}
+
 @Injectable()
 export class IntegrationConnectionService {
   private readonly logger = new Logger(IntegrationConnectionService.name);
@@ -91,6 +101,7 @@ export class IntegrationConnectionService {
     @Inject(CREDENTIAL_VAULT) private readonly vault: CredentialVault,
     private readonly states: OAuthStateStore,
     private readonly webhookSync: JiraWebhookSyncService,
+    private readonly linkedAccounts: LinkedAccountsService,
   ) {}
 
   async start(auth: UserAuth, provider: IntegrationProvider): Promise<OAuthStartResponse> {
@@ -121,24 +132,39 @@ export class IntegrationConnectionService {
     return url.toString();
   }
 
+  /** URL do console para onde o callback redireciona, conforme o propósito do fluxo. */
+  outcomeUrl(provider: IntegrationProvider, outcome: CallbackOutcome | AccountLinkOutcome): string {
+    return "accountLink" in outcome
+      ? this.linkedAccounts.resultUrl(outcome.accountLink)
+      : this.resultUrl(provider, outcome.result);
+  }
+
   /** `binding`: valor do cookie `ip_oauth_binding` que o navegador mandou. */
   async callback(
     provider: IntegrationProvider,
     query: Partial<OAuthCallbackQuery>,
     binding: string | undefined,
-  ): Promise<CallbackOutcome> {
+  ): Promise<CallbackOutcome | AccountLinkOutcome> {
     // O state é consumido antes de tudo (inclusive no cancelamento e com o cookie errado): não serve para
     // uma segunda tentativa, e o link enviado a outra pessoa fica inutilizado no primeiro uso.
     if (!query.state) return { result: "erro" };
+    // Sem o conteúdo do state, só o prefixo diz de que tela a pessoa veio (quem vincula a própria conta pode
+    // não ter acesso a Integrações).
+    const refused = isAccountLinkState(query.state)
+      ? ({ accountLink: "erro" } as const)
+      : ({ result: "erro" } as const);
     const consumed = await this.states.consume(query.state, provider);
     if (!consumed.ok) {
       this.logger.warn(`State recusado no callback de ${provider}: ${rejectionReason(consumed)}`);
-      return { result: "erro" };
+      return refused;
     }
     const state = consumed.payload;
     if (!bindingMatches(query.state!, binding)) {
       this.logger.warn(`Callback de ${provider} sem o cookie do state ou com outro cookie.`);
-      return { result: "erro" };
+      return refused;
+    }
+    if (state.purpose === "account_link") {
+      return { accountLink: await this.linkedAccounts.complete(state, query) };
     }
     try {
       return provider === "jira"

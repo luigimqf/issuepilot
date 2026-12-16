@@ -9,6 +9,7 @@ import { loadConfig } from "../src/config.js";
 
 import {
   bindingMatches,
+  isAccountLinkState,
   OAuthStateStore,
   stateBindingOf,
 } from "../src/modules/integrations/oauth-state.store.js";
@@ -65,6 +66,29 @@ describe("OAuthStateStore", () => {
       stateProvider: "jira",
     });
     // Consumido pela tentativa errada: também não serve mais para o fornecedor certo.
+    expect(await store.consume(state, "jira")).toEqual({ ok: false, reason: "unknown" });
+  });
+
+  it("propósito do vínculo da conta (feature 016): volta no payload e marca o state com o prefixo", async () => {
+    const link = { ...payload, purpose: "account_link" as const };
+    const { state } = await store.create(link);
+    expect(state).toMatch(/^link-[A-Za-z0-9_-]{43}$/);
+    expect(isAccountLinkState(state)).toBe(true);
+    expect(await store.consume(state, "jira")).toEqual({ ok: true, payload: link });
+    expect(await store.consume(state, "jira")).toEqual({ ok: false, reason: "unknown" });
+
+    // Sem propósito (conexão do tenant, inclusive states emitidos antes da 016).
+    const connection = await store.create(payload);
+    expect(isAccountLinkState(connection.state)).toBe(false);
+    expect(await store.consume(connection.state, "jira")).toEqual({ ok: true, payload });
+    // 43 caracteres que por acaso começam com o prefixo são um state de conexão.
+    expect(isAccountLinkState("link-".padEnd(43, "a"))).toBe(false);
+    expect(isAccountLinkState(undefined)).toBe(false);
+  });
+
+  it("propósito desconhecido é recusado", async () => {
+    const state = randomBytes(32).toString("base64url");
+    await redis.set(`oauth-state:${state}`, JSON.stringify({ ...payload, purpose: "outro" }));
     expect(await store.consume(state, "jira")).toEqual({ ok: false, reason: "unknown" });
   });
 

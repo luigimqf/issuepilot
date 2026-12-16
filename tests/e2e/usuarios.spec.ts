@@ -88,19 +88,24 @@ test("desativar e reativar usuário", async ({ page, request }) => {
   await expect(row).toContainText("Ativo");
 });
 
-test("informar a conta do Jira", async ({ page, request }) => {
-  const { bia } = await setup(page, request);
+test("a conta do Jira é só leitura: diz se está vinculada, sem o id e sem ação (feature 016)", async ({
+  page,
+  request,
+}) => {
+  const { world, tenant, bia } = await setup(page, request);
   const row = page.getByRole("row", { name: new RegExp(bia.email) });
+  await expect(row.getByText("Não vinculada", { exact: true })).toBeVisible();
+  await world.connectJira(tenant);
+  expect(await world.linkJiraAccount(bia, "fake-link-ok.acc-bia")).toBe("vinculada");
+  await page.reload();
+  await expect(row.getByText("Vinculada", { exact: true })).toBeVisible();
+  await expect(page.getByText(/acc-bia/)).toHaveCount(0);
   await row.getByRole("button", { name: `Mais ações para ${bia.name}` }).click();
-  await page.getByRole("menuitem", { name: "Informar conta do Jira" }).click();
-  const dialog = page.getByRole("dialog", { name: "Informar conta do Jira" });
-  await expect(
-    dialog.getByText("Preencha só se o vínculo automático por e-mail não funcionar."),
-  ).toBeVisible();
-  await dialog.getByLabel("Conta do Jira").fill("5b10ac8d82e05b22cc7d4ef5");
-  await dialog.getByRole("button", { name: "Salvar" }).click();
-  await expect(dialog).toBeHidden();
-  await expect(row).toContainText("5b10ac8d82e0");
+  await expect(page.getByRole("menuitem")).toHaveText([
+    "Atribuir papel",
+    "Dispositivos",
+    "Desativar",
+  ]);
 });
 
 test("revogar convite", async ({ page, request }) => {

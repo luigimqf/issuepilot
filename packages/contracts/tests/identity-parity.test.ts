@@ -47,6 +47,16 @@ describe("mensagens da spec", () => {
 
   it("PATCH /users exige ao menos um campo", () => {
     expect(contracts.userUpdateInputSchema.safeParse({}).success).toBe(false);
-    expect(contracts.userUpdateInputSchema.safeParse({ issueTrackerAccountId: null }).success).toBe(true);
+    expect(contracts.userUpdateInputSchema.safeParse({ status: "active" }).success).toBe(true);
+  });
+
+  it("PATCH /users recusa a conta do Jira, sozinha ou com outro campo (feature 016)", () => {
+    for (const input of [
+      { issueTrackerAccountId: "acc-1" },
+      { issueTrackerAccountId: null },
+      { status: "active", issueTrackerAccountId: "acc-1" },
+    ]) {
+      expect(contracts.userUpdateInputSchema.safeParse(input).success).toBe(false);
+    }
   });
 });

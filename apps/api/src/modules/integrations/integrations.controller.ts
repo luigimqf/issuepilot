@@ -102,7 +102,7 @@ export class IntegrationsController {
     }
     const binding = readCookie(req.headers.cookie, OAUTH_BINDING_COOKIE);
     const outcome = await this.connection.callback(provider.data, query.data, binding);
-    return { url: this.connection.resultUrl(provider.data, outcome.result), statusCode: 302 };
+    return { url: this.connection.outcomeUrl(provider.data, outcome), statusCode: 302 };
   }
 
   /** POST /integrations/{integrationId}/test (testIntegration). */

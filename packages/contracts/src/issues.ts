@@ -152,8 +152,8 @@ export const ISSUE_INTAKE_MESSAGES = {
   invalidType: (value: string) =>
     `Tipo inválido: ${value}. Use um destes: ${ISSUE_TYPES.join(", ")}.`,
   notFound: "Tarefa não encontrada.",
-  accountNotLinked:
-    "Sua conta do Jira ainda não está vinculada. Peça a um Admin para informá-la em Usuários.",
+  accountNotLinked: (consoleUrl: string) =>
+    `Sua conta do Jira ainda não está vinculada. Vincule em ${consoleUrl}/minha-conta.`,
   trackerUnavailable: "Não foi possível consultar o Jira agora. A lista pode estar desatualizada.",
   syncPending: "O status no Jira ainda está sendo atualizado.",
   editedAfterSpec: (version: number) =>

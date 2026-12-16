@@ -45,6 +45,8 @@ export type {
   IssueTrackerSite,
   OAuthTokens,
 } from "./auth/integration-auth-provider.js";
+export type { ExternalAccount, UserAccountLinker } from "./auth/user-account-linker.js";
+export { JIRA_ACCOUNT_LINK_SCOPE, JiraAccountLinker } from "./jira/jira-account-linker.js";
 export type {
   IssueFilters,
   IssueTrackerConnection,
@@ -92,8 +94,10 @@ export {
   FakeIntegrationsState,
   FakeIssueTracker,
   FakeIssueTrackerAuthProvider,
+  FakeUserAccountLinker,
   type FakeIntegrationsOptions,
   type FakeWebhook,
+  fakeLinkAccountName,
 } from "./fake/fake-integrations.js";
 export {
   FAKE_JIRA_DEFAULT_SPACE,

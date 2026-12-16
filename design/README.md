@@ -11,9 +11,10 @@ Console web (o dev usa só o CLI). Princípios de UX: nenhuma configuração exi
 | Tela | Arquivo | Requisitos | Status |
 |---|---|---|---|
 | Início / Saúde da configuração | `design/telas/saude-da-configuracao.html` | RF-012 | aprovado e implementado (feature 008) |
+| Início / Primeiros passos | `design/telas/inicio.html` | RF-030 | aprovado e implementado (feature 016; acima da saudação ou da Saúde) |
 | Onboarding guiado | `design/telas/onboarding.html` | RF-013 | aprovado e implementado (feature 008; fica no topo da tela Início) |
 | Perfil da empresa | `design/telas/perfil-da-empresa.html` | RF-007 | aprovado e implementado (feature 004) |
-| Usuários e papéis (com Configurações da pipeline) | `design/telas/usuarios-e-papeis.html` | RF-003 | aprovado e implementado (feature 001; ação "Dispositivos" na 007) |
+| Usuários e papéis (com Configurações da pipeline) | `design/telas/usuarios-e-papeis.html` | RF-003 | aprovado e implementado (feature 001; ação "Dispositivos" na 007; conta do Jira só leitura na 016) |
 | Integrações | `design/telas/integracoes.html` | RF-005 | aprovado (feature 002) |
 | Mapeamento de status | `design/telas/mapeamento-de-status.html` | RF-006 | aprovado e implementado (feature 002; seletor de projeto na 003) |
 | Templates de tarefa | `design/telas/templates-de-tarefa.html` | RF-008 | aprovado e implementado (feature 004) |
@@ -24,6 +25,7 @@ Console web (o dev usa só o CLI). Princípios de UX: nenhuma configuração exi
 | Auditoria | `design/telas/auditoria.html` | RF-025 | a fazer |
 | Ativar CLI (código do device flow) | `design/telas/ativar-cli.html` | RF-011 | aprovado e implementado (feature 007) |
 | Meus dispositivos (tokens de CLI) | `design/telas/meus-dispositivos.html` | RF-011 | aprovado e implementado (feature 007) |
+| Minha conta (contas vinculadas) | `design/telas/minha-conta.html` | RF-029 | aprovado e implementado (feature 016) |
 
 Fora do MVP: Pipeline (só leitura) e Analytics.
 

@@ -49,7 +49,9 @@ describe("textos × tabela da spec 010", () => {
     expect(M.invalidState("pronto")).toContain("needs_info, ready, spec_generating, ");
     expect(M.invalidType("epic")).toBe(fill(specText("Filtro de tipo inválido"), { valor: "epic" }));
     expect(M.notFound).toBe(specText("Não encontrada"));
-    expect(M.accountNotLinked).toBe(specText("Aviso da lista — sem conta vinculada"));
+    expect(M.accountNotLinked("https://app.exemplo.test")).toBe(
+      fill(specText("Aviso da lista — sem conta vinculada"), { APP_URL: "https://app.exemplo.test" }),
+    );
     expect(M.trackerUnavailable).toBe(
       specText("Aviso da lista — Jira fora do ar ou prazo estourado"),
     );

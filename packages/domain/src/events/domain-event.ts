@@ -23,7 +23,10 @@ export type IdentityEventType =
   | "invitation.accepted"
   | "user.deactivated"
   | "user.reactivated"
-  | "user.issue_tracker_account_updated";
+  // Feature 016 (ADR-0016). O antigo `user.issue_tracker_account_updated` (o Admin informava a conta) só existe
+  // no histórico.
+  | "user.issue_tracker_account_linked"
+  | "user.issue_tracker_account_unlinked";
 
 /** Tipos de evento da feature 002 (integrações e mapeamento de status). */
 export type IntegrationEventType =

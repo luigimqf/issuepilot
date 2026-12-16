@@ -6,6 +6,7 @@ export * from "./config-health/plugin-version.js";
 export * from "./events/domain-event.js";
 export * from "./identity/cli-tokens.js";
 export * from "./identity/onboarding.js";
+export * from "./identity/first-steps.js";
 export * from "./identity/permissions.js";
 export * from "./identity/rules.js";
 export * from "./integrations/connection.js";

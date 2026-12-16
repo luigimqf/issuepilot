@@ -41,3 +41,6 @@ docs/roadmap.md
 
 # MCP server empacotado dentro do plugin (pnpm --filter @issue-pilot/mcp-server bundle)
 plugin/server/
+
+# Roteiro manual das features: temporário, só para os testes do usuário; nunca vai para o Git
+specs/features/*/roteiro-manual.md

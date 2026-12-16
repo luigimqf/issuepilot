@@ -571,7 +571,7 @@ describe("conta do tracker e tipo não suportado (feature 010)", () => {
     );
     const link = (accountId: string, email: string) =>
       client.withTenant(t.tenantId, (tx) =>
-        identityRepo.linkTrackerAccount(tx, { accountId, email }),
+        identityRepo.linkTrackerAccount(tx, { accountId, accountName: "Ana", email }),
       );
 
     expect(await link("acc-x", "ninguem@exemplo.com")).toBeNull();
@@ -600,7 +600,11 @@ describe("conta do tracker e tipo não suportado (feature 010)", () => {
     );
     expect(
       await client.withTenant(acme.tenantId, (tx) =>
-        identityRepo.linkTrackerAccount(tx, { accountId: "acc-ana", email: user!.email }),
+        identityRepo.linkTrackerAccount(tx, {
+          accountId: "acc-ana",
+          accountName: "Ana",
+          email: user!.email,
+        }),
       ),
     ).toBeNull();
     await client.withTenant(acme.tenantId, (tx) =>

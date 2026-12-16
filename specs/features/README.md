@@ -9,8 +9,8 @@ Fatias verticais em ordem de implementação. Todas as decisões foram fechadas 
 - **008:** implementada em 2026-12-08, com o roteiro manual (Claude Code, GitHub e Claude API reais) feito em 2026-12-09.
 - **009:** implementada em 2026-12-09 com o roteiro manual (Jira e GitHub reais) feito em 2026-12-10.
 - **010:** implementada em 2026-12-10, com o roteiro manual (Jira e Claude Code reais) feito no mesmo dia.
-- **016:** spec aprovada em 2026-12-14 (nasceu do roteiro manual da 012); entra antes da 013.
 - **012:** implementada em 2026-12-14, com o roteiro manual (Claude Code, Claude API e Jira reais) feito no mesmo dia.
+- **016:** implementada em 2026-12-15 (nasceu do roteiro manual da 012; feita antes da 013); roteiro manual com o Jira real aprovado em 2026-12-16.
 - **013–015:** spec pronta para aprovação; `plan.md` e `tasks.md` são escritos (P4b/P4c) quando chegar a vez, já com o código real das anteriores.
 
 | # | Feature | Requisitos | Depende de | Entrega |

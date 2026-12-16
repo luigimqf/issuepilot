@@ -31,6 +31,7 @@ import {
   mapTrackerIssueType,
   OPT_IN_LABEL,
   planIntake,
+  resolveKeptAssignee,
   resolveEffectiveTemplates,
   WORKFLOW_SYSTEM_ACTORS,
   type AssignedIntakeJobData,
@@ -156,7 +157,8 @@ export async function intakeTrackerIssue(
   try {
     after = await apply(deps, tenantId, opened, trackerIssue, context);
   } catch (error) {
-    // Duas entregas da mesma tarefa nova ao mesmo tempo: a segunda acha a linha que a primeira gravou.
+    // Duas entregas da mesma tarefa nova ao mesmo tempo: a segunda acha a linha que a primeira gravou. O mesmo
+    // vale para a conta do responsável vinculada por outra pessoa no console enquanto esta entrada rodava.
     if (!isUniqueViolation(error)) throw error;
     after = await apply(deps, tenantId, opened, trackerIssue, context);
   }
@@ -233,7 +235,12 @@ function apply(
       };
     }
 
-    const assigneeUserId = await resolveAssignee(tx, tenantId, trackerIssue);
+    const externalAssigneeId = trackerIssue.assignee?.accountId ?? null;
+    const assigneeUserId = resolveKeptAssignee({
+      current,
+      externalAssigneeId,
+      linkedUserId: await resolveAssignee(tx, tenantId, trackerIssue),
+    });
     const validationPayload = (readiness: Readiness) => ({
       result: readiness.result,
       missingFields: readiness.missingFields,
@@ -256,6 +263,7 @@ function apply(
         issueType: issueType!,
         priority: trackerIssue.priority,
         assigneeUserId,
+        externalAssigneeId,
         state: plan.state,
         dorResult: plan.readiness.result,
         dorMissingFields: plan.readiness.missingFields,
@@ -359,6 +367,7 @@ function apply(
       ...(mappedType ? { issueType: mappedType } : {}),
       priority: trackerIssue.priority,
       assigneeUserId,
+      externalAssigneeId,
       externalUrl: trackerIssue.url,
       ...(issue.externalContentSha256 !== contentSha256
         ? { externalUpdatedAt: trackerIssue.updatedAt, externalContentSha256: contentSha256 }
@@ -410,8 +419,9 @@ async function validate(
 }
 
 /**
- * `User` do responsável (Q9): pela conta do tracker já vinculada ou, se o tracker expõe o e-mail, pelo e-mail
- * de um usuário ativo ainda sem conta (o vínculo fica gravado). Sem usuário, a tarefa fica sem responsável.
+ * Usuário vinculado à conta do responsável (ADR-0016): pela conta já vinculada ou, se o tracker expõe o e-mail,
+ * pelo e-mail de um usuário ativo ainda sem conta e que não desvinculou a própria (o vínculo fica gravado). Sem
+ * vínculo, quem decide se o responsável gravado continua é `resolveKeptAssignee`.
  */
 async function resolveAssignee(
   tx: Tx,
@@ -421,10 +431,19 @@ async function resolveAssignee(
   const assignee = trackerIssue.assignee;
   if (!assignee) return null;
   const known = await identityRepo.findUserByTrackerAccount(tx, assignee.accountId);
-  if (known) return known.id;
+  if (known) {
+    // Vínculo anterior à feature 016: a tela Minha conta mostra o nome.
+    if (known.issueTrackerAccountName === null) {
+      await identityRepo.updateUser(tx, known.id, {
+        issueTrackerAccountName: assignee.displayName,
+      });
+    }
+    return known.id;
+  }
   if (!assignee.email) return null;
   const linked = await identityRepo.linkTrackerAccount(tx, {
     accountId: assignee.accountId,
+    accountName: assignee.displayName,
     email: assignee.email,
   });
   if (!linked) return null;
@@ -432,8 +451,8 @@ async function resolveAssignee(
     tenantId,
     eventType: "user.issue_tracker_account_linked",
     ...SYSTEM,
-    // Nunca o e-mail nem a conta: são dados pessoais.
-    payload: { userId: linked.id },
+    // Nunca o e-mail, a conta nem o nome: são dados pessoais.
+    payload: { userId: linked.id, provider: "jira" },
   });
   return linked.id;
 }

@@ -196,28 +196,103 @@ export async function findUserByTrackerAccount(tx: Tx, accountId: string): Promi
 }
 
 /**
- * Vínculo por e-mail (Q9): o usuário ativo com este e-mail e ainda sem conta do tracker recebe a conta.
- * Devolve o usuário vinculado; nulo se ninguém foi vinculado (não há usuário, está desativado ou já tem conta).
+ * Vínculo por e-mail, feito pelo sistema: o usuário ativo com este e-mail, ainda sem conta do tracker e que não
+ * desvinculou a própria conta, recebe a conta. Devolve o usuário vinculado; nulo se ninguém foi vinculado
+ * (inclusive quando a conta já é de outro usuário). Uma corrida com o vínculo feito no console pode violar
+ * `users_tracker_account_key`: quem chama trata.
  */
 export async function linkTrackerAccount(
   tx: Tx,
-  input: { accountId: string; email: string },
+  input: { accountId: string; accountName: string; email: string },
 ): Promise<UserRow | null> {
+  const owner = await tx
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.issueTrackerAccountId, input.accountId));
+  if (owner.length > 0) return null;
   const [row] = await tx
     .update(users)
-    .set({ issueTrackerAccountId: input.accountId, updatedAt: new Date() })
+    .set({
+      issueTrackerAccountId: input.accountId,
+      issueTrackerAccountName: input.accountName,
+      updatedAt: new Date(),
+    })
     .where(
       and(
         eq(users.email, input.email),
         eq(users.status, "active"),
         isNull(users.issueTrackerAccountId),
+        isNull(users.issueTrackerAutoLinkDisabledAt),
       ),
     )
     .returning();
   return row ?? null;
 }
 
-export type UserPatch = Partial<Pick<UserRow, "status" | "issueTrackerAccountId" | "lastLoginAt">>;
+/**
+ * Conta vinculada pelo próprio usuário (feature 016): substitui a anterior e o devolve ao vínculo automático.
+ * Conta de outro usuário do tenant viola `users_tracker_account_key`.
+ */
+export async function setTrackerAccount(
+  tx: Tx,
+  userId: string,
+  account: { accountId: string; accountName: string },
+): Promise<UserRow | null> {
+  return updateUser(tx, userId, {
+    issueTrackerAccountId: account.accountId,
+    issueTrackerAccountName: account.accountName,
+    issueTrackerAutoLinkDisabledAt: null,
+  });
+}
+
+/** Solta a conta. `disableAutoLink`: foi a própria pessoa, e o vínculo por e-mail deixa de valer para ela. */
+export async function clearTrackerAccount(
+  tx: Tx,
+  userId: string,
+  options: { disableAutoLink: boolean },
+): Promise<UserRow | null> {
+  return updateUser(tx, userId, {
+    issueTrackerAccountId: null,
+    issueTrackerAccountName: null,
+    ...(options.disableAutoLink ? { issueTrackerAutoLinkDisabledAt: new Date() } : {}),
+  });
+}
+
+/** Marca um passo informativo como feito; repetir não muda nada. */
+export async function acknowledgeFirstStep(
+  tx: Tx,
+  userId: string,
+  step: string,
+): Promise<UserRow | null> {
+  await tx
+    .update(users)
+    .set({
+      firstStepsAcknowledged: sql`array_append(${users.firstStepsAcknowledged}, ${step})`,
+      updatedAt: new Date(),
+    })
+    .where(and(eq(users.id, userId), sql`not (${step} = any(${users.firstStepsAcknowledged}))`));
+  return findUserById(tx, userId);
+}
+
+/** Dispensa os primeiros passos; a data é a da primeira vez. */
+export async function dismissFirstSteps(tx: Tx, userId: string): Promise<UserRow | null> {
+  await tx
+    .update(users)
+    .set({ firstStepsDismissedAt: new Date(), updatedAt: new Date() })
+    .where(and(eq(users.id, userId), isNull(users.firstStepsDismissedAt)));
+  return findUserById(tx, userId);
+}
+
+export type UserPatch = Partial<
+  Pick<
+    UserRow,
+    | "status"
+    | "issueTrackerAccountId"
+    | "issueTrackerAccountName"
+    | "issueTrackerAutoLinkDisabledAt"
+    | "lastLoginAt"
+  >
+>;
 
 export async function updateUser(
   tx: Tx,

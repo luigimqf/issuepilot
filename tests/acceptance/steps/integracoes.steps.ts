@@ -13,7 +13,7 @@ type Provider = "jira" | "github";
 const NAMES: Record<Provider, string> = { jira: "Jira", github: "GitHub" };
 
 /** Troca parâmetros da volta do fornecedor (o callback da API) antes de o navegador chegar lá. */
-async function rewriteCallback(
+export async function rewriteCallback(
   page: Page,
   provider: Provider,
   query: Record<string, string | null>,

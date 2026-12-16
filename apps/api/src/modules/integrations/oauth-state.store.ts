@@ -11,10 +11,29 @@ import { integrationProviderSchema, type IntegrationProvider } from "@issue-pilo
 export const OAUTH_STATE_TTL_SECONDS = 600;
 const KEY_PREFIX = "oauth-state:";
 
+/**
+ * Prefixo do state do vínculo da conta do usuário (feature 016). Serve **só** para escolher a tela de volta
+ * quando o conteúdo já não existe (vencido, usado, forjado): quem autoriza é sempre o payload no Redis.
+ */
+const ACCOUNT_LINK_PREFIX = "link-";
+const STATE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+
+const withoutPrefix = (state: string): string | null =>
+  state.length === ACCOUNT_LINK_PREFIX.length + 43 && state.startsWith(ACCOUNT_LINK_PREFIX)
+    ? state.slice(ACCOUNT_LINK_PREFIX.length)
+    : null;
+
+export function isAccountLinkState(state: string | undefined): boolean {
+  const random = state === undefined ? null : withoutPrefix(state);
+  return random !== null && STATE_PATTERN.test(random);
+}
+
 export interface OAuthStatePayload {
   tenantId: string;
   userId: string;
   provider: IntegrationProvider;
+  /** Ausente = conexão do tenant (feature 002); `account_link` = vínculo da conta do usuário (feature 016). */
+  purpose?: "account_link";
 }
 
 /**
@@ -52,7 +71,8 @@ export class OAuthStateStore {
   ) {}
 
   async create(payload: OAuthStatePayload): Promise<{ state: string; stateBinding: string }> {
-    const state = randomBytes(32).toString("base64url");
+    const random = randomBytes(32).toString("base64url");
+    const state = payload.purpose === "account_link" ? `${ACCOUNT_LINK_PREFIX}${random}` : random;
     const stored = await this.redis.set(
       KEY_PREFIX + state,
       JSON.stringify(payload),
@@ -69,7 +89,8 @@ export class OAuthStateStore {
    * fornecedor; o de outro fornecedor também é consumido (não serve mais para nenhum).
    */
   async consume(state: string, provider: IntegrationProvider): Promise<ConsumeResult> {
-    if (!/^[A-Za-z0-9_-]{43}$/.test(state)) return { ok: false, reason: "malformed" };
+    if (!STATE_PATTERN.test(state) && !isAccountLinkState(state))
+      return { ok: false, reason: "malformed" };
     const raw = await this.redis.getdel(KEY_PREFIX + state);
     if (!raw) return { ok: false, reason: "unknown" };
     let payload: Partial<OAuthStatePayload>;
@@ -82,13 +103,22 @@ export class OAuthStateStore {
     if (
       !stateProvider.success ||
       typeof payload.tenantId !== "string" ||
-      typeof payload.userId !== "string"
+      typeof payload.userId !== "string" ||
+      (payload.purpose !== undefined && payload.purpose !== "account_link")
     ) {
       return { ok: false, reason: "unknown" };
     }
     if (stateProvider.data !== provider) {
       return { ok: false, reason: "other_provider", stateProvider: stateProvider.data };
     }
-    return { ok: true, payload: { tenantId: payload.tenantId, userId: payload.userId, provider } };
+    return {
+      ok: true,
+      payload: {
+        tenantId: payload.tenantId,
+        userId: payload.userId,
+        provider,
+        ...(payload.purpose ? { purpose: payload.purpose } : {}),
+      },
+    };
   }
 }

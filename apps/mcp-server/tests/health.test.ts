@@ -31,6 +31,7 @@ const ME = {
     name: "Ana",
     status: "active",
   },
+  consoleUrl: "https://app.exemplo.test",
   tenant: {
     id: "0190a000-0000-7000-8000-00000000000b",
     name: "Acme",

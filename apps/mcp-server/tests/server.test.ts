@@ -47,6 +47,7 @@ const me = (permissions: Array<{ permission: string; projectId: string | null }>
     name: "Ana",
     status: "active",
   },
+  consoleUrl: "https://app.exemplo.test",
   tenant: {
     id: "0190a000-0000-7000-8000-00000000000b",
     name: "Acme",
@@ -507,7 +508,7 @@ describe("login por device flow", () => {
     expect(h.calls[0]).toMatchObject({
       method: "POST",
       path: "/cli/device-authorizations",
-      body: { clientLabel: "notebook-ana", pluginVersion: "0.6.0" },
+      body: { clientLabel: "notebook-ana", pluginVersion: "0.6.1" },
     });
     expect(h.calls[0]!.headers).not.toHaveProperty("authorization");
   });
@@ -1021,7 +1022,7 @@ describe("list_issues, get_issue e get_issue_status (feature 010)", () => {
   it.each([
     [
       "account_not_linked",
-      "Sua conta do Jira ainda não está vinculada. Peça a um Admin para informá-la em Usuários.",
+      "Sua conta do Jira ainda não está vinculada. Vincule em https://app.exemplo.test/minha-conta.",
     ],
     [
       "tracker_unavailable",

@@ -20,7 +20,8 @@ export interface MenuItem {
     | "scale"
     | "book"
     | "inbox"
-    | "laptop";
+    | "laptop"
+    | "user";
   /** Permissão no tenant inteiro exigida para ver o item; nulo = todos. */
   permission: Permission | null;
   /** Basta ter a permissão em algum projeto (a tela mostra só o que o escopo do usuário alcança). */
@@ -78,6 +79,8 @@ export const MENU: readonly MenuItem[] = [
   },
   // Todos os papéis: cada pessoa vê e revoga os próprios tokens de CLI (feature 007).
   { href: "/meus-dispositivos", label: "Meus dispositivos", icon: "laptop", permission: null },
+  // Todos os papéis: cada pessoa vincula a própria conta do Jira (feature 016).
+  { href: "/minha-conta", label: "Minha conta", icon: "user", permission: null },
 ];
 
 export function menuFor(permissions: readonly EffectivePermission[]): MenuItem[] {

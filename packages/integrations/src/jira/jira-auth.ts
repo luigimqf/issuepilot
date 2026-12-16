@@ -20,7 +20,7 @@ export interface JiraAuthConfig extends HttpOptions {
   now?: () => Date;
 }
 
-interface TokenResponse {
+export interface TokenResponse {
   access_token?: string;
   refresh_token?: string;
   expires_in?: number;
@@ -34,36 +34,76 @@ interface AccessibleResource {
   scopes?: string[];
 }
 
+/** Falha cedo, com o nome da variável que falta. */
+export function requireJiraAuthConfig(config: JiraAuthConfig): void {
+  for (const [name, value] of [
+    ["JIRA_OAUTH_CLIENT_ID", config.clientId],
+    ["JIRA_OAUTH_CLIENT_SECRET", config.clientSecret],
+    ["JIRA_OAUTH_REDIRECT_URI", config.redirectUri],
+  ] as const) {
+    if (!value) throw new Error(`${name} não definido.`);
+  }
+}
+
+export function atlassianAuthorizeUrl(
+  config: JiraAuthConfig,
+  scope: string,
+  state: string,
+): string {
+  const url = new URL("/authorize", ATLASSIAN_AUTH_URL);
+  url.search = new URLSearchParams({
+    audience: "api.atlassian.com",
+    client_id: config.clientId,
+    scope,
+    redirect_uri: config.redirectUri,
+    state,
+    response_type: "code",
+    prompt: "consent",
+  }).toString();
+  return url.toString();
+}
+
+/** `POST /oauth/token`; quem chama confere os campos de que precisa. */
+export async function requestAtlassianToken(
+  http: HttpClient,
+  config: JiraAuthConfig,
+  grant: Record<string, string>,
+): Promise<TokenResponse | undefined> {
+  const response = await http.raw(`${ATLASSIAN_AUTH_URL}/oauth/token`, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({
+      ...grant,
+      client_id: config.clientId,
+      client_secret: config.clientSecret,
+    }),
+  });
+  if (!response.ok) {
+    // Code ou refresh token recusado (expirado, já usado, acesso revogado): é preciso autorizar de novo.
+    // A Atlassian responde 400/401/403 com `invalid_grant` conforme o caso.
+    if ([400, 401, 403].includes(response.status)) {
+      throw new IntegrationError("revoked", `Jira recusou o token (${response.status}).`);
+    }
+    throw http.failure(response);
+  }
+  return parseJson<TokenResponse>(response, "Jira");
+}
+
 export class JiraAuthProvider implements IssueTrackerAuthProvider {
   readonly requiredScopes = JIRA_REQUIRED_SCOPES;
   private readonly http: HttpClient;
   private readonly now: () => Date;
 
   constructor(private readonly config: JiraAuthConfig) {
-    for (const [name, value] of [
-      ["JIRA_OAUTH_CLIENT_ID", config.clientId],
-      ["JIRA_OAUTH_CLIENT_SECRET", config.clientSecret],
-      ["JIRA_OAUTH_REDIRECT_URI", config.redirectUri],
-    ] as const) {
-      if (!value) throw new Error(`${name} não definido.`);
-    }
+    requireJiraAuthConfig(config);
     this.http = new HttpClient("Jira", config);
     this.now = config.now ?? (() => new Date());
   }
 
   authorizationUrl(state: string): string {
-    const url = new URL("/authorize", ATLASSIAN_AUTH_URL);
-    url.search = new URLSearchParams({
-      audience: "api.atlassian.com",
-      client_id: this.config.clientId,
-      // `offline_access` traz o refresh token; não é conferido depois (não é escopo do Jira).
-      scope: [...JIRA_REQUIRED_SCOPES, "offline_access"].join(" "),
-      redirect_uri: this.config.redirectUri,
-      state,
-      response_type: "code",
-      prompt: "consent",
-    }).toString();
-    return url.toString();
+    // `offline_access` traz o refresh token; não é conferido depois (não é escopo do Jira).
+    const scope = [...JIRA_REQUIRED_SCOPES, "offline_access"].join(" ");
+    return atlassianAuthorizeUrl(this.config, scope, state);
   }
 
   async exchangeCode(code: string): Promise<{ tokens: OAuthTokens; sites: IssueTrackerSite[] }> {
@@ -80,24 +120,7 @@ export class JiraAuthProvider implements IssueTrackerAuthProvider {
   }
 
   private async token(grant: Record<string, string>): Promise<OAuthTokens> {
-    const response = await this.http.raw(`${ATLASSIAN_AUTH_URL}/oauth/token`, {
-      method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify({
-        ...grant,
-        client_id: this.config.clientId,
-        client_secret: this.config.clientSecret,
-      }),
-    });
-    if (!response.ok) {
-      // Code ou refresh token recusado (expirado, já usado, acesso revogado): é preciso reconectar.
-      // A Atlassian responde 400/401/403 com `invalid_grant` conforme o caso.
-      if ([400, 401, 403].includes(response.status)) {
-        throw new IntegrationError("revoked", `Jira recusou o token (${response.status}).`);
-      }
-      throw this.http.failure(response);
-    }
-    const body = await parseJson<TokenResponse>(response, "Jira");
+    const body = await requestAtlassianToken(this.http, this.config, grant);
     if (!body?.access_token || !body.refresh_token || typeof body.expires_in !== "number") {
       throw new IntegrationError("invalid_response", "Jira não devolveu os tokens esperados.");
     }
