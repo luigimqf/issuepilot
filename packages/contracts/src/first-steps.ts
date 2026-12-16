@@ -44,6 +44,8 @@ export const FIRST_STEPS_MESSAGES = {
   done: "Feito",
   pending: "Pendente",
   acknowledge: "Marcar como feito",
+  acknowledgeFailed: "Não foi possível marcar o passo como feito. Tente de novo.",
+  dismissFailed: "Não foi possível dispensar os primeiros passos. Tente de novo.",
   descriptions: {
     link_jira_account: "Para as suas tarefas aparecerem no /issue-pilot:list.",
     install_plugin: "Instale o plugin issue-pilot no Claude Code e rode /issue-pilot:login.",

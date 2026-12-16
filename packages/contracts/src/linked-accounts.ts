@@ -54,6 +54,8 @@ export const LINKED_ACCOUNT_MESSAGES = {
     "As tarefas novas atribuídas a você no Jira deixam de aparecer no /issue-pilot:list até você vincular de novo. Você continua responsável pelas que já estão no Issue-Pilot.",
   unlinked: "Conta do Jira desvinculada.",
   unlinkFailed: "Não foi possível desvincular a conta do Jira. Tente de novo.",
+  /** A tela mostra o aviso no lugar da lista, e não a página de erro do Next. */
+  loadFailed: "Não foi possível carregar as contas vinculadas. Recarregue a página.",
   trackerNotConnected:
     "O Jira ainda não está conectado. Um Admin precisa conectá-lo em Integrações.",
   results: {

@@ -1,6 +1,11 @@
 import { LINKED_ACCOUNT_MESSAGES, type LinkedAccount } from "@issue-pilot/contracts";
 import { describe, expect, it } from "vitest";
-import { linkedLabel, parseLinkResult } from "../app/(console)/minha-conta/account-options";
+import {
+  linkedLabel,
+  loadLinkedAccounts,
+  parseLinkResult,
+  type AccountsFetcher,
+} from "../app/(console)/minha-conta/account-options";
 import { FIRST_STEP_LINKS } from "../app/(console)/inicio/first-steps-options";
 import { MENU } from "../lib/menu";
 
@@ -18,6 +23,18 @@ describe("Minha conta (feature 016)", () => {
     expect(parseLinkResult({ resultado: "conectado" })).toBeNull();
     expect(parseLinkResult({ resultado: ["erro", "erro"] })).toBeNull();
     expect(parseLinkResult({})).toBeNull();
+  });
+
+  it("carga da tela: a lista da API ou nulo quando a chamada falha (a tela mostra o aviso)", async () => {
+    const list = [account()];
+    const ok = (async () => ({ ok: true, status: 200, data: { data: list } })) as AccountsFetcher;
+    const failing = (async () => ({
+      ok: false,
+      status: 500,
+      error: { code: "INTERNAL_ERROR", message: "Erro inesperado." },
+    })) as AccountsFetcher;
+    expect(await loadLinkedAccounts(ok)).toEqual(list);
+    expect(await loadLinkedAccounts(failing)).toBeNull();
   });
 
   it("situação da conta: com nome, vínculo antigo sem nome e sem conta", () => {

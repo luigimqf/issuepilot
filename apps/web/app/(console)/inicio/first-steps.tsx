@@ -11,6 +11,7 @@ import { Check } from "lucide-react";
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Alert } from "@/components/ui/form";
 import { acknowledgeStepAction, dismissFirstStepsAction } from "./first-steps-actions";
 import { FIRST_STEP_LINKS } from "./first-steps-options";
 
@@ -30,6 +31,7 @@ export function FirstSteps({
 }) {
   const [steps, setSteps] = useState(initial.steps);
   const [dismissed, setDismissed] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   if (dismissed) return null;
 
@@ -38,10 +40,12 @@ export function FirstSteps({
     startTransition(async () => {
       const updated = await acknowledgeStepAction(step.id);
       if (updated) setSteps(updated.steps);
+      setError(updated ? null : F.acknowledgeFailed);
     });
   const dismiss = () =>
     startTransition(async () => {
       if (await dismissFirstStepsAction()) setDismissed(true);
+      else setError(F.dismissFailed);
     });
 
   return (
@@ -59,6 +63,11 @@ export function FirstSteps({
           </Button>
         )}
       </div>
+      {error && (
+        <div className="px-4 pt-4">
+          <Alert>{error}</Alert>
+        </div>
+      )}
       {allDone ? (
         <p role="status" className="flex items-center gap-2 p-4">
           <Check className="size-4 text-success" aria-hidden />

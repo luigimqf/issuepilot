@@ -18,7 +18,8 @@ const M = LINKED_ACCOUNT_MESSAGES;
 const PROVIDER_NAMES: Record<LinkedAccount["provider"], string> = { jira: "Jira" };
 
 interface Props {
-  accounts: LinkedAccount[];
+  /** Nulo: a lista não pôde ser carregada; a tela mostra o aviso no lugar dela. */
+  accounts: LinkedAccount[] | null;
   /** Volta do fornecedor (`?resultado=`). */
   result: AccountLinkResult | null;
 }
@@ -68,16 +69,20 @@ function Screen({ accounts, result }: Props) {
         </div>
       )}
 
-      <section aria-labelledby="contas-titulo" className="rounded-lg border border-border">
-        <div className="border-b border-border px-4 py-3.5">
-          <h2 id="contas-titulo" className="text-[15px] font-semibold">
-            Contas vinculadas
-          </h2>
-        </div>
-        {accounts.map((account) => (
-          <AccountRow key={account.provider} account={account} report={report} />
-        ))}
-      </section>
+      {accounts === null ? (
+        <Alert>{M.loadFailed}</Alert>
+      ) : (
+        <section aria-labelledby="contas-titulo" className="rounded-lg border border-border">
+          <div className="border-b border-border px-4 py-3.5">
+            <h2 id="contas-titulo" className="text-[15px] font-semibold">
+              Contas vinculadas
+            </h2>
+          </div>
+          {accounts.map((account) => (
+            <AccountRow key={account.provider} account={account} report={report} />
+          ))}
+        </section>
+      )}
     </>
   );
 }

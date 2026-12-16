@@ -207,8 +207,11 @@ Aprovados por Luigi em 2026-12-15, com os mockups (T20).
 | Confirmação do desvínculo, título | Desvincular a conta do Jira? |
 | Confirmação do desvínculo, texto | As tarefas novas atribuídas a você no Jira deixam de aparecer no /issue-pilot:list até você vincular de novo. Você continua responsável pelas que já estão no Issue-Pilot. |
 | Falha ao desvincular | Não foi possível desvincular a conta do Jira. Tente de novo. |
+| Falha ao carregar Minha conta (revisão de 2026-12-16, aprovado) | Não foi possível carregar as contas vinculadas. Recarregue a página. |
 | Estado do passo | Feito · Pendente |
 | Marcar passo informativo | Marcar como feito |
+| Falha ao marcar passo (revisão de 2026-12-16, aprovado) | Não foi possível marcar o passo como feito. Tente de novo. |
+| Falha ao dispensar (revisão de 2026-12-16, aprovado) | Não foi possível dispensar os primeiros passos. Tente de novo. |
 | Passo — conta do Jira | Para as suas tarefas aparecerem no /issue-pilot:list. |
 | Passo — plugin | Instale o plugin issue-pilot no Claude Code e rode /issue-pilot:login. |
 | Passo — repositório | Rode o comando na pasta do repositório. Ele mostra o que falta configurar. |
@@ -251,6 +254,7 @@ Respondidas por Luigi em 2026-12-15, na conferência da spec contra o código e 
 - **Corrida pela mesma conta na entrada de tarefas:** sem o savepoint previsto no plano. A entrada já refaz a transação em violação de unicidade, e na segunda passada acha o dono da conta.
 - **`User` em outras respostas:** o responsável da tarefa e o autor do feedback usam o mesmo schema. O id da conta, que saía neles, também deixou de sair.
 - **Falha ao carregar os primeiros passos:** o bloco não aparece e o resto do Início continua funcionando.
+- **Falhas da tela (revisão de 2026-12-16, aprovada por Luigi):** a falha ao carregar Minha conta aparece na própria tela, e não na página de erro do Next; marcar um passo ou dispensar a lista que falham mostram o aviso dentro do bloco Primeiros passos. A falha ao desvincular continua como no mockup: o diálogo fecha e o aviso aparece na tela.
 - **Limite conhecido:** quem abre `/minha-conta` pelo link do CLI sem estar logado cai no Início depois do login (o retorno livre é proibido pela armadilha da 007).
 - **Conferido no roteiro manual (2026-12-16):** com o Jira real, a conta de fora do site recebe o aviso de outro site e a conta anterior continua vinculada. O adapter trata 404, conta inativa e conta que não é de pessoa como "outro site"; qualquer outra resposta vira a falha genérica.
 

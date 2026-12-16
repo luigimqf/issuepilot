@@ -64,6 +64,7 @@ describe("textos × tabelas da spec 016", () => {
     expect(M.confirmUnlinkTitle).toBe(specText("Confirmação do desvínculo, título"));
     expect(M.confirmUnlinkText).toBe(specText("Confirmação do desvínculo, texto"));
     expect(M.unlinkFailed).toBe(specText("Falha ao desvincular"));
+    expect(M.loadFailed).toBe(specText("Falha ao carregar Minha conta"));
     expect(M.trackerNotConnected).toBe(specText("Jira não conectado"));
     expect(Object.keys(M.results).sort()).toEqual([...contracts.ACCOUNT_LINK_RESULTS].sort());
   });
@@ -81,6 +82,8 @@ describe("textos × tabelas da spec 016", () => {
     expect(F.allDone).toBe(specText("Tudo feito"));
     expect(`${F.done} · ${F.pending}`).toBe(specText("Estado do passo"));
     expect(F.acknowledge).toBe(specText("Marcar passo informativo"));
+    expect(F.acknowledgeFailed).toBe(specText("Falha ao marcar passo"));
+    expect(F.dismissFailed).toBe(specText("Falha ao dispensar"));
     const where = ["conta do Jira", "plugin", "repositório", "regras", "templates", "aprovações"];
     expect(contracts.FIRST_STEP_IDS.map((id) => F.descriptions[id])).toEqual(
       where.map((name) => specText(`Passo — ${name}`)),

@@ -139,6 +139,37 @@ test("primeiros passos: marcar, levar à tela do passo e fechar com 'Tudo pronto
   await expect(steps(page)).toHaveCount(0);
 });
 
+test("primeiros passos: marcar ou dispensar que falham avisam e mantêm a lista", async ({
+  page,
+  request,
+}) => {
+  const { world, tenant } = await setup(request);
+  const po = await world.addPerson(tenant, "po", "po");
+  await world.signIn(page, po);
+  await page.goto("/");
+  await expect(steps(page)).toBeVisible();
+  // Com a tela aberta, a pessoa é desativada: a API recusa as chamadas seguintes dela.
+  const deactivated = await world.call("PATCH", `/users/${po.id}`, {
+    token: tenant.people.admin!.token,
+    body: { status: "deactivated" },
+  });
+  expect(deactivated.status).toBe(200);
+
+  await steps(page)
+    .getByRole("button", { name: "Marcar como feito: Conferir os templates de tarefa" })
+    .click();
+  await expect(
+    steps(page).getByText("Não foi possível marcar o passo como feito. Tente de novo."),
+  ).toBeVisible();
+  await expect(steps(page).getByText("Feito", { exact: true })).toHaveCount(0);
+
+  await steps(page).getByRole("button", { name: "Dispensar" }).click();
+  await expect(
+    steps(page).getByText("Não foi possível dispensar os primeiros passos. Tente de novo."),
+  ).toBeVisible();
+  await expect(steps(page).getByRole("list")).toBeVisible();
+});
+
 test("sem o Jira conectado, o passo da conta explica o que falta", async ({ page, request }) => {
   const { world, ana } = await setup(request);
   await world.signIn(page, ana);
