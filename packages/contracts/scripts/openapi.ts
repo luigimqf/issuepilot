@@ -49,8 +49,18 @@ export type JsonSchema = {
 
 export const HTTP_METHODS = ["get", "post", "put", "patch", "delete"] as const;
 
+const loaded = new Map<string, OpenApiDoc>();
+
+/**
+ * O contrato, lido uma vez por arquivo em cada processo: interpretar as quase 4 mil linhas a cada chamada fazia um
+ * teste com seis leituras passar dos 5 s no CI. Quem lê não altera o documento.
+ */
 export function loadOpenApi(path = OPENAPI_PATH): OpenApiDoc {
-  return parse(readFileSync(path, "utf8")) as OpenApiDoc;
+  const cached = loaded.get(path);
+  if (cached) return cached;
+  const doc = parse(readFileSync(path, "utf8")) as OpenApiDoc;
+  loaded.set(path, doc);
+  return doc;
 }
 
 /** Resolve um ponteiro local (`#/components/...`); `undefined` se não existir. */

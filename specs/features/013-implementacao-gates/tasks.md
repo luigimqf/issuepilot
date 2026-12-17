@@ -123,15 +123,15 @@ Pedidas pelo Luigi depois do relatório do revisor. Nenhum texto de interface no
 
 ## Fase I — Correções da terceira revisão independente (2026-12-17)
 
-Pedidas pelo Luigi ("corrigir tudo"). Textos novos na tabela da spec, a confirmar.
+Pedidas pelo Luigi ("corrigir tudo"). Textos novos na tabela da spec, confirmados por ele no mesmo dia.
 
 - [x] T79 Spec, plano e contrato: textos, limites, nota da 009 fechada e notas da 011 atualizadas. — **verificação:** `pnpm contract:check` e `gates-spec-texts.test.ts`
 - [x] T80 Relatório do checkpoint 2 com as tarefas executadas. Antes: casos em `gates.test.ts` e no aceite. — **verificação:** `pnpm test` e RF-022
 - [x] T81 Segurança: texto do osv.dev fora do ar posto pela ferramenta, 404 no detalhe e vulnerabilidade nova pela tabela. Antes: casos em `security-scan.test.ts` e `osv.test.ts`. — **verificação:** a mesma
 - [x] T82 Hook: formas que escapavam, o que não publica e prazos. Antes: casos em `hook.test.ts`. — **verificação:** `pnpm --filter @issue-pilot/mcp-server test`
 - [x] T83 `complete_plan_task` confere a branch; API recusa nome inválido no Git, responde "gates fechados" e tira do comentário o resultado que não contou. Antes: casos em `implementation.test.ts`, `implementation-transitions.test.ts`, `gate-runs.test.ts` e `gate-decision.test.ts`. — **verificação:** `pnpm test`
-- [ ] T84 Aceite: "Retomar após escalada" confere a sequência de estados e "Achado crítico" confere a correção. — **verificação:** `pnpm test:e2e`
-- [ ] T85 `AGENTS.md`, lint, typecheck, testes e aceite completos. — **verificação:** saídas no Registro
+- [x] T84 Aceite: "Retomar após escalada" confere a sequência de estados e "Achado crítico" confere a correção. — **verificação:** `pnpm test:e2e`
+- [x] T85 `AGENTS.md`, lint, typecheck, testes e aceite completos. — **verificação:** saídas no Registro
 
 ## Ordem e paralelismo
 
@@ -190,4 +190,5 @@ Pedidas pelo Luigi ("corrigir tudo"). Textos novos na tabela da spec, a confirma
 - 2026-12-17 — T51, roteiro manual (Luigi, Jira e Claude Code reais, repositório `branch-teste`, tarefa KAN-16): todos os passos feitos e aprovados. São eles: A (implementação até o checkpoint 2), B (delta do checkpoint 2), C (falha e correção), D (hook no Windows), E (sem os scanners, escalada e retomada) e F (sessão interrompida). Achado: a mudança de escopo recusada deixava a tarefa presa (Fase G, corrigida e verificada no mesmo dia).
 - 2026-12-17 — Fase H (T73 a T78): `pnpm contract:check`, `lint`, `typecheck` e `test` (19 tarefas com sucesso) e o aceite completo (**320 passed**) passam, rodados em sequência com a árvore da Fase H.
 - 2026-12-17 — Fase I, pedida por Luigi ("corrigir tudo") depois da terceira revisão independente. Antes, 32 testes novos ou mudados falhavam (1 do domínio, 3 de contracts, 28 do MCP server) e, numa releitura do hook, mais 3 (`powershell -exec bypass -c`, `-Comm` e `cmd //c`); depois, passam. Dois achados da revisão não procediam: com `git push --repo=origin <branch>` o Git toma a branch por remoto e falha, e `users.name` é obrigatório, então o comentário da escalada sempre tem o nome. A validação de nome de branch foi comparada com o `git check-ref-format` em 371 nomes: só difere em `@`, recusado de propósito.
-- 2026-12-17 — Fase I, comandos: `pnpm contract:check`, `lint`, `typecheck`, `build` e `test` passam (19 tarefas, 3148 testes passando e 2 pulados). Aceite completo em execução no momento deste registro: T84 e T85 seguem abertas até o resultado.
+- 2026-12-17 — Fase I, comandos: `pnpm contract:check`, `lint`, `typecheck`, `build` e `test` passam (19 tarefas, 3148 testes passando e 2 pulados). Aceite completo com **320 passed**, nenhuma falha (T84 e T85).
+- 2026-12-17 — Textos de apoio das execuções (2026-12-16, P10) e da Fase I confirmados por Luigi ("confirmado").
