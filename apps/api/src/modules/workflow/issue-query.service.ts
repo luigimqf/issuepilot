@@ -16,13 +16,14 @@ import {
 } from "@issue-pilot/contracts";
 import {
   feedbacksRepo,
+  gateRunsRepo,
   identityRepo,
   issuesRepo,
   specsRepo,
   type DbClient,
   type IssueRow,
 } from "@issue-pilot/db";
-import { can } from "@issue-pilot/domain";
+import { can, pendingGates } from "@issue-pilot/domain";
 import { ApiError } from "../../common/errors/api-error.js";
 import type { UserAuth } from "../../common/guards/auth.types.js";
 import type { WorkflowQueue } from "../../infra/queues.js";
@@ -32,7 +33,7 @@ import { presentFeedbacks } from "../feedback/presenter.js";
 import { toUser } from "../identity/mappers.js";
 import { toSpec } from "../specs/mappers.js";
 import { findVisibleIssue, presentIssue, visibleProjectIds } from "./issue-access.js";
-import { editedSinceSpec, toIssue } from "./mappers.js";
+import { editedSinceSpec, toGateRun, toIssue } from "./mappers.js";
 
 /** Estados em que a tarefa editada no tracker é revalidada. */
 const REVALIDABLE: ReadonlyArray<IssueRow["state"]> = ["needs_info", "ready"];
@@ -103,18 +104,22 @@ export class IssueQueryService {
 
   /** GET /issues/{issueKey}/status (getIssueStatus; `/issue-pilot:status`). */
   async status(auth: UserAuth, issueKey: string): Promise<IssueStatus> {
-    const { issue, spec, latestFeedback } = await this.db.withTenant(auth.tenantId, async (tx) => {
-      const found = await findVisibleIssue(tx, auth, issueKey);
-      const current = await specsRepo.currentVersionsByIssue(tx, [found.id]);
-      // Os avisos de override e de mudança de escopo vêm do feedback mais recente (feature 012).
-      const [latest] = await feedbacksRepo.listFeedbackByIssue(tx, found.id);
-      const [presented] = latest ? await presentFeedbacks(tx, found, [latest]) : [];
-      return {
-        issue: found,
-        spec: current.get(found.id) ?? null,
-        latestFeedback: presented ?? null,
-      };
-    });
+    const { issue, spec, latestFeedback, gateRuns } = await this.db.withTenant(
+      auth.tenantId,
+      async (tx) => {
+        const found = await findVisibleIssue(tx, auth, issueKey);
+        const current = await specsRepo.currentVersionsByIssue(tx, [found.id]);
+        // Os avisos de override e de mudança de escopo vêm do feedback mais recente (feature 012).
+        const [latest] = await feedbacksRepo.listFeedbackByIssue(tx, found.id);
+        const [presented] = latest ? await presentFeedbacks(tx, found, [latest]) : [];
+        return {
+          issue: found,
+          spec: current.get(found.id) ?? null,
+          latestFeedback: presented ?? null,
+          gateRuns: await gateRunsRepo.listGateRuns(tx, found.id, { cycle: found.gateCycle }),
+        };
+      },
+    );
     const notices: string[] = [];
     if (issue.externalSyncStatus === "pending") notices.push(ISSUE_INTAKE_MESSAGES.syncPending);
     // A tarefa foi editada no Jira depois da versão atual da spec (feature 011): o estado não muda.
@@ -137,9 +142,13 @@ export class IssueQueryService {
       checkpoint: CHECKPOINT_BY_STATE[issue.state]?.checkpoint ?? null,
       gateIteration: issue.gateIteration,
       gateIterationLimit: auth.tenant.gateIterationLimit,
-      // Gates pendentes e últimas execuções chegam com a feature 013.
-      pendingGates: [],
-      lastGateRuns: [],
+      branchName: issue.branchName,
+      // Só com os gates abertos há o que esperar; as execuções são as do ciclo atual (feature 013).
+      pendingGates:
+        issue.state === "quality_check"
+          ? pendingGates(gateRuns, { cycle: issue.gateCycle, iteration: issue.gateIteration })
+          : [],
+      lastGateRuns: gateRuns.map(toGateRun),
       nextStep: issueNextStep({
         key: issue.externalKey,
         state: issue.state,

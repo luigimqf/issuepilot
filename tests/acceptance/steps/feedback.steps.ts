@@ -598,10 +598,10 @@ Then(
 );
 
 Then(
-  /^"([^"]*)" volta a "ready", o feedback não é aplicado e a nota aparece no \/issue-pilot:status$/,
-  async ({ world }, key: string) => {
+  /^"([^"]*)" volta a "([^"]*)", o feedback não é aplicado e a nota aparece no \/issue-pilot:status$/,
+  async ({ world }, key: string, state: string) => {
     const approver = world.data.approver as Person;
-    await waitState(world, key, ["ready"]);
+    await waitState(world, key, [state]);
     const feedback = await latestFeedback(world, key);
     expect(feedback).toMatchObject({ outcome: "scope_change", pendingApplication: false });
     expect(feedback.scopeChange).toMatchObject({ status: "rejected", note: world.data.note });

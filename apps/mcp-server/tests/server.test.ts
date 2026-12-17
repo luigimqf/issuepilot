@@ -172,6 +172,7 @@ describe("registro das ferramentas", () => {
       "add_issue_comment",
       "approve_checkpoint",
       "check_rule_conflict",
+      "complete_plan_task",
       "create_claude_md_draft",
       "get_config_health",
       "get_issue",
@@ -185,8 +186,11 @@ describe("registro das ferramentas", () => {
       "record_gate_result",
       "request_override",
       "restore_spec",
+      "run_security_scan",
       "save_spec",
       "search_knowledge",
+      "start_implementation",
+      "start_quality_gates",
       "submit_feedback",
       "transition_issue",
     ]);
@@ -257,11 +261,11 @@ describe("transition_issue e add_issue_comment (feature 009)", () => {
   });
 
   it("transição inválida (409) e de outro ator (403): a mensagem é a da API", async () => {
-    const invalid = "Não é possível passar de ready para implementing.";
+    const invalid = "Não é possível passar de ready para spec_approved.";
     const h = await harness({
       routes: [session(), transitions(() => apiError(409, "INVALID_TRANSITION", invalid))],
     });
-    expect(await h.call("transition_issue", { issueKey: "PAG-42", to: "implementing" })).toEqual({
+    expect(await h.call("transition_issue", { issueKey: "PAG-42", to: "spec_approved" })).toEqual({
       text: invalid,
       isError: true,
     });
@@ -351,7 +355,7 @@ describe("transition_issue e add_issue_comment (feature 009)", () => {
 describe("verificação comum a toda ferramenta", () => {
   it("sem token: pede o login e não chama a API", async () => {
     const h = await harness({ token: null });
-    for (const tool of ["list_issues", "open_pull_request", "get_rules", "record_gate_result"]) {
+    for (const tool of ["list_issues", "open_pull_request", "get_rules"]) {
       expect(await h.call(tool)).toEqual({ text: TEXT.notLoggedIn, isError: true });
     }
     expect(h.calls).toHaveLength(0);
@@ -397,12 +401,10 @@ describe("verificação comum a toda ferramenta", () => {
 
   it("passada a verificação, as ferramentas das próximas features dizem que ainda não existem", async () => {
     const h = await harness({ routes: [session()] });
-    for (const tool of ["open_pull_request", "record_gate_result"]) {
-      expect(await h.call(tool, { issueKey: "PAG-42" }), tool).toEqual({
-        text: TEXT.unavailable,
-        isError: true,
-      });
-    }
+    expect(await h.call("open_pull_request", { issueKey: "PAG-42" })).toEqual({
+      text: TEXT.unavailable,
+      isError: true,
+    });
   });
 
   it("ferramenta de leitura não exige pipeline.execute nem repositório vinculado", async () => {
@@ -508,7 +510,7 @@ describe("login por device flow", () => {
     expect(h.calls[0]).toMatchObject({
       method: "POST",
       path: "/cli/device-authorizations",
-      body: { clientLabel: "notebook-ana", pluginVersion: "0.6.1" },
+      body: { clientLabel: "notebook-ana", pluginVersion: "0.7.0" },
     });
     expect(h.calls[0]!.headers).not.toHaveProperty("authorization");
   });

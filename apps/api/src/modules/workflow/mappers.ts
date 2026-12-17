@@ -1,5 +1,24 @@
-import type { Issue, User } from "@issue-pilot/contracts";
-import type { IssueRow } from "@issue-pilot/db";
+import type { GateRun, Issue, User } from "@issue-pilot/contracts";
+import type { GateRunRow, IssueRow } from "@issue-pilot/db";
+
+/** Linha de `gate_runs` → `GateRun` do contrato. */
+export function toGateRun(row: GateRunRow): GateRun {
+  return {
+    id: row.id,
+    specVersion: row.specVersion,
+    cycle: row.cycle,
+    iteration: row.iteration,
+    agent: row.agent,
+    result: row.result,
+    blocking: row.blocking,
+    summary: row.summary,
+    findings: row.findings,
+    commitSha: row.commitSha,
+    startedAt: row.startedAt.toISOString(),
+    finishedAt: row.finishedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+  };
+}
 
 /**
  * A tarefa foi editada no tracker depois da versão atual da spec (feature 011): a entrada grava

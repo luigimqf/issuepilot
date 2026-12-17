@@ -39,6 +39,7 @@ export class ApiClient {
   constructor(
     private readonly apiUrl: string,
     private readonly fetchImpl: typeof fetch = fetch,
+    private readonly timeoutMs: number = TIMEOUT_MS,
   ) {}
 
   async request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
@@ -57,7 +58,7 @@ export class ApiClient {
         method,
         headers,
         body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch {
       // A causa não é repassada: mensagens de erro de rede podem repetir a requisição.

@@ -25,15 +25,15 @@ Funcionalidade: Máquina de estados e sincronização
   Esquema do Cenário: Transições inválidas
     Dado a tarefa em "<de>"
     Quando alguém tenta levá-la para "<para>"
-    Então recebo 409 com code "INVALID_TRANSITION" e a mensagem "Não é possível passar de <de> para <para>."
+    Então recebo 409 com code "INVALID_TRANSITION" e a mensagem "<mensagem>"
 
     Exemplos:
-      | de              | para           |
-      | ready           | implementing   |
-      | needs_info      | spec_review    |
-      | spec_review     | pr_draft       |
-      | done            | implementing   |
-      | quality_check   | done           |
+      | de            | para          | mensagem                                                                            |
+      | ready         | implementing  | A implementação só pode rodar nos estados spec_approved, implementing ou escalated. |
+      | needs_info    | spec_approved | Não é possível passar de needs_info para spec_approved.                             |
+      | spec_review   | pr_draft      | Não é possível passar de spec_review para pr_draft.                                 |
+      | done          | implementing  | A implementação só pode rodar nos estados spec_approved, implementing ou escalated. |
+      | quality_check | done          | Não é possível passar de quality_check para done.                                   |
 
   Cenário: Transição de outro ator
     Dado a tarefa em "in_code_review"

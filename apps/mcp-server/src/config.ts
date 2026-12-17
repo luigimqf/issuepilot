@@ -18,6 +18,8 @@ export interface McpConfig {
    * com `NODE_ENV=test`), para simular um plugin fora da faixa suportada.
    */
   pluginVersion?: string;
+  /** Endereço do osv.dev simulado (`OSV_API_URL`, aceita só com `NODE_ENV=test`); sem ela, o real. */
+  osvUrl?: string;
 }
 
 export class ConfigError extends Error {
@@ -53,7 +55,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
     throw new ConfigError("MCP_PLUGIN_VERSION_OVERRIDE só é aceita com NODE_ENV=test.");
   }
 
+  const osvUrl = env.OSV_API_URL?.trim();
+  if (osvUrl && env.NODE_ENV !== "test") {
+    throw new ConfigError("OSV_API_URL só é aceita com NODE_ENV=test.");
+  }
+
   return {
+    ...(osvUrl ? { osvUrl } : {}),
     ...(versionOverride ? { pluginVersion: versionOverride } : {}),
     apiUrl: raw.replace(/\/+$/, ""),
     tokenStore,

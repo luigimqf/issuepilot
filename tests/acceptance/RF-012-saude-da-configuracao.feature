@@ -5,7 +5,8 @@
 # e aceitar o rascunho chama `create_claude_md_draft` (no Claude Code, quem preenche o template é o modelo do
 # dev; aqui o teste envia o template do plugin). Sem papel declarado, o dev é Ana, Developer no tenant inteiro.
 # "Pendência bloqueante impede spec e dev" (feature 011): o `/issue-pilot:spec` para no `get_issue_context`,
-# que recusa com 422 (`GET /issues/{key}/context`). A parte do `dev` é da feature 013.
+# que recusa com 422 (`GET /issues/{key}/context`). O `/issue-pilot:dev` (feature 013) começa pela mesma
+# ferramenta.
 # "Item" nos cenários é o grupo de checagens (ex. "CLAUDE.md" = "CLAUDE.md do projeto").
 
 Funcionalidade: Saúde da configuração
@@ -30,6 +31,8 @@ Funcionalidade: Saúde da configuração
   Cenário: Pendência bloqueante impede spec e dev
     Dado que o repositório não tem CLAUDE.md
     Quando rodo "/issue-pilot:spec --id PAG-42"
+    Então vejo "Há pendências bloqueantes na configuração. Rode /issue-pilot:doc para ver como resolver."
+    Quando rodo "/issue-pilot:dev --id PAG-42"
     Então vejo "Há pendências bloqueantes na configuração. Rode /issue-pilot:doc para ver como resolver."
 
   Cenário: Gerar rascunho do CLAUDE.md

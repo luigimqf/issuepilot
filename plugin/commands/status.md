@@ -8,7 +8,7 @@ Mostre ao dev o estado de uma tarefa do Issue-Pilot e o próximo passo. Argument
 
 1. Leia a chave da tarefa em `--id <chave>` (ex. `--id PAG-42`). Se o dev não informou `--id`, peça a chave e pare.
 2. Chame a ferramenta `get_issue_status` com `issueKey` igual à chave, exatamente como o dev escreveu.
-3. Mostre ao dev o texto que a ferramenta devolver, exatamente como veio, e termine. Se ela devolver um erro, mostre o texto do erro e pare.
+3. Mostre ao dev o texto que a ferramenta devolver, exatamente como veio, e termine. Depois de uma implementação, ele traz também o relatório dos quality gates: mostre-o inteiro, sem resumir. Se ela devolver um erro, mostre o texto do erro e pare.
 
 Regras:
 

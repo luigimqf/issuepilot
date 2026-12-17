@@ -1885,7 +1885,9 @@ paths:
         Mesma regra de acesso de `getIssue`. `nextStep` é o texto pronto do próximo passo para o estado
         atual; `notices` traz os avisos ("O status no Jira ainda está sendo atualizado." enquanto a
         sincronização está pendente; "A tarefa foi alterada no Jira depois da spec v{n}. Considere regenerar com
-        /issue-pilot:spec." quando a tarefa foi editada no tracker depois da versão atual da spec, feature 011). Gates pendentes e últimas execuções chegam com a feature 013.
+        /issue-pilot:spec." quando a tarefa foi editada no tracker depois da versão atual da spec, feature 011). Em `quality_check`,
+        `pendingGates` traz os gates sem resultado para o commit mais recente da iteração; `lastGateRuns` traz as
+        execuções do ciclo atual, da mais antiga para a mais nova (feature 013).
         `blockingHealthChecks` traz as pendências bloqueantes da saúde da configuração quando o projeto da
         tarefa tem repositório vinculado (só informa; o bloqueio é do `spec` e do `dev`): os itens bloqueantes
         pendentes de `getConfigHealth` com o projeto da tarefa (todos os repositórios dele), em ordem de
@@ -1979,16 +1981,31 @@ paths:
         Transição que existe mas é de outro ator → 403 FORBIDDEN ("Você não pode fazer esta transição.").
         Atores aceitos nesta rota: o usuário com `pipeline.execute` no projeto da tarefa (transições de
         Developer/Tech Lead) e, com o header `X-Issue-Pilot-Agent`, o agente da transição (`implementer` em
-        `implementing → quality_check`). Algumas transições só acontecem pelas rotas próprias
+        `implementing → quality_check`).
+
+        Destino `implementing` (feature 013): só de `spec_approved` e `escalated`; de outro estado, 409
+        INVALID_TRANSITION com "A implementação só pode rodar nos estados spec_approved, implementing ou
+        escalated.". Exige `repositoryId` e `branchName` (400 sem eles; recusados nos outros destinos). O
+        repositório precisa ser o da versão atual da spec (409 CONFLICT, "A spec v{n} de {key} foi escrita para o
+        repositório {repositório}. Rode /issue-pilot:dev nele.") e não ter pendência bloqueante (422). A branch
+        precisa conter a chave da tarefa; tarefa que já tem branch só aceita a mesma (409 CONFLICT). Grava
+        `branchName`, zera a iteração de gates e abre um ciclo novo.
+
+        `implementing → quality_check` exige que não haja tarefa do plano a executar (409 CONFLICT, "Ainda há
+        tarefas do plano a executar: {códigos}.") e abre a próxima iteração de gates.
+
+        Algumas transições só acontecem pelas rotas próprias
         e aqui respondem 403 FORBIDDEN ("Você não pode fazer esta transição."), com ou sem o header:
         `spec_generating → spec_review` (`saveSpecVersion`), `spec_review → spec_approved`
-        (`approveCheckpoint`) e, desde a feature 012, `impl_review → implementing` (`saveSpecVersion` com o
-        feedback do checkpoint 2). Com destino `spec_generating` e origem fora de `ready`, `spec_review` e
+        (`approveCheckpoint`), desde a feature 012, `impl_review → implementing` (`saveSpecVersion` com o
+        feedback do checkpoint 2) e, desde a 013, `impl_review → pr_draft` (aprovação do checkpoint 2, na feature
+        014). Com destino `spec_generating` e origem fora de `ready`, `spec_review` e
         `escalated`, o 409 INVALID_TRANSITION traz "A spec só pode ser gerada nos estados ready, spec_review ou
         escalated.". Transições de sistema
         (entre elas `needs_info → ready` e `ready → needs_info`, da validação da Definition of Ready, e
         `spec_review → needs_info` e `impl_review → needs_info`, da mudança de escopo), a de quem decide a
-        mudança de escopo (`needs_info → ready`, em `decideScopeChange`) e as de webhook não passam por esta rota. Tarefa de projeto que o usuário não enxerga → 404.
+        mudança de escopo (`needs_info → ready`, `needs_info → spec_review` e `needs_info → impl_review`, em
+        `decideScopeChange`) e as de webhook não passam por esta rota. Tarefa de projeto que o usuário não enxerga → 404.
         O estado e o evento `issue.transitioned` são gravados na mesma transação; a sincronização com o issue
         tracker é assíncrona (a resposta traz `externalSyncStatus: pending`).
       operationId: transitionIssue
@@ -2007,6 +2024,8 @@ paths:
               properties:
                 to: { $ref: "#/components/schemas/IssueState" }
                 reason: { type: string, maxLength: 2000 }
+                repositoryId: { type: string, format: uuid, description: "só com `to: implementing`: o repositório local do dev" }
+                branchName: { type: string, minLength: 1, maxLength: 255, description: "só com `to: implementing`: a branch dedicada da tarefa" }
       responses:
         "200":
           description: Novo estado
@@ -2018,6 +2037,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ConfigIncomplete" }
   /issues/{issueKey}/comments:
     post:
       tags: [issues]
@@ -2159,13 +2179,20 @@ paths:
   /issues/{issueKey}/plan-tasks/{code}:
     patch:
       tags: [specs]
-      summary: Marcar tarefa do plano como concluída (implementer)
+      summary: Marcar tarefa do plano como concluída ou revertida (implementer)
+      description: |
+        Só com a tarefa em `implementing` (409 INVALID_TRANSITION). `done` conclui uma tarefa `pending`;
+        `reverted` registra a reversão de uma tarefa `invalidated` que já tinha sido concluída: o status dela
+        continua `invalidated`. Tarefa em outra situação → 409 CONFLICT ("A tarefa {code} não pode ser marcada
+        agora: ela está {status}."). Repetir a chamada com o mesmo commit devolve 200 sem gravar de novo. Grava
+        `plan_task.completed` ou `plan_task.reverted`.
       operationId: completePlanTask
       x-permission: pipeline.execute
       x-feature: 013-implementacao-gates
       parameters:
         - $ref: "#/components/parameters/IssueKey"
         - { name: code, in: path, required: true, schema: { type: string, pattern: "^T-[1-9][0-9]*$" } }
+        - $ref: "#/components/parameters/AgentHeader"
       requestBody:
         required: true
         content:
@@ -2174,14 +2201,15 @@ paths:
               type: object
               required: [status, commitSha]
               properties:
-                status: { type: string, enum: [done] }
-                commitSha: { type: string }
+                status: { type: string, enum: [done, reverted] }
+                commitSha: { type: string, pattern: "^[0-9a-f]{7,64}$" }
       responses:
         "200":
           description: Atualizada
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PlanTask" }
+        "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -2193,8 +2221,8 @@ paths:
       description: |
         spec_review → spec_approved (CP1); impl_review → pr_draft (CP2, abre o PR draft);
         pr_draft → in_code_review (CP3, marca pronto para revisão).
-        Feature 011: só `checkpoint: plan`; `implementation` e `pull_request` respondem 400 até as features 013
-        e 014. Exige `pipeline.execute` no projeto da tarefa. Tarefa fora de `spec_review` → 409
+        Feature 011: só `checkpoint: plan`; `implementation` e `pull_request` respondem 400 até a feature 014.
+        Exige `pipeline.execute` no projeto da tarefa. Tarefa fora de `spec_review` → 409
         INVALID_TRANSITION; `specVersion` diferente da versão atual → 409 STALE_SPEC_VERSION ("Existe uma versão
         mais nova da spec (v{n}). Revise-a antes de aprovar."). Na mesma transação: `specs.approved_version`, a
         transição e o evento `checkpoint.approved` (checkpoint, versão da spec e o aprovador).
@@ -2375,10 +2403,12 @@ paths:
         Exige `scope_changes.approve` no projeto da tarefa (o Tech Lead só a tem com
         `scopeChangeApprover = po_or_tech_lead`); mudança de projeto que o usuário não enxerga → 404. Só a
         mudança `pending` é decidida (409 CONFLICT, "Esta mudança de escopo já foi decidida."). A decisão e o
-        evento `scope_change.decided` são gravados na mesma transação; com a tarefa em `needs_info` e a
-        Definition of Ready passando, a tarefa vai a `ready` (senão fica em `needs_info` até a DoR passar).
-        Aprovada, o feedback fica com `pendingApplication: true` e o próximo /issue-pilot:spec o aplica sobre a
-        spec existente; recusada, o escopo é mantido.
+        evento `scope_change.decided` são gravados na mesma transação. Com a tarefa em `needs_info` e a
+        Definition of Ready passando, a aprovação leva a tarefa a `ready`, e o feedback fica com
+        `pendingApplication: true` (o próximo /issue-pilot:spec o aplica sobre a spec existente); a recusa
+        mantém o escopo e devolve a tarefa ao checkpoint de onde veio o feedback (`spec_review` ou
+        `impl_review`), com a spec e o código como estavam. Sem a DoR passando, a tarefa fica em `needs_info`
+        até a DoR passar.
       operationId: decideScopeChange
       x-permission: scope_changes.approve
       x-feature: 012-feedback-conflito
@@ -2479,10 +2509,13 @@ paths:
     get:
       tags: [gates]
       summary: Resultados de gates da tarefa
+      description: |
+        Mesma regra de acesso de `getIssue`. Sem `cycle`, só o ciclo atual. Da execução mais antiga para a mais nova.
       operationId: listGateRuns
       x-feature: 013-implementacao-gates
       parameters:
         - $ref: "#/components/parameters/IssueKey"
+        - { name: cycle, in: query, schema: { type: integer, minimum: 1 } }
         - { name: iteration, in: query, schema: { type: integer, minimum: 1 } }
       responses:
         "200":
@@ -2491,21 +2524,36 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [data]
                 properties:
                   data: { type: array, items: { $ref: "#/components/schemas/GateRun" } }
+        "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
     post:
       tags: [gates]
       summary: Registrar resultado de gate (MCP record_gate_result)
       description: |
-        Exige quality_check. Quando todos os gates bloqueantes da iteração estiverem registrados, o servidor decide:
-        impl_review (todos passaram), implementing (falhou, abaixo do limite) ou escalated (limite estourado).
+        Exige `quality_check` (409 INVALID_TRANSITION), a versão atual da spec (409 STALE_SPEC_VERSION) e a
+        iteração atual (409 CONFLICT). Gate já registrado para o mesmo commit nesta iteração → 409 CONFLICT.
+
+        Com os quatro gates do mesmo commit registrados, o servidor decide na mesma transação (ADR-0017): algum
+        `error` → `escalated`; todos `passed` → `impl_review`; algum `failed` → `implementing` ou, com a
+        iteração no limite do tenant, `escalated`. Vale o commit do resultado mais recente: os de um commit
+        anterior deixam de contar.
+
+        Resultado que contradiz os achados → 400: `passed` com achado `critical` (`code_reviewer` e
+        `security_auditor`); no `acceptance_verifier`, é preciso um item por critério de aceite da versão atual, e
+        critério sem evidência só com `failed` (ou `error`, que dispensa os itens).
+
+        Segredos no resumo e nos achados são trocados por um marcador antes de gravar. Na escalada, o comentário
+        no issue tracker entra na fila junto com a gravação: fila fora → 503 e nada é gravado.
       operationId: recordGateRun
       x-permission: pipeline.execute
       x-feature: 013-implementacao-gates
       parameters:
         - $ref: "#/components/parameters/IssueKey"
+        - $ref: "#/components/parameters/AgentHeader"
       requestBody:
         required: true
         content:
@@ -2518,6 +2566,7 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [gateRun, issue]
                 properties:
                   gateRun: { $ref: "#/components/schemas/GateRun" }
                   issue: { $ref: "#/components/schemas/Issue" }
@@ -2526,6 +2575,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
 
   # ───────────── pull-requests ─────────────
   /issues/{issueKey}/pull-request:
@@ -3445,8 +3495,9 @@ components:
         checkpoint: { oneOf: [{ $ref: "#/components/schemas/Checkpoint" }, { type: "null" }] }
         gateIteration: { type: integer }
         gateIterationLimit: { type: integer }
-        pendingGates: { type: array, items: { $ref: "#/components/schemas/GateAgent" } }
-        lastGateRuns: { type: array, items: { $ref: "#/components/schemas/GateRun" } }
+        branchName: { type: [string, "null"], description: branch dedicada da tarefa; nula antes da primeira implementação }
+        pendingGates: { type: array, items: { $ref: "#/components/schemas/GateAgent" }, description: "só em `quality_check`: gates sem resultado para o commit mais recente da iteração" }
+        lastGateRuns: { type: array, items: { $ref: "#/components/schemas/GateRun" }, description: "execuções do ciclo atual, da mais antiga para a mais nova" }
         nextStep: { type: string, example: "Revise a spec e rode /issue-pilot:approve --id PAG-42" }
         notices: { type: array, items: { type: string }, description: "avisos prontos para mostrar (sincronização pendente; tarefa alterada depois da spec; do feedback mais recente: aceito e ainda sem versão, override aguardando, aprovado ou negado, e mudança de escopo aguardando, aprovada ou recusada; a nota de quem aprovou vem numa linha própria)" }
         blockingHealthChecks: { type: array, items: { $ref: "#/components/schemas/HealthCheck" } }
@@ -3480,7 +3531,9 @@ components:
         currentSpec: { oneOf: [{ $ref: "#/components/schemas/Spec" }, { type: "null" }] }
         pendingDelta:
           type: array
-          description: tarefas do plano pending/invalidated a executar
+          description: |
+            O que a próxima execução ainda tem a fazer: as tarefas `pending` (implementar) e as `invalidated` que já
+            tinham sido concluídas e ainda não foram revertidas (reverter).
           items: { $ref: "#/components/schemas/PlanTask" }
         pendingFeedback:
           type: array
@@ -3586,6 +3639,8 @@ components:
         invalidatedInVersion: { type: [integer, "null"] }
         completedAt: { type: [string, "null"], format: date-time }
         completedCommitSha: { type: [string, "null"] }
+        revertedAt: { type: [string, "null"], format: date-time, description: reversão de uma tarefa invalidada que já tinha sido concluída }
+        revertedCommitSha: { type: [string, "null"] }
 
     # ── feedback ──
     FeedbackInput:
@@ -3680,32 +3735,53 @@ components:
       required: [severity, message]
       properties:
         severity: { type: string, enum: [critical, major, minor, info] }
-        file: { type: [string, "null"] }
-        line: { type: [integer, "null"] }
-        message: { type: string }
-        acceptanceCriterion: { type: [string, "null"], description: acceptance_verifier }
-        evidence: { type: [string, "null"], description: acceptance_verifier }
+        file: { type: [string, "null"], maxLength: 500 }
+        line: { type: [integer, "null"], minimum: 1 }
+        message: { type: string, minLength: 1, maxLength: 2000, description: "o problema, sem trecho de código do cliente" }
+        acceptanceCriterion: { type: [string, "null"], pattern: "^AC-[1-9][0-9]*$", description: "acceptance_verifier: o critério do item" }
+        evidence: { type: [string, "null"], maxLength: 500, description: "acceptance_verifier: nome do teste ou `arquivo:linha`, nunca o trecho de código; nulo = sem evidência" }
     GateRunInput:
       type: object
       required: [specVersion, iteration, agent, result, summary, findings, commitSha, startedAt, finishedAt]
       properties:
-        specVersion: { type: integer }
+        specVersion: { type: integer, minimum: 1 }
         iteration: { type: integer, minimum: 1 }
         agent: { $ref: "#/components/schemas/GateAgent" }
         result: { $ref: "#/components/schemas/GateResult" }
-        summary: { type: string, maxLength: 10000 }
-        findings: { type: array, items: { $ref: "#/components/schemas/GateFinding" } }
+        summary: { type: string, minLength: 1, maxLength: 10000 }
+        findings: { type: array, maxItems: 200, items: { $ref: "#/components/schemas/GateFinding" } }
+        commitSha: { type: string, pattern: "^[0-9a-f]{7,64}$", description: commit avaliado pelo gate }
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time }
+    # Mesmas propriedades de GateRunInput, mais as do servidor (escritas por extenso para o teste de paridade).
+    GateRun:
+      type: object
+      required: [id, specVersion, cycle, iteration, agent, result, blocking, summary, findings, commitSha, startedAt, finishedAt, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        specVersion: { type: integer }
+        cycle: { type: integer, description: "ciclo de gates: recomeça a contagem de iterações a cada entrada em `implementing` vinda de checkpoint ou de `escalated`" }
+        iteration: { type: integer }
+        agent: { $ref: "#/components/schemas/GateAgent" }
+        result: { $ref: "#/components/schemas/GateResult" }
+        blocking: { type: boolean }
+        summary: { type: string }
+        findings:
+          type: array
+          items:
+            type: object
+            required: [severity, message]
+            properties:
+              severity: { type: string, enum: [critical, major, minor, info] }
+              file: { type: [string, "null"] }
+              line: { type: [integer, "null"] }
+              message: { type: string }
+              acceptanceCriterion: { type: [string, "null"] }
+              evidence: { type: [string, "null"] }
         commitSha: { type: string }
         startedAt: { type: string, format: date-time }
         finishedAt: { type: string, format: date-time }
-    GateRun:
-      allOf:
-        - $ref: "#/components/schemas/GateRunInput"
-        - type: object
-          required: [id, blocking]
-          properties:
-            id: { type: string, format: uuid }
-            blocking: { type: boolean }
+        createdAt: { type: string, format: date-time }
 
     # ── pull-requests ──
     PullRequestInput:

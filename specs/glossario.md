@@ -65,11 +65,12 @@
 | Versão da spec | `SpecVersion` | Retrato imutável da spec; cada feedback aceito gera uma nova. | — |
 | Critério de aceite | `AcceptanceCriterion` | Critério numerado `AC-n` dentro da spec. | — |
 | Plano | `Plan` | Lista de tarefas do plano dentro da spec. | — |
-| Tarefa do plano | `PlanTask` | Tarefa atômica `T-n` com descrição, ACs cobertos, testes esperados e status `pending`, `done` ou `invalidated`. | "Tarefa" (`Issue`) |
+| Tarefa do plano | `PlanTask` | Tarefa atômica `T-n` com descrição, ACs cobertos, testes esperados e status `pending`, `done` ou `invalidated`. A invalidada que já tinha sido concluída é revertida na próxima execução, e a reversão fica registrada (data e commit). | "Tarefa" (`Issue`) |
 | Checkpoint | `Checkpoint` | Ponto em que a pipeline para e espera aprovação humana: `plan` (CP1), `implementation` (CP2), `pull_request` (CP3). | "Quality gate" |
 | Quality gate | `QualityGate` | Verificação automática que precisa passar antes do checkpoint 2. | "Checkpoint" |
 | Execução de gate | `GateRun` | Resultado de um agente de gate em uma iteração (passou, falhou, erro, achados). | — |
-| Iteração | `iteration` | Contador de ciclos implementar→gates; o limite padrão é 3 por tenant. | — |
+| Iteração | `iteration` | Rodada de gates de uma tarefa, contada a partir de 1 dentro do ciclo: abre em `implementing → quality_check`. O limite padrão é 3 por tenant. Em `implementing`, a iteração em curso é a próxima. | "Ciclo de gates" |
+| Ciclo de gates | `gateCycle` | Conjunto de iterações desde a última entrada em `implementing` vinda de checkpoint ou de `escalated`; a contagem de iterações recomeça em cada ciclo. | "Iteração" |
 | Feedback | `Feedback` | Texto do dev (ou do revisor terceiro) em um checkpoint; passa pela validação de conflito. | "Comentário" no issue tracker |
 | Feedback liberado | `FeedbackRelease` | Feedback que pode virar versão da spec: aceito, com todos os overrides aprovados (`overridden`), ou com a mudança de escopo aprovada. | "Feedback aplicado" (já virou versão) |
 | Pendente de aplicação | `pendingApplication` / `PendingFeedback` | Feedback liberado que ainda espera a versão que o aplica: sem versão, com a tarefa num estado em que ele ainda cabe, e sem versão da spec salva depois dele. Quem aplica é o dev (`save_spec` com o `feedbackId`). | "Aprovações pendentes" (decisão no console) |
@@ -98,12 +99,13 @@ Retornos:
   ready          → needs_info        (tarefa editada no Jira deixa de cumprir a DoR)
   spec_review    → spec_generating   (feedback aceito no CP1)
   quality_check  → implementing      (gate falhou, abaixo do limite)
-  quality_check  → escalated         (gate falhou, limite estourado)
+  quality_check  → escalated         (gate falhou com o limite estourado, ou não pôde rodar)
   impl_review    → implementing      (feedback aceito no CP2)
   in_code_review → implementing      (revisor pediu mudanças)
   in_code_review → escalated         (PR fechado sem merge)
   spec_review    → needs_info        (feedback muda escopo)
   impl_review    → needs_info        (feedback muda escopo)
+  needs_info     → spec_review | impl_review   (mudança de escopo recusada: volta ao checkpoint)
   spec_generating → ready | spec_review | escalated   (timeout de 2 h: volta ao estado anterior)
   escalated      → implementing | spec_generating
 ```
@@ -111,7 +113,8 @@ Retornos:
 | De | Para | Gatilho | Quem pode |
 |---|---|---|---|
 | (entrada) | `needs_info` ou `ready` | Tarefa com label `issue-pilot` em projeto mapeado + validação da Definition of Ready | sistema |
-| `needs_info` | `ready` | DoR passa após o PO completar a tarefa, ou mudança de escopo decidida no console com a DoR passando | sistema / PO / Tech Lead¹ |
+| `needs_info` | `ready` | DoR passa após o PO completar a tarefa, ou mudança de escopo aprovada no console com a DoR passando | sistema / PO / Tech Lead¹ |
+| `needs_info` | `spec_review` ou `impl_review` (o checkpoint de onde veio o feedback) | mudança de escopo recusada no console com a DoR passando | PO / Tech Lead¹ |
 | `ready` | `needs_info` | Tarefa editada no Jira deixa de cumprir a Definition of Ready (feature 010) | sistema |
 | `ready` | `spec_generating` | `/issue-pilot:spec` | Developer, Tech Lead |
 | `spec_generating` | `spec_review` | spec salva (`save_spec`) | agente `spec-writer` |
@@ -123,7 +126,7 @@ Retornos:
 | `implementing` | `quality_check` | implementação concluída | agente `implementer` |
 | `quality_check` | `implementing` | gate bloqueante falhou e iteração < limite | sistema |
 | `quality_check` | `impl_review` | todos os gates bloqueantes passaram | sistema |
-| `quality_check` | `escalated` | gate falhou e iteração = limite | sistema |
+| `quality_check` | `escalated` | gate falhou e iteração ≥ limite, ou algum gate terminou em `error` | sistema |
 | `impl_review` | `implementing` | feedback aceito no CP2, ao salvar o delta na spec (`save_spec`) | Developer, Tech Lead |
 | `impl_review` | `pr_draft` | `/issue-pilot:approve` (abre o PR draft ou reaproveita o existente) | Developer, Tech Lead |
 | `impl_review` | `needs_info` | feedback classificado como mudança de escopo | sistema |
@@ -151,8 +154,10 @@ v1 (gerada) ─► v2 (feedback aceito) ─► ... ─► vN (aprovada no CP1)
 ```
 pending ──► done
    │          │
-   └──────────┴──► invalidated (por feedback aceito; a próxima execução reverte/refaz)
+   └──────────┴──► invalidated (por feedback aceito)
 ```
+
+- Tarefa invalidada não muda mais de status. Se já tinha sido concluída, a próxima execução a reverte e registra a reversão; "refazer" é sempre uma tarefa nova.
 
 ### Regra (`Rule`)
 

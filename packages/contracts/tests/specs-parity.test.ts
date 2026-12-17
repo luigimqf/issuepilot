@@ -42,7 +42,7 @@ describe("paridade Zod ↔ OpenAPI (spec e checkpoint 1, feature 011)", () => {
     expect(parameters.find((p) => p.name === "pluginVersion")).toBeDefined();
   });
 
-  it("a aprovação só aceita o checkpoint do plano até as features 013 e 014", () => {
+  it("a aprovação só aceita o checkpoint do plano até a feature 014", () => {
     const input = contracts.approvalInputSchema;
     expect(input.safeParse({ checkpoint: "plan", specVersion: 2 }).success).toBe(true);
     expect(input.safeParse({ checkpoint: "implementation", specVersion: 2 }).success).toBe(false);

@@ -27,6 +27,7 @@ import {
 } from "@issue-pilot/db";
 import {
   hasAccessToProject,
+  pendingDelta,
   redactSecrets,
   resolveEffectiveTemplates,
   resolveRepositoryProfile,
@@ -44,7 +45,7 @@ import { toRepository } from "../projects/mappers.js";
 import { projectProfileOf } from "../projects/project-profile.service.js";
 import { toRule } from "../rules/mappers.js";
 import { findExecutableIssue, presentIssue } from "../workflow/issue-access.js";
-import { toSpec } from "./mappers.js";
+import { toPlanTask, toSpec } from "./mappers.js";
 
 /** Troca os segredos de todo texto dentro do valor (objetos e listas), sem mexer no resto. */
 function redactDeep<T>(value: T): T {
@@ -130,8 +131,8 @@ export class SpecContextService {
         projectProfile: { ...projectProfileOf(projectProfileRow), ...technical },
         repository: toRepository(repository),
         currentSpec,
-        // O que a próxima execução ainda precisa olhar: o que falta fazer e o que foi invalidado.
-        pendingDelta: (currentSpec?.planTasks ?? []).filter((task) => task.status !== "done"),
+        // O que a próxima execução tem a fazer: as pendentes e as invalidadas por reverter (spec 013, P1).
+        pendingDelta: pendingDelta(spec?.tasks ?? []).map(toPlanTask),
         // Feedbacks liberados e ainda sem versão (feature 012, ADR-0015): o `spec-writer` os aplica.
         pendingFeedback: await pendingFeedbackOf(tx, issue),
       };

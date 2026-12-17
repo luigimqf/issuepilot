@@ -7,6 +7,7 @@ import { userSchema } from "./identity.js";
 import { ISSUE_STATES, issueStateSchema, type IssueState } from "./integrations.js";
 import { ISSUE_TYPE_LABELS, ISSUE_TYPES, issueTypeSchema } from "./issue-templates.js";
 import { feedbackSchema } from "./feedback.js";
+import { GATE_LIMITS, gateAgentSchema, gateRunSchema } from "./gates.js";
 import { CHECKPOINTS, specSchema } from "./specs.js";
 
 /** Chave da tarefa no tracker (parâmetro `IssueKey`), a mesma usada em `--id`. */
@@ -53,10 +54,23 @@ export const issueSchema = z.object({
 });
 export type Issue = z.infer<typeof issueSchema>;
 
-export const issueTransitionInputSchema = z.object({
-  to: issueStateSchema,
-  reason: z.string().max(ISSUE_LIMITS.transitionReason).optional(),
-});
+export const issueTransitionInputSchema = z
+  .object({
+    to: issueStateSchema,
+    reason: z.string().max(ISSUE_LIMITS.transitionReason).optional(),
+    /** Só com `to: implementing` (feature 013): o repositório local e a branch dedicada. */
+    repositoryId: z.uuid().optional(),
+    branchName: z.string().min(1).max(GATE_LIMITS.branchName).optional(),
+  })
+  .superRefine((input, ctx) => {
+    for (const field of ["repositoryId", "branchName"] as const) {
+      if (input.to === "implementing" && input[field] === undefined) {
+        ctx.addIssue({ code: "custom", path: [field], message: "Obrigatório para implementing." });
+      } else if (input.to !== "implementing" && input[field] !== undefined) {
+        ctx.addIssue({ code: "custom", path: [field], message: "Só vale para implementing." });
+      }
+    }
+  });
 export type IssueTransitionInput = z.infer<typeof issueTransitionInputSchema>;
 
 export const issueCommentInputSchema = z.object({
@@ -114,20 +128,25 @@ export const issueDetailSchema = issueSchema.extend({
 });
 export type IssueDetail = z.infer<typeof issueDetailSchema>;
 
-/** `IssueStatus`. Gates pendentes e últimas execuções chegam com a feature 013. */
+/** `IssueStatus`. */
 export const issueStatusSchema = z.object({
   key: z.string(),
   state: issueStateSchema,
   checkpoint: z.enum(CHECKPOINTS).nullable().optional(),
   gateIteration: z.int().optional(),
   gateIterationLimit: z.int().optional(),
-  pendingGates: z.array(z.unknown()).optional(),
-  lastGateRuns: z.array(z.unknown()).optional(),
+  branchName: z.string().nullable().optional(),
+  pendingGates: z.array(gateAgentSchema).optional(),
+  lastGateRuns: z.array(gateRunSchema).optional(),
   nextStep: z.string(),
   notices: z.array(z.string()),
   blockingHealthChecks: z.array(healthCheckSchema).optional(),
 });
 export type IssueStatus = z.infer<typeof issueStatusSchema>;
+
+/** Resposta de POST /issues/{issueKey}/gate-runs: o resultado gravado e a tarefa, já no estado decidido. */
+export const gateRunRecordedSchema = z.object({ gateRun: gateRunSchema, issue: issueSchema });
+export type GateRunRecorded = z.infer<typeof gateRunRecordedSchema>;
 
 /** Checkpoint em que a tarefa espera aprovação humana, e o número dele nos textos. */
 export const CHECKPOINT_BY_STATE: Partial<

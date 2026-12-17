@@ -14,6 +14,8 @@ export interface RepositoryLink {
   fullName: string;
   projectId: string;
   projectName: string;
+  /** Branch padrão, como o servidor a conhece (base da branch da tarefa e da comparação dos gates). */
+  defaultBranch: string;
   /** Situação do `CLAUDE.md` no branch padrão, como o servidor a conhece (`missing`, `unknown`…). */
   claudeMdStatus: Repository["claudeMd"]["status"];
   /** Commit do `CLAUDE.md` validado no branch padrão; nulo enquanto não há arquivo validado. */
@@ -136,6 +138,7 @@ export class Session {
       fullName: repository.fullName,
       projectId: repository.projectId,
       projectName: project.name,
+      defaultBranch: repository.defaultBranch,
       claudeMdStatus: repository.claudeMd.status,
       claudeMdCommitSha: repository.claudeMd.commitSha ?? null,
     };

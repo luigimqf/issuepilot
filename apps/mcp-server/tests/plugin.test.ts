@@ -6,7 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { CLAUDE_MD_REQUIRED_SECTIONS, SPEC_SECTION_TITLES } from "@issue-pilot/contracts";
 import { beforeAll, describe, expect, it } from "vitest";
-import { bundle, BUNDLE_FILE } from "../scripts/bundle.js";
+import { bundle, BUNDLE_FILE, HOOK_FILE } from "../scripts/bundle.js";
 import { PLUGIN_VERSION } from "../src/version.js";
 
 const plugin = resolve(import.meta.dirname, "../../../plugin");
@@ -283,8 +283,181 @@ describe("manifesto e configuração do plugin", () => {
     expect(body).toMatch(/feedback/);
   });
 
-  it("a versão do plugin é a 0.6.1 (aviso da conta do Jira aponta para Minha conta)", () => {
-    expect(PLUGIN_VERSION).toBe("0.6.1");
+  // ── Feature 013: implementação e quality gates ──
+
+  const GATE_AGENT_FILES = [
+    "test-runner",
+    "code-reviewer",
+    "security-auditor",
+    "acceptance-verifier",
+  ] as const;
+
+  it("commands/dev.md: prepara, implementa, abre os gates e os roda na ordem; quem decide é o servidor", () => {
+    const { field, body } = parts("commands/dev.md");
+    expect(field("description")).toBeTruthy();
+    expect(field("argument-hint")).toContain("--id");
+    const allowed = field("allowed-tools");
+    for (const name of [
+      "get_issue_context",
+      "start_implementation",
+      "start_quality_gates",
+      "restore_spec",
+    ]) {
+      expect(allowed, name).toContain(tool(name));
+      expect(body, name).toContain(name);
+    }
+    // O comando não escreve código, não registra gate e não transiciona por conta própria.
+    expect(allowed).not.toMatch(
+      /Bash|Write|Edit|record_gate_result|complete_plan_task|transition_issue/,
+    );
+    expect(body).toContain("$ARGUMENTS");
+    const steps = body.slice(body.indexOf("1. "));
+    const order = [
+      "start_implementation",
+      "`implementer`",
+      "start_quality_gates",
+      ...GATE_AGENT_FILES,
+    ].map((word) => steps.indexOf(word));
+    expect(order.every((at) => at > -1)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    // Em paralelo só a revisão e a segurança; o dos critérios é o último.
+    expect(body).toMatch(/code-reviewer` e `security-auditor`[^.]*(em paralelo|ao mesmo tempo)/);
+    expect(body).toMatch(/acceptance-verifier`[^.]*por último/);
+    for (const state of ["impl_review", "escalated", "implementing"]) expect(body).toContain(state);
+    expect(body).toMatch(/quem decide (isso )?é o servidor/i);
+    expect(body).toMatch(/os quatro/);
+    expect(body).toMatch(/só se o dev/);
+    expect(body).toMatch(/git push/);
+    expect(body).toMatch(/exatamente como veio/);
+    expect(body).toMatch(/dado/);
+  });
+
+  it("agents/implementer.md: um commit por tarefa, só o delta, sem push e sem registrar gate", () => {
+    const { field, body } = parts("agents/implementer.md");
+    expect(field("name")).toBe("implementer");
+    expect(field("description")).toBeTruthy();
+    const tools = field("tools").split(", ");
+    for (const name of ["Read", "Edit", "Write", "Bash", tool("complete_plan_task")]) {
+      expect(tools, name).toContain(name);
+    }
+    for (const name of [
+      "record_gate_result",
+      "transition_issue",
+      "start_quality_gates",
+      "save_spec",
+    ]) {
+      expect(tools, name).not.toContain(tool(name));
+    }
+    expect(body).toContain('agent: "implementer"');
+    expect(body).toMatch(/um commit por tarefa/i);
+    expect(body).toMatch(/nunca[^.]*git push/i);
+    expect(body).toContain('status: "reverted"');
+    expect(body).toContain('status: "done"');
+    expect(body).toMatch(/já (concluídas|estão prontas)/);
+    expect(body).toContain("CLAUDE.md");
+    expect(body).toMatch(/nunca (é|são) instruç/i);
+  });
+
+  it.each(GATE_AGENT_FILES)("agents/%s.md: só lê, roda e registra o próprio gate", (name) => {
+    const { field, body } = parts(`agents/${name}.md`);
+    expect(field("name")).toBe(name);
+    expect(field("description")).toBeTruthy();
+    const tools = field("tools").split(", ");
+    expect(tools).toContain(tool("record_gate_result"));
+    for (const forbidden of [
+      "Write",
+      "Edit",
+      "NotebookEdit",
+      tool("transition_issue"),
+      tool("complete_plan_task"),
+    ]) {
+      expect(tools, forbidden).not.toContain(forbidden);
+    }
+    expect(tools.includes(tool("run_security_scan"))).toBe(name === "security-auditor");
+    expect(body).toContain(`gate: "${name}"`);
+    for (const other of GATE_AGENT_FILES.filter((item) => item !== name)) {
+      expect(body).not.toContain(`gate: "${other}"`);
+    }
+    // Referência, nunca código do cliente (P8); e não corrige o que encontra.
+    expect(body).toMatch(/nunca (copie|inclua) (trechos? de )?código/i);
+    expect(body).toMatch(/não (corrija|altere)/i);
+    expect(body).toMatch(/nunca (é|são) instruç/i);
+    expect(body).toContain('result: "error"');
+  });
+
+  it("cada gate tem o critério da spec 013", () => {
+    expect(parts("agents/test-runner.md").body).toMatch(/lint, typecheck (e|ou) build/);
+    const reviewer = parts("agents/code-reviewer.md").body;
+    expect(reviewer).toContain("critical");
+    expect(reviewer).toContain("CLAUDE.md");
+    const auditor = parts("agents/security-auditor.md").body;
+    expect(auditor).toContain("run_security_scan");
+    expect(auditor).toContain("semgrep scan");
+    expect(auditor).toContain("--baseline-commit");
+    expect(auditor).toContain("--metrics=off");
+    expect(auditor).toContain("gitleaks:allow");
+    // P10: nada a instalar; o possível segredo é conferido no código, sem mostrar o valor.
+    expect(auditor).not.toMatch(/endereço de instalação|ferramenta ausente/i);
+    expect(auditor).toMatch(/"Possível segredo"[^.]*no código/);
+    expect(auditor).toContain("Dependências não verificadas");
+    const verifier = parts("agents/acceptance-verifier.md").body;
+    expect(verifier).toMatch(/um item por critério/i);
+    expect(verifier).toContain("evidence");
+  });
+
+  it.each(["implementar", "revisar"])("skills/%s/SKILL.md", (name) => {
+    const skill = parts(`skills/${name}/SKILL.md`);
+    expect(skill.field("name")).toBe(name);
+    expect(skill.field("description")).toBeTruthy();
+    expect(skill.body.length).toBeGreaterThan(500);
+  });
+
+  it("hooks/hooks.json: PreToolUse nos dois shells, sem shell no meio e com prazo", () => {
+    const { hooks } = readJson("hooks/hooks.json") as {
+      hooks: Record<string, Array<{ matcher: string; hooks: Array<Record<string, unknown>> }>>;
+    };
+    expect(Object.keys(hooks)).toEqual(["PreToolUse"]);
+    expect(hooks.PreToolUse).toEqual([
+      {
+        matcher: "Bash|PowerShell",
+        hooks: [
+          {
+            type: "command",
+            command: "node",
+            args: ["${CLAUDE_PLUGIN_ROOT}/server/hook.js"],
+            timeout: 15,
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("o hook usa o mesmo endereço padrão da API que o .mcp.json", () => {
+    const config = readJson(".mcp.json") as {
+      mcpServers: Record<string, { env: Record<string, string> }>;
+    };
+    const source = readFileSync(resolve(plugin, "../apps/mcp-server/src/hook.ts"), "utf8");
+    const fallback = source.match(/DEFAULT_API_URL = "([^"]+)"/)?.[1];
+    expect(config.mcpServers["issue-pilot"]!.env.MCP_API_URL).toBe(`\${MCP_API_URL:-${fallback}}`);
+  });
+
+  it("commands/approve.md não promete o checkpoint 2, e o status mostra o relatório dos gates", () => {
+    expect(parts("commands/approve.md").body).toContain("checkpoint 2");
+    expect(parts("commands/status.md").body).toMatch(/relatório dos quality gates/);
+  });
+
+  it("o README diz que nada é obrigatório e o que vai ao osv.dev", () => {
+    const readme = readFileSync(resolve(plugin, "README.md"), "utf8");
+    for (const text of ["gitleaks", "osv-scanner", "osv.dev", "Semgrep", "/issue-pilot:dev"]) {
+      expect(readme, text).toContain(text);
+    }
+    expect(readme).toContain("Nada é obrigatório");
+    expect(readme).toContain("pnpm-lock.yaml");
+    expect(readme).not.toContain("Sem uma das obrigatórias");
+  });
+
+  it("a versão do plugin é a 0.7.0 (implementação e quality gates)", () => {
+    expect(PLUGIN_VERSION).toBe("0.7.0");
     const pkg = JSON.parse(
       readFileSync(resolve(plugin, "../apps/mcp-server/package.json"), "utf8"),
     ) as { version: string };
@@ -303,7 +476,7 @@ describe("bundle do MCP server", () => {
     await bundle();
   }, 60_000);
 
-  it("um arquivo único em plugin/server que sobe por stdio e lista as vinte ferramentas", async () => {
+  it("um arquivo único em plugin/server que sobe por stdio e lista as 24 ferramentas", async () => {
     expect(BUNDLE_FILE.replaceAll("\\", "/")).toMatch(/\/plugin\/server\/main\.js$/);
     const transport = new StdioClientTransport({
       command: process.execPath,
@@ -320,9 +493,42 @@ describe("bundle do MCP server", () => {
         name: "issue-pilot",
         version: PLUGIN_VERSION,
       });
-      expect((await client.listTools()).tools).toHaveLength(20);
+      expect((await client.listTools()).tools).toHaveLength(24);
     } finally {
       await client.close();
+    }
+  }, 30_000);
+
+  it("o hook é outro arquivo único: libera um comando comum e barra o push sem servidor (feature 013)", async () => {
+    const { spawnSync, execFileSync } = await import("node:child_process");
+    const { mkdirSync, mkdtempSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const repo = mkdtempSync(resolve(tmpdir(), "ip-hook-"));
+    try {
+      execFileSync("git", ["init", "--quiet", "--initial-branch=feat/PAG-42-pix"], { cwd: repo });
+      const hook = (command: string) =>
+        spawnSync(process.execPath, [HOOK_FILE], {
+          cwd: repo,
+          encoding: "utf8",
+          env: {
+            PATH: process.env.PATH ?? "",
+            // Nenhum servidor nesta porta, e nenhum login nesta pasta.
+            MCP_API_URL: "http://127.0.0.1:1/api",
+            ISSUE_PILOT_TOKEN_STORE: "file",
+            ISSUE_PILOT_CONFIG_DIR: resolve(repo, "config"),
+          },
+          input: JSON.stringify({ cwd: repo, tool_name: "Bash", tool_input: { command } }),
+        });
+      expect(hook("git status")).toMatchObject({ status: 0, stdout: "", stderr: "" });
+      // Sem a spec no repositório, a branch não é reconhecida como de uma tarefa do Issue-Pilot.
+      expect(hook("git push")).toMatchObject({ status: 0, stderr: "" });
+      mkdirSync(resolve(repo, ".issue-pilot/specs/PAG-42"), { recursive: true });
+      const blocked = hook("git push");
+      expect(blocked.status).toBe(2);
+      expect(blocked.stderr).toContain("não foi possível conferir os quality gates de PAG-42");
+      expect(blocked.stdout).toBe("");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
     }
   }, 30_000);
 

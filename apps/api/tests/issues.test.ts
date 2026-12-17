@@ -2,6 +2,7 @@
 // A entrada na pipeline roda no worker (ADR-0013): aqui a fila é simulada (`FakeWorkflowQueue`) e o teste
 // diz o que o "worker" respondeu. A regra da entrada é testada em apps/worker/tests/issue-intake.test.ts.
 import {
+  GATE_AGENTS,
   ISSUE_INTAKE_MESSAGES,
   ISSUE_STATES,
   issueDetailSchema,
@@ -341,7 +342,8 @@ describe("GET /issues/{issueKey}/status", () => {
       state,
       gateIteration: 0,
       gateIterationLimit: 3,
-      pendingGates: [],
+      branchName: null,
+      pendingGates: state === "quality_check" ? [...GATE_AGENTS] : [],
       lastGateRuns: [],
       notices: [],
       blockingHealthChecks: [],

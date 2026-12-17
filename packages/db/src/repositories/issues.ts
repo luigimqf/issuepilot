@@ -92,7 +92,10 @@ export async function findByExternalId(
 export interface TransitionEffectsValues {
   /** Chave ausente = não muda. */
   previousState?: IssueStateValue | null;
+  /** Zera a iteração de gates e abre um ciclo novo. */
   resetGateIteration?: true;
+  /** Abre a próxima iteração de gates. */
+  startGateIteration?: true;
 }
 
 export interface ApplyTransitionInput {
@@ -103,6 +106,8 @@ export interface ApplyTransitionInput {
   actor: Pick<AppendEventInput, "actorType" | "actorId" | "onBehalfOfUserId">;
   /** Detalhes do `issue.transitioned` (ex. `trigger`, `reason`), sem dados sensíveis. */
   payload: Record<string, unknown>;
+  /** Branch dedicada, gravada na ida a `implementing` (feature 013); ausente = fica como está. */
+  branchName?: string;
 }
 
 /**
@@ -124,7 +129,11 @@ export async function applyTransition(
       externalSyncRequestedAt: sql`now()`,
       updatedAt: sql`now()`,
       ...("previousState" in effects ? { previousState: effects.previousState ?? null } : {}),
-      ...(effects.resetGateIteration ? { gateIteration: 0 } : {}),
+      ...(effects.resetGateIteration
+        ? { gateIteration: 0, gateCycle: sql`${issues.gateCycle} + 1` }
+        : {}),
+      ...(effects.startGateIteration ? { gateIteration: sql`${issues.gateIteration} + 1` } : {}),
+      ...(input.branchName !== undefined ? { branchName: input.branchName } : {}),
     })
     .where(and(eq(issues.id, issue.id), eq(issues.state, issue.state)))
     .returning();

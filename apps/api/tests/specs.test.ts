@@ -115,7 +115,7 @@ describe("GET /issues/{issueKey}/context", () => {
     expect(JSON.stringify(res.body)).toContain(SECRET_PLACEHOLDER);
   });
 
-  it("com spec: devolve a versão atual e o delta pendente (tarefas pending e invalidated)", async () => {
+  it("com spec: devolve a versão atual e o delta (a invalidada que nunca foi feita não entra)", async () => {
     const f = await healthyTenant(t);
     const issue = await reviewed(t, f, 1);
     await regenerate(t, f, issue.externalKey);
@@ -137,7 +137,6 @@ describe("GET /issues/{issueKey}/context", () => {
     expect(body.currentSpec).toMatchObject({ currentVersion: 2 });
     expect(body.pendingDelta.map((item) => [item.code, item.status])).toEqual([
       ["T-1", "pending"],
-      ["T-2", "invalidated"],
       ["T-3", "pending"],
     ]);
   });

@@ -96,6 +96,32 @@ describe("migração 0013_config_health (feature 008)", () => {
   });
 });
 
+describe("migração 0021_gates (feature 013)", () => {
+  it("gate_runs tem RLS forçado, a policy com nullif e só SELECT e INSERT para o app_user", async () => {
+    const [table] = await migrator<
+      Array<{ relrowsecurity: boolean; relforcerowsecurity: boolean }>
+    >`
+      select relrowsecurity, relforcerowsecurity from pg_class where relname = 'gate_runs'`;
+    expect(table).toEqual({ relrowsecurity: true, relforcerowsecurity: true });
+    const [policy] = await migrator<Array<{ qual: string; with_check: string }>>`
+      select qual, with_check from pg_policies
+      where tablename = 'gate_runs' and policyname = 'tenant_isolation'`;
+    expect(policy?.qual).toMatch(/NULLIF\(current_setting\('app\.tenant_id'/i);
+    expect(policy?.with_check).toMatch(/NULLIF\(current_setting\('app\.tenant_id'/i);
+    const grants = await migrator<Array<{ privilege_type: string }>>`
+      select privilege_type from information_schema.role_table_grants
+      where table_name = 'gate_runs' and grantee = 'app_user' order by privilege_type`;
+    expect(grants.map((g) => g.privilege_type)).toEqual(["INSERT", "SELECT"]);
+  });
+
+  it("as tarefas antigas ficam no ciclo 0", async () => {
+    const [column] = await migrator<Array<{ column_default: string; is_nullable: string }>>`
+      select column_default, is_nullable from information_schema.columns
+      where table_name = 'issues' and column_name = 'gate_cycle'`;
+    expect(column).toEqual({ column_default: "0", is_nullable: "NO" });
+  });
+});
+
 describe("migração 0014_issues (feature 009)", () => {
   it("issues tem RLS forçado e o app_user não apaga tarefas", async () => {
     const [table] = await migrator<

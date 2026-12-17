@@ -9,6 +9,7 @@
 import {
   ACCEPTANCE_CRITERION_CODE_PATTERN,
   FEEDBACK_MESSAGES,
+  GATE_MESSAGES,
   issueKeySchema,
   issueStatusLine,
   ISSUE_TYPE_LABELS,
@@ -288,7 +289,7 @@ function parseJson(value: string | null): unknown {
 }
 
 /** Raiz do repositório local, onde ficam o `CLAUDE.md` e a pasta `.issue-pilot/`. */
-async function repositoryRoot(deps: ToolDeps): Promise<string> {
+export async function repositoryRoot(deps: ToolDeps): Promise<string> {
   const root = await deps.local.repositoryRoot(deps.projectDir);
   if (!root) throw new ToolError(MESSAGES.notGitRepository);
   return root;
@@ -298,7 +299,7 @@ async function repositoryRoot(deps: ToolDeps): Promise<string> {
  * Grava os arquivos da spec; o caminho que sai do repositório por um link simbólico vira o texto da spec (a
  * versão continua registrada no servidor e é restaurada pelo `approve` depois de remover o link).
  */
-async function writeSpecFiles(
+export async function writeSpecFiles(
   deps: ToolDeps,
   root: string,
   key: string,
@@ -327,8 +328,54 @@ const sameSpecText = (local: string, registered: string) => {
   return tidy(local) === tidy(registered);
 };
 
+/**
+ * Compara os arquivos locais com a versão que eles dizem ser e a devolve: sem arquivos (ou com uma versão que o
+ * servidor não tem), ou com conteúdo diferente, lança o texto da spec 011.
+ */
+export async function registeredLocalSpec(
+  deps: ToolDeps,
+  token: string,
+  root: string,
+  key: string,
+): Promise<SpecVersion> {
+  const local = await deps.specFiles.read(root, key);
+  const plan = parseJson(local.planJson);
+  const version = (plan as { specVersion?: unknown } | null)?.specVersion;
+  if (
+    local.specMd === null ||
+    typeof version !== "number" ||
+    !Number.isInteger(version) ||
+    version < 1
+  ) {
+    throw new ToolError(SPEC_MESSAGES.localMissing(key));
+  }
+  let registered: SpecVersion;
+  try {
+    registered = await deps.api.request<SpecVersion>(
+      "GET",
+      `/issues/${key}/spec/versions/${version}`,
+      { token },
+    );
+  } catch (error) {
+    // O `plan.json` local diz uma versão que o servidor não tem: não é a spec registrada.
+    if (error instanceof ApiRequestError && error.status === 404) {
+      throw new ToolError(SPEC_MESSAGES.localMissing(key));
+    }
+    throw error;
+  }
+  // Mesmo cálculo do servidor: CRLF e a formatação do JSON não contam como mudança; o BOM e as quebras de linha
+  // no fim do spec.md também não.
+  const specMd = sameSpecText(local.specMd, registered.contentMd)
+    ? registered.contentMd
+    : local.specMd;
+  if (specContentSha256(specMd, plan) !== registered.contentSha256) {
+    throw new ToolError(SPEC_MESSAGES.localDiverged(version));
+  }
+  return registered;
+}
+
 /** O texto dos dois arquivos a partir de uma versão registrada. */
-const filesOf = (version: Pick<SpecVersion, "contentMd" | "planJson">): SpecFileContent => ({
+export const filesOf = (version: Pick<SpecVersion, "contentMd" | "planJson">): SpecFileContent => ({
   specMd: version.contentMd,
   planJson: `${JSON.stringify(version.planJson, null, 2)}\n`,
 });
@@ -563,7 +610,11 @@ export function registerSpecTools(server: McpServer, deps: ToolDeps): void {
         const status = await deps.api.request<IssueStatus>("GET", `/issues/${key}/status`, {
           token,
         });
-        // Os checkpoints 2 e 3 chegam com as features 013 e 014.
+        // A aprovação da implementação abre o PR: chega com a feature 014 (spec 013, P5).
+        if (status.state === "impl_review") {
+          throw new ToolError(GATE_MESSAGES.checkpoint2Unavailable);
+        }
+        // O checkpoint 3 também é da 014.
         if (status.state !== "spec_review") {
           // Em `needs_info`, o próximo passo traz os rótulos dos campos do template (conteúdo do tenant): a
           // linha vai num bloco de dados, como no `get_issue_status`.
@@ -575,39 +626,7 @@ export function registerSpecTools(server: McpServer, deps: ToolDeps): void {
           );
         }
         const root = await repositoryRoot(deps);
-        const local = await deps.specFiles.read(root, key);
-        const plan = parseJson(local.planJson);
-        const version = (plan as { specVersion?: unknown } | null)?.specVersion;
-        if (
-          local.specMd === null ||
-          typeof version !== "number" ||
-          !Number.isInteger(version) ||
-          version < 1
-        ) {
-          throw new ToolError(SPEC_MESSAGES.localMissing(key));
-        }
-        let registered: SpecVersion;
-        try {
-          registered = await deps.api.request<SpecVersion>(
-            "GET",
-            `/issues/${key}/spec/versions/${version}`,
-            { token },
-          );
-        } catch (error) {
-          // O `plan.json` local diz uma versão que o servidor não tem: não é a spec registrada.
-          if (error instanceof ApiRequestError && error.status === 404) {
-            throw new ToolError(SPEC_MESSAGES.localMissing(key));
-          }
-          throw error;
-        }
-        // Mesmo cálculo do servidor: CRLF e a formatação do JSON não contam como mudança; o BOM e as quebras
-        // de linha no fim do spec.md também não.
-        const specMd = sameSpecText(local.specMd, registered.contentMd)
-          ? registered.contentMd
-          : local.specMd;
-        if (specContentSha256(specMd, plan) !== registered.contentSha256) {
-          throw new ToolError(SPEC_MESSAGES.localDiverged(version));
-        }
+        const { version } = await registeredLocalSpec(deps, token, root, key);
         // Quem aprova um checkpoint é o dev: a chamada não leva o header de agente.
         await deps.api.request<Issue>("POST", `/issues/${key}/approvals`, {
           token,

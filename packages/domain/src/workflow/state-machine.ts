@@ -18,10 +18,13 @@ export interface TransitionRule {
   actors: readonly TransitionActorKind[];
 }
 
-/** As 23 transições do glossário, na ordem da tabela. */
+/** As 25 transições do glossário, na ordem da tabela. */
 export const TRANSITIONS: readonly TransitionRule[] = [
   // A DoR passa (sistema) ou a mudança de escopo é decidida no console (feature 012).
   { from: "needs_info", to: "ready", actors: ["system", "scope_approver"] },
+  // Mudança de escopo recusada no console: a tarefa volta ao checkpoint de onde veio o feedback (2026-12-17).
+  { from: "needs_info", to: "spec_review", actors: ["scope_approver"] },
+  { from: "needs_info", to: "impl_review", actors: ["scope_approver"] },
   // Tarefa editada no tracker deixa de cumprir a Definition of Ready (feature 010).
   { from: "ready", to: "needs_info", actors: ["system"] },
   { from: "ready", to: "spec_generating", actors: ["user"] },
@@ -62,8 +65,10 @@ export type TransitionActor =
 export interface TransitionEffects {
   /** Estado guardado ao entrar em `spec_generating` (para o timeout); nulo ao sair dele. */
   previousState?: IssueState | null;
-  /** Zera `gate_iteration` (entrada em `implementing` vinda de checkpoint). */
+  /** Zera `gate_iteration` e abre um ciclo novo (entrada em `implementing` vinda de checkpoint ou de `escalated`). */
   resetGateIteration?: true;
+  /** Abre a próxima iteração de gates (`implementing → quality_check`, feature 013). */
+  startGateIteration?: true;
 }
 
 export type TransitionDecision =
@@ -71,7 +76,13 @@ export type TransitionDecision =
   /** `invalid`: a transição não existe; `actor_not_allowed`: existe, mas é de outro ator. */
   | { ok: false; error: "invalid" | "actor_not_allowed" };
 
-const CHECKPOINT_EXITS: readonly IssueState[] = ["spec_approved", "impl_review", "in_code_review"];
+/** De onde a entrada em `implementing` recomeça a contagem de iterações; `quality_check` a continua. */
+const GATE_CYCLE_STARTS: readonly IssueState[] = [
+  "spec_approved",
+  "impl_review",
+  "in_code_review",
+  "escalated",
+];
 
 const kindOf = (actor: TransitionActor): string =>
   actor.type === "agent" ? `agent:${actor.agent}` : actor.type;
@@ -89,9 +100,10 @@ export function decideTransition(input: {
   const effects: TransitionEffects = {};
   if (input.to === "spec_generating") effects.previousState = input.from;
   else if (input.from === "spec_generating") effects.previousState = null;
-  if (input.to === "implementing" && CHECKPOINT_EXITS.includes(input.from)) {
+  if (input.to === "implementing" && GATE_CYCLE_STARTS.includes(input.from)) {
     effects.resetGateIteration = true;
   }
+  if (input.to === "quality_check") effects.startGateIteration = true;
   return { ok: true, effects };
 }
 
@@ -102,27 +114,43 @@ export const SPEC_GENERATION_SOURCES: readonly IssueState[] = ["ready", "spec_re
 export const SPEC_WRONG_STATE_MESSAGE =
   "A spec só pode ser gerada nos estados ready, spec_review ou escalated.";
 
+/** Estados em que `/issue-pilot:dev` trabalha; em `implementing` ele retoma, sem transição. */
+export const IMPLEMENTATION_STATES: readonly IssueState[] = [
+  "spec_approved",
+  "implementing",
+  "escalated",
+];
+
+/** Texto da spec 013 para quem pede `implementing` a partir de outro estado. */
+export const IMPLEMENTATION_WRONG_STATE_MESSAGE =
+  "A implementação só pode rodar nos estados spec_approved, implementing ou escalated.";
+
 /**
  * Texto do 409 `INVALID_TRANSITION` (spec 009), com os nomes técnicos dos estados. Para `spec_generating`
- * vale o texto da spec 011.
+ * vale o texto da spec 011, e para `implementing`, o da 013.
  */
 export function invalidTransitionMessage(from: IssueState, to: IssueState): string {
   if (to === "spec_generating" && !SPEC_GENERATION_SOURCES.includes(from)) {
     return SPEC_WRONG_STATE_MESSAGE;
+  }
+  if (to === "implementing" && !IMPLEMENTATION_STATES.includes(from)) {
+    return IMPLEMENTATION_WRONG_STATE_MESSAGE;
   }
   return `Não é possível passar de ${from} para ${to}.`;
 }
 
 /**
  * Transições que só acontecem pela rota própria: salvar a spec (`save_spec`) e aprovar o plano (`approve`),
- * desde a feature 011, e o delta do feedback do checkpoint 2, que o `save_spec` grava junto com
- * `impl_review → implementing` (feature 012, ADR-0015). A rota genérica de transições as recusa, com ou sem
+ * desde a feature 011, o delta do feedback do checkpoint 2, que o `save_spec` grava junto com
+ * `impl_review → implementing` (feature 012, ADR-0015), e a aprovação do checkpoint 2 (a rota chega com a
+ * feature 014; até lá ninguém faz `impl_review → pr_draft`). A rota genérica de transições as recusa, com ou sem
  * o header do agente.
  */
 const DEDICATED_ROUTE_TRANSITIONS: ReadonlyArray<readonly [IssueState, IssueState]> = [
   ["spec_generating", "spec_review"],
   ["spec_review", "spec_approved"],
   ["impl_review", "implementing"],
+  ["impl_review", "pr_draft"],
 ];
 
 export function hasDedicatedRoute(from: IssueState, to: IssueState): boolean {

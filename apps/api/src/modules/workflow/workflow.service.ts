@@ -3,18 +3,30 @@
 // com o issue tracker é enfileirada depois do commit.
 import { Inject, Injectable } from "@nestjs/common";
 import {
+  branchHasIssueKey,
+  GATE_MESSAGES,
   WORKFLOW_MESSAGES,
   type Issue,
   type IssueCommentInput,
   type IssueTransitionInput,
 } from "@issue-pilot/contracts";
-import { appendEvent, issuesRepo, type DbClient, type IssueRow } from "@issue-pilot/db";
+import {
+  appendEvent,
+  issuesRepo,
+  repositoriesRepo,
+  specsRepo,
+  type DbClient,
+  type IssueRow,
+  type Tx,
+} from "@issue-pilot/db";
 import {
   decideTransition,
   hasDedicatedRoute,
   invalidTransitionMessage,
+  pendingDelta,
   TRANSITION_ACTOR_NOT_ALLOWED_MESSAGE,
   type TransitionActor,
+  type TransitionEffects,
 } from "@issue-pilot/domain";
 import { uuidv7 } from "uuidv7";
 import { ApiError } from "../../common/errors/api-error.js";
@@ -22,6 +34,8 @@ import { actorOf } from "../../common/guards/actor.js";
 import type { UserAuth } from "../../common/guards/auth.types.js";
 import type { WorkflowQueue } from "../../infra/queues.js";
 import { DB_CLIENT, WORKFLOW_QUEUE } from "../../infra/tokens.js";
+import { ConfigHealthService } from "../config-health/config-health.service.js";
+import { findIssueRepository } from "../specs/spec-context.service.js";
 import { findExecutableIssue, presentIssue } from "./issue-access.js";
 
 @Injectable()
@@ -29,6 +43,7 @@ export class WorkflowService {
   constructor(
     @Inject(DB_CLIENT) private readonly db: DbClient,
     @Inject(WORKFLOW_QUEUE) private readonly queue: WorkflowQueue,
+    private readonly health: ConfigHealthService,
   ) {}
 
   /** POST /issues/{issueKey}/transitions (transitionIssue). */
@@ -37,24 +52,28 @@ export class WorkflowService {
     const actor: TransitionActor = auth.agent
       ? { type: "agent", agent: auth.agent }
       : { type: "user" };
+    if (input.to === "implementing") {
+      // As recusas baratas antes da saúde, que abre as próprias transações.
+      await this.db.withTenant(auth.tenantId, async (tx) => {
+        const issue = await findExecutableIssue(tx, auth, issueKey);
+        decide(issue, input.to, actor);
+        await assertImplementable(tx, auth, issue, input);
+      });
+      // Pendência bloqueante na configuração (422, feature 008), como no contexto.
+      await this.health.assertNoBlocking(auth.tenantId, input.repositoryId!);
+    }
     const updated = await this.db.withTenant(auth.tenantId, async (tx) => {
-      const issue = await findExecutableIssue(tx, auth, issueKey);
-      // Salvar a spec e aprovar o plano têm rota própria (feature 011): aqui elas não passam, nem com o
-      // header do agente (que é autodeclarado).
-      if (hasDedicatedRoute(issue.state, input.to)) {
-        throw ApiError.forbidden(TRANSITION_ACTOR_NOT_ALLOWED_MESSAGE);
-      }
-      const decision = decideTransition({ from: issue.state, to: input.to, actor });
-      if (!decision.ok) {
-        if (decision.error === "actor_not_allowed") {
-          throw ApiError.forbidden(TRANSITION_ACTOR_NOT_ALLOWED_MESSAGE);
-        }
-        throw invalidTransition(issue.state, input.to);
-      }
+      const found = await findExecutableIssue(tx, auth, issueKey);
+      // Com a linha travada: o plano e a branch conferidos aqui não mudam até o commit (feature 013).
+      const issue = (await issuesRepo.findById(tx, found.id, { lock: "update" })) ?? found;
+      const effects = decide(issue, input.to, actor);
+      if (input.to === "implementing") await assertImplementable(tx, auth, issue, input);
+      if (input.to === "quality_check") await assertPlanExecuted(tx, issue);
       const row = await issuesRepo.applyTransition(tx, {
         issue,
         to: input.to,
-        effects: decision.effects,
+        effects,
+        branchName: input.branchName,
         actor: actorOf(auth),
         payload: { trigger: "api", ...(input.reason ? { reason: input.reason } : {}) },
       });
@@ -105,6 +124,64 @@ export class WorkflowService {
       await this.queue.cancelComment(job);
       throw error;
     }
+  }
+}
+
+/** A máquina de estados decide; transição inexistente → 409, de outro ator ou com rota própria → 403. */
+function decide(issue: IssueRow, to: IssueRow["state"], actor: TransitionActor): TransitionEffects {
+  // Salvar a spec, aprovar o plano e aprovar a implementação têm rota própria (features 011 a 014): aqui elas
+  // não passam, nem com o header do agente (que é autodeclarado).
+  if (hasDedicatedRoute(issue.state, to)) {
+    throw ApiError.forbidden(TRANSITION_ACTOR_NOT_ALLOWED_MESSAGE);
+  }
+  const decision = decideTransition({ from: issue.state, to, actor });
+  if (decision.ok) return decision.effects;
+  if (decision.error === "actor_not_allowed") {
+    throw ApiError.forbidden(TRANSITION_ACTOR_NOT_ALLOWED_MESSAGE);
+  }
+  throw invalidTransition(issue.state, to);
+}
+
+/**
+ * Ida a `implementing` (feature 013): a branch contém a chave da tarefa e é a mesma das execuções anteriores, e
+ * o repositório local é aquele para o qual a versão atual da spec foi escrita (P7).
+ */
+async function assertImplementable(
+  tx: Tx,
+  auth: UserAuth,
+  issue: IssueRow,
+  input: IssueTransitionInput,
+): Promise<void> {
+  const key = issue.externalKey;
+  // Os dois são obrigatórios para este destino (schema do corpo).
+  const branchName = input.branchName!;
+  if (!branchHasIssueKey(branchName, key)) {
+    const message = GATE_MESSAGES.invalidBranch(branchName, key);
+    throw ApiError.validation(message, [{ field: "branchName", message }]);
+  }
+  if (issue.branchName && issue.branchName !== branchName) {
+    throw ApiError.conflict(GATE_MESSAGES.otherBranch(key, issue.branchName));
+  }
+  await findIssueRepository(tx, auth, issue, input.repositoryId!);
+  const spec = await specsRepo.findSpecByIssue(tx, issue.id);
+  if (spec && spec.current.repositoryId !== input.repositoryId) {
+    // Repositório desvinculado e vinculado de novo ganha outro id: sem a linha antiga não há com o que comparar,
+    // e o dev não fica preso a uma spec que não pode mais ser implementada.
+    const expected = await repositoriesRepo.findRepository(tx, spec.current.repositoryId);
+    if (expected) {
+      throw ApiError.conflict(
+        GATE_MESSAGES.otherRepository(spec.spec.currentVersion, key, expected.fullName),
+      );
+    }
+  }
+}
+
+/** Os gates só abrem com o plano executado: nada pendente nem por reverter (feature 013). */
+async function assertPlanExecuted(tx: Tx, issue: IssueRow): Promise<void> {
+  const spec = await specsRepo.findSpecByIssue(tx, issue.id);
+  const pending = pendingDelta(spec?.tasks ?? []);
+  if (pending.length > 0) {
+    throw ApiError.conflict(GATE_MESSAGES.pendingDelta(pending.map((task) => task.code)));
   }
 }
 

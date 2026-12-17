@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   decideTransition,
   hasDedicatedRoute,
+  IMPLEMENTATION_WRONG_STATE_MESSAGE,
   invalidTransitionMessage,
   ISSUE_STATES,
   SPEC_GENERATING_TIMEOUT_MS,
@@ -17,10 +18,13 @@ const WEBHOOK: TransitionActor = { type: "webhook" };
 const SCOPE_APPROVER: TransitionActor = { type: "scope_approver" };
 const agent = (name: string): TransitionActor => ({ type: "agent", agent: name });
 
-/** As 23 transições do glossário (specs/glossario.md › Estados e ciclos de vida) e quem pode cada uma. */
+/** As 25 transições do glossário (specs/glossario.md › Estados e ciclos de vida) e quem pode cada uma. */
 const GLOSSARY: Array<[IssueState, IssueState, string[]]> = [
   // Feature 012: quem decide a mudança de escopo no console (PO, ou Tech Lead se o tenant permitir).
   ["needs_info", "ready", ["system", "scope_approver"]],
+  // Mudança de escopo recusada: a tarefa volta ao checkpoint de onde veio o feedback (2026-12-17).
+  ["needs_info", "spec_review", ["scope_approver"]],
+  ["needs_info", "impl_review", ["scope_approver"]],
   // Feature 010: a tarefa editada no Jira deixa de cumprir a Definition of Ready.
   ["ready", "needs_info", ["system"]],
   ["ready", "spec_generating", ["user"]],
@@ -57,13 +61,13 @@ const ACTORS: Array<[string, TransitionActor]> = [
 ];
 
 describe("máquina de estados", () => {
-  it("a tabela tem exatamente as 23 transições do glossário", () => {
+  it("a tabela tem exatamente as 25 transições do glossário", () => {
     expect(TRANSITIONS.map((t) => `${t.from}→${t.to}`).sort()).toEqual(
       GLOSSARY.map(([from, to]) => `${from}→${to}`).sort(),
     );
   });
 
-  it("das 144 combinações de estados, só as 23 do glossário são válidas para algum ator", () => {
+  it("das 144 combinações de estados, só as 25 do glossário são válidas para algum ator", () => {
     const valid = new Set(GLOSSARY.map(([from, to]) => `${from}→${to}`));
     let invalid = 0;
     for (const from of ISSUE_STATES) {
@@ -82,7 +86,7 @@ describe("máquina de estados", () => {
         }
       }
     }
-    expect(invalid).toBe(144 - 23);
+    expect(invalid).toBe(144 - 25);
   });
 
   it.each(GLOSSARY)("%s → %s: só os atores do glossário", (from, to, allowed) => {
@@ -94,33 +98,63 @@ describe("máquina de estados", () => {
   });
 
   it.each([
-    ["ready", "implementing"],
-    ["needs_info", "spec_review"],
+    ["needs_info", "spec_approved"],
     ["spec_review", "pr_draft"],
-    ["done", "implementing"],
     ["quality_check", "done"],
   ] as Array<[IssueState, IssueState]>)("exemplo da spec: %s → %s é inválida", (from, to) => {
     expect(decideTransition({ from, to, actor: USER })).toEqual({ ok: false, error: "invalid" });
     expect(invalidTransitionMessage(from, to)).toBe(`Não é possível passar de ${from} para ${to}.`);
   });
 
-  it("quem decide a mudança de escopo só faz needs_info → ready (feature 012)", () => {
-    expect(decideTransition({ from: "needs_info", to: "ready", actor: SCOPE_APPROVER })).toEqual({
-      ok: true,
-      effects: {},
-    });
+  it("para implementing, de fora dos estados do dev, o texto é o da spec 013", () => {
+    for (const from of ["ready", "spec_review", "done", "needs_info"] as const) {
+      expect(decideTransition({ from, to: "implementing", actor: USER })).toEqual({
+        ok: false,
+        error: "invalid",
+      });
+      expect(invalidTransitionMessage(from, "implementing")).toBe(
+        "A implementação só pode rodar nos estados spec_approved, implementing ou escalated.",
+      );
+    }
+    expect(IMPLEMENTATION_WRONG_STATE_MESSAGE).toBe(
+      invalidTransitionMessage("ready", "implementing"),
+    );
+    // Já em implementing não há transição a fazer: vale o texto geral.
+    expect(invalidTransitionMessage("implementing", "implementing")).toBe(
+      "Não é possível passar de implementing para implementing.",
+    );
+  });
+
+  it("abrir os gates sobe a iteração; nenhuma outra transição a sobe (feature 013)", () => {
     for (const [from, to] of GLOSSARY) {
-      if (from === "needs_info" && to === "ready") continue;
+      const starts = ACTORS.some(([, actor]) => {
+        const outcome = decideTransition({ from, to, actor });
+        return outcome.ok && outcome.effects.startGateIteration === true;
+      });
+      expect(starts, `${from}→${to}`).toBe(from === "implementing" && to === "quality_check");
+    }
+  });
+
+  it("quem decide a mudança de escopo só tira a tarefa de needs_info: para ready ou de volta ao checkpoint", () => {
+    const decided: IssueState[] = ["ready", "spec_review", "impl_review"];
+    for (const to of decided) {
+      expect(decideTransition({ from: "needs_info", to, actor: SCOPE_APPROVER }), to).toEqual({
+        ok: true,
+        effects: {},
+      });
+      // O dev não tira a tarefa de needs_info.
+      expect(decideTransition({ from: "needs_info", to, actor: USER }), to).toEqual({
+        ok: false,
+        error: "actor_not_allowed",
+      });
+    }
+    for (const [from, to] of GLOSSARY) {
+      if (from === "needs_info" && decided.includes(to)) continue;
       expect(decideTransition({ from, to, actor: SCOPE_APPROVER }), `${from}→${to}`).toEqual({
         ok: false,
         error: "actor_not_allowed",
       });
     }
-    // O dev continua sem poder tirar a tarefa de needs_info.
-    expect(decideTransition({ from: "needs_info", to: "ready", actor: USER })).toEqual({
-      ok: false,
-      error: "actor_not_allowed",
-    });
   });
 
   it("transições que só acontecem pela rota própria", () => {
@@ -133,6 +167,8 @@ describe("máquina de estados", () => {
         "spec_review→spec_approved",
         // Feature 012: o delta do feedback do checkpoint 2 é salvo pelo `save_spec`.
         "impl_review→implementing",
+        // Feature 013: a aprovação do checkpoint 2 chega com a 014, em rota própria.
+        "impl_review→pr_draft",
       ].sort(),
     );
   });
@@ -153,7 +189,7 @@ describe("máquina de estados", () => {
     expect(other.ok && "previousState" in other.effects).toBe(false);
   });
 
-  it("gate_iteration zera ao entrar em implementing vindo de checkpoint", () => {
+  it("gate_iteration zera ao entrar em implementing vindo de checkpoint ou de escalated", () => {
     const reset = (from: IssueState, actor: TransitionActor) => {
       const outcome = decideTransition({ from, to: "implementing", actor });
       return outcome.ok && outcome.effects.resetGateIteration === true;
@@ -162,7 +198,7 @@ describe("máquina de estados", () => {
     expect(reset("impl_review", USER)).toBe(true);
     expect(reset("in_code_review", WEBHOOK)).toBe(true);
     expect(reset("quality_check", SYSTEM)).toBe(false);
-    expect(reset("escalated", USER)).toBe(false);
+    expect(reset("escalated", USER)).toBe(true);
   });
 
   it("timeout de spec_generating: volta ao estado anterior; sem ele, a ready", () => {

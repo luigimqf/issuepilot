@@ -45,6 +45,8 @@ export type {
 } from "./repositories/repositories.js";
 export * as webhookDeliveriesRepo from "./repositories/webhook-deliveries.js";
 export type { WebhookDeliveryRow } from "./repositories/webhook-deliveries.js";
+export * as gateRunsRepo from "./repositories/gate-runs.js";
+export type { GateRunInsert, GateRunRow } from "./repositories/gate-runs.js";
 export * as specsRepo from "./repositories/specs.js";
 export type {
   NewPlanTask,

@@ -3,6 +3,7 @@
 // RLS, grants e o trigger ficam na parte manual de migrations/0017_specs.sql.
 import { sql } from "drizzle-orm";
 import {
+  check,
   foreignKey,
   integer,
   jsonb,
@@ -111,6 +112,9 @@ export const planTasks = pgTable(
     invalidatedInVersion: integer("invalidated_in_version"),
     completedAt: timestamp("completed_at", { withTimezone: true }),
     completedCommitSha: text("completed_commit_sha"),
+    /** Reversão de uma tarefa invalidada que já tinha sido concluída (feature 013). */
+    revertedAt: timestamp("reverted_at", { withTimezone: true }),
+    revertedCommitSha: text("reverted_commit_sha"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -121,5 +125,9 @@ export const planTasks = pgTable(
       columns: [t.tenantId, t.specId],
       foreignColumns: [specs.tenantId, specs.id],
     }),
+    check(
+      "plan_tasks_reverted_check",
+      sql`(${t.revertedAt} is null) = (${t.revertedCommitSha} is null) and (${t.revertedAt} is null or (${t.status} = 'invalidated' and ${t.completedAt} is not null))`,
+    ),
   ],
 );

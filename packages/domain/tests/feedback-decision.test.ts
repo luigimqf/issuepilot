@@ -290,29 +290,46 @@ describe("decideScopeChange", () => {
     decision: "approved" as const,
     issueState: "needs_info" as const,
     dorResult: "passed" as const,
+    returnState: "impl_review" as const,
   };
 
-  it("decidida com a DoR passando: a tarefa volta a ready", () => {
-    expect(decideScopeChange(base)).toEqual({ ok: true, status: "approved", toReady: true });
-    expect(decideScopeChange({ ...base, decision: "rejected" })).toEqual({
+  it("aprovada com a DoR passando: a tarefa volta a ready, e o próximo /issue-pilot:spec aplica o feedback", () => {
+    expect(decideScopeChange(base)).toEqual({ ok: true, status: "approved", to: "ready" });
+    expect(decideScopeChange({ ...base, returnState: "spec_review" })).toEqual({
       ok: true,
-      status: "rejected",
-      toReady: true,
+      status: "approved",
+      to: "ready",
     });
   });
 
-  it("com a DoR falhando, a decisão vale e a tarefa fica em needs_info (P8)", () => {
-    for (const dorResult of ["missing_fields", "no_template", null] as const) {
-      expect(decideScopeChange({ ...base, dorResult })).toEqual({
+  it("recusada com a DoR passando: a tarefa volta ao checkpoint de onde veio o feedback (2026-12-17)", () => {
+    for (const returnState of ["spec_review", "impl_review"] as const) {
+      expect(decideScopeChange({ ...base, decision: "rejected", returnState })).toEqual({
         ok: true,
-        status: "approved",
-        toReady: false,
+        status: "rejected",
+        to: returnState,
       });
     }
   });
 
+  it("com a DoR falhando, a decisão vale e a tarefa fica em needs_info (P8)", () => {
+    for (const decision of ["approved", "rejected"] as const) {
+      for (const dorResult of ["missing_fields", "no_template", null] as const) {
+        expect(decideScopeChange({ ...base, decision, dorResult })).toEqual({
+          ok: true,
+          status: decision,
+          to: null,
+        });
+      }
+    }
+  });
+
   it("a tarefa que já saiu de needs_info não é movida", () => {
-    expect(decideScopeChange({ ...base, issueState: "ready" })).toMatchObject({ toReady: false });
+    for (const decision of ["approved", "rejected"] as const) {
+      expect(decideScopeChange({ ...base, decision, issueState: "ready" })).toMatchObject({
+        to: null,
+      });
+    }
   });
 
   it("só a pendente é decidida", () => {

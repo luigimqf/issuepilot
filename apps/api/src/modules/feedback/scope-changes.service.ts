@@ -1,7 +1,7 @@
 // Mudanças de escopo e a decisão de quem tem `scope_changes.approve` (RF-020; feature 012): o PO, ou o Tech
 // Lead quando o tenant configura `po_or_tech_lead` (as permissões efetivas já consideram a configuração). A
-// decisão é sempre gravada; a tarefa só volta a `ready` se ainda está em `needs_info` e a Definition of Ready
-// passa (spec 012, P8). A resolução pela edição no tracker é da entrada (worker).
+// decisão é sempre gravada. Com a tarefa ainda em `needs_info` e a Definition of Ready passando (spec 012, P8),
+// a aprovação a leva a `ready` e a recusa a devolve ao checkpoint de onde veio o feedback (2026-12-17). A resolução pela edição no tracker é da entrada (worker).
 import { Inject, Injectable } from "@nestjs/common";
 import {
   FEEDBACK_LIMITS,
@@ -69,6 +69,7 @@ export class ScopeChangesService {
         decision: input.decision,
         issueState: issue.state,
         dorResult: issue.dorResult,
+        returnState: scopeChange.returnState,
       });
       if (!decision.ok) throw alreadyDecided();
       const row = await scopeChangesRepo.decideScopeChange(tx, scopeChange.id, {
@@ -92,16 +93,16 @@ export class ScopeChangesService {
         },
       });
       let current = issue;
-      if (decision.toReady) {
+      if (decision.to) {
         const transition = decideTransition({
           from: issue.state,
-          to: "ready",
+          to: decision.to,
           actor: { type: "scope_approver" },
         });
         const next = transition.ok
           ? await issuesRepo.applyTransition(tx, {
               issue,
-              to: "ready",
+              to: decision.to,
               effects: transition.effects,
               actor,
               payload: {

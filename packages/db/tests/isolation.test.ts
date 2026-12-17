@@ -47,6 +47,7 @@ type Fixture = {
   feedbackId: string;
   overrideId: string;
   scopeChangeId: string;
+  gateRunId: string;
   eventId: string;
 };
 
@@ -93,6 +94,7 @@ async function seedTenant(label: string): Promise<Fixture> {
     feedbackId: randomUUID(),
     overrideId: randomUUID(),
     scopeChangeId: randomUUID(),
+    gateRunId: randomUUID(),
     eventId: "",
   };
   await app.begin(async (tx) => {
@@ -196,6 +198,11 @@ async function seedTenant(label: string): Promise<Fixture> {
         explanation, return_state, status)
       values (${f.scopeChangeId}, ${f.tenantId}, ${f.issueId}, ${f.feedbackId}, '{AC-2}', 'Remove o AC-2.',
         'spec_review', 'pending')`;
+    await tx`
+      insert into gate_runs (id, tenant_id, issue_id, spec_version, cycle, iteration, agent, result,
+        blocking, summary, findings, commit_sha, started_at, finished_at)
+      values (${f.gateRunId}, ${f.tenantId}, ${f.issueId}, 1, 1, 1, 'test_runner', 'passed', true,
+        'Tudo certo.', '[]', 'abc1234', now(), now())`;
     const [event] = await tx`
       insert into domain_events (tenant_id, actor_type, actor_id, event_type, payload)
       values (${f.tenantId}, 'user', ${f.userId}, 'role.assigned', ${tx.json({ roleKey: "tenant_admin" })})
@@ -238,6 +245,7 @@ const BUSINESS_TABLES = [
   ["feedbacks", "feedbackId"],
   ["overrides", "overrideId"],
   ["scope_changes", "scopeChangeId"],
+  ["gate_runs", "gateRunId"],
   ["domain_events", "eventId"],
 ] as const;
 
@@ -247,6 +255,7 @@ const APPEND_ONLY_TABLES: readonly string[] = [
   "rule_versions",
   "ai_usage_records",
   "spec_versions",
+  "gate_runs",
 ];
 
 /** Sem DELETE para o app_user (revogar é UPDATE): só o UPDATE entra no teste genérico. */
@@ -405,6 +414,49 @@ describe("domain_events é append-only", () => {
         (tx) => tx`delete from domain_events where id = ${acme.eventId}`,
       ),
     ).rejects.toThrow(/append-only/);
+  });
+});
+
+describe("gate_runs e a reversão no plano (feature 013)", () => {
+  it("gate_runs é somente inserção: nem o app_user (grant) nem o dono (trigger) alteram ou apagam", async () => {
+    const change = (sql: Sql, statement: "update" | "delete") =>
+      asTenant(sql, acme.tenantId, (tx) =>
+        statement === "update"
+          ? tx`update gate_runs set result = 'failed' where id = ${acme.gateRunId}`
+          : tx`delete from gate_runs where id = ${acme.gateRunId}`,
+      );
+    await expect(change(app, "update")).rejects.toThrow(/permission denied/);
+    await expect(change(app, "delete")).rejects.toThrow(/permission denied/);
+    await expect(change(migrator, "update")).rejects.toThrow(/append-only/);
+    await expect(change(migrator, "delete")).rejects.toThrow(/append-only/);
+  });
+
+  it("gate_runs não aponta para tarefa de outro tenant", async () => {
+    await expect(
+      asTenant(
+        app,
+        acme.tenantId,
+        (
+          tx,
+        ) => tx`insert into gate_runs (id, tenant_id, issue_id, spec_version, cycle, iteration, agent,
+                     result, blocking, summary, findings, commit_sha, started_at, finished_at)
+                   values (${randomUUID()}, ${acme.tenantId}, ${globex.issueId}, 1, 1, 1, 'test_runner',
+                     'passed', true, 'x', '[]', 'abc1234', now(), now())`,
+      ),
+    ).rejects.toThrow(/foreign key/);
+  });
+
+  it("a reversão só existe em tarefa invalidada e concluída, com data e commit juntos", async () => {
+    const set = (assignment: string) =>
+      asTenant(app, acme.tenantId, (tx) =>
+        tx.unsafe(`update plan_tasks set ${assignment} where id = '${acme.planTaskId}'`),
+      );
+    await expect(set("reverted_at = now(), reverted_commit_sha = 'abc'")).rejects.toThrow(
+      /plan_tasks_reverted_check/,
+    );
+    await expect(
+      set("status = 'invalidated', completed_at = now(), reverted_at = now()"),
+    ).rejects.toThrow(/plan_tasks_reverted_check/);
   });
 });
 

@@ -1,7 +1,7 @@
 // Spec, versões e tarefas do plano (feature 011). Toda função recebe a transação de `withTenant`.
 // `spec_versions` é somente inserção: cada `save_spec` grava uma versão nova (`insertSpecVersion`), que só
 // entra se a versão base ainda é a atual. `specs.approved_version` só muda em `approveSpec`.
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Tx } from "../client.js";
 import { knowledgeDocumentVersions } from "../schema/knowledge.js";
 import { ruleVersions } from "../schema/rules.js";
@@ -159,6 +159,54 @@ export async function insertSpecVersion(
     );
   }
   return { spec, version: row! };
+}
+
+/** Conclui uma tarefa `pending` com o commit dela; `null` = não existe ou não está pendente. */
+export async function completePlanTask(
+  tx: Tx,
+  specId: string,
+  code: string,
+  commitSha: string,
+): Promise<PlanTaskRow | null> {
+  const [row] = await tx
+    .update(planTasks)
+    .set({
+      status: "done",
+      completedAt: sql`now()`,
+      completedCommitSha: commitSha,
+      updatedAt: sql`now()`,
+    })
+    .where(
+      and(eq(planTasks.specId, specId), eq(planTasks.code, code), eq(planTasks.status, "pending")),
+    )
+    .returning();
+  return row ?? null;
+}
+
+/**
+ * Registra a reversão de uma tarefa `invalidated` que já tinha sido concluída (o status não muda); `null` = não
+ * há o que reverter.
+ */
+export async function revertPlanTask(
+  tx: Tx,
+  specId: string,
+  code: string,
+  commitSha: string,
+): Promise<PlanTaskRow | null> {
+  const [row] = await tx
+    .update(planTasks)
+    .set({ revertedAt: sql`now()`, revertedCommitSha: commitSha, updatedAt: sql`now()` })
+    .where(
+      and(
+        eq(planTasks.specId, specId),
+        eq(planTasks.code, code),
+        eq(planTasks.status, "invalidated"),
+        isNotNull(planTasks.completedAt),
+        isNull(planTasks.revertedAt),
+      ),
+    )
+    .returning();
+  return row ?? null;
 }
 
 /**

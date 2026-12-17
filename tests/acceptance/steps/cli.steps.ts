@@ -122,6 +122,10 @@ When(/^rodo "(\/issue-pilot:[^"]*)"$/, async ({ world }, command: string) => {
     await runFeedbackCommand(world, parseFeedbackCommand(command));
   } else if (command.startsWith("/issue-pilot:approve")) {
     await run(world, "approve_checkpoint", { issueKey: command.match(/--id (\S+)/)?.[1] });
+  } else if (command.startsWith("/issue-pilot:dev")) {
+    // Feature 013: até a primeira recusa (RF-012); o ciclo completo é de implementacao.steps.ts.
+    if (!world.data.cliToken) await loggedInToken(world);
+    await run(world, "get_issue_context", { issueKey: command.match(/--id (\S+)/)?.[1] });
   } else {
     throw new Error(`Comando sem ferramenta mapeada no teste: ${command}`);
   }

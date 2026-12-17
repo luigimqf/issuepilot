@@ -1,14 +1,18 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from "@nestjs/common";
 import {
   approvalInputSchema,
   issueContextQuerySchema,
   issueKeySchema,
+  PLAN_TASK_CODE_PATTERN,
+  planTaskChangeSchema,
   ruleConflictCheckInputSchema,
   specVersionInputSchema,
   type ApprovalInput,
   type Issue,
   type IssueContext,
   type IssueContextQuery,
+  type PlanTask,
+  type PlanTaskChangeInput,
   type RuleConflictCheck,
   type RuleConflictCheckInput,
   type Spec,
@@ -19,10 +23,12 @@ import { z } from "zod";
 import type { UserAuth } from "../../common/guards/auth.types.js";
 import { CurrentAuth, RequirePermission } from "../../common/guards/decorators.js";
 import { ZodPipe } from "../../common/validation/zod.pipe.js";
+import { PlanTasksService } from "./plan-tasks.service.js";
 import { SpecContextService } from "./spec-context.service.js";
 import { SpecsService } from "./specs.service.js";
 
 const issueKeyParam = new ZodPipe(issueKeySchema);
+const taskCodeParam = new ZodPipe(z.string().regex(new RegExp(PLAN_TASK_CODE_PATTERN)));
 const versionParam = new ZodPipe(z.coerce.number().int().min(1));
 
 // O projeto vem da tarefa gravada: o guard barra quem não tem `pipeline.execute` em lugar nenhum (403, antes
@@ -32,6 +38,7 @@ export class SpecsController {
   constructor(
     private readonly specs: SpecsService,
     private readonly contexts: SpecContextService,
+    private readonly planTasks: PlanTasksService,
   ) {}
 
   /** GET /issues/{issueKey}/context (getIssueContext; MCP `get_issue_context`). */
@@ -75,6 +82,18 @@ export class SpecsController {
     @Body(new ZodPipe(specVersionInputSchema)) input: SpecVersionInput,
   ): Promise<Spec> {
     return this.specs.save(auth, issueKey, input);
+  }
+
+  /** PATCH /issues/{issueKey}/plan-tasks/{code} (completePlanTask; MCP `complete_plan_task`). */
+  @Patch("plan-tasks/:code")
+  @RequirePermission("pipeline.execute", { anyScope: true })
+  changePlanTask(
+    @CurrentAuth() auth: UserAuth,
+    @Param("issueKey", issueKeyParam) issueKey: string,
+    @Param("code", taskCodeParam) code: string,
+    @Body(new ZodPipe(planTaskChangeSchema)) input: PlanTaskChangeInput,
+  ): Promise<PlanTask> {
+    return this.planTasks.change(auth, issueKey, code, input);
   }
 
   /** POST /issues/{issueKey}/approvals (approveCheckpoint; `/issue-pilot:approve`). */

@@ -184,7 +184,7 @@ Nenhuma função `SECURITY DEFINER` nova: não há leitura sem tenant.
 | Developer não aprova | 403 `FORBIDDEN` pela API |
 | Mudança de escopo | `needs_info`; comentário ao PO com o AC-2; aparece na tela; texto exato |
 | PO aprova | Tela; `ready`; `/issue-pilot:spec` gera a v3 com o `feedbackId` |
-| PO recusa | `ready`; nota no status; nenhuma aplicação pendente |
+| PO recusa | `spec_review` (ou `impl_review`, no CP2; revisto em 2026-12-17); nota no status; nenhuma aplicação pendente |
 | PO resolve no Jira | Edição no fake + webhook; `resolved_in_tracker`; `ready` |
 | Tech Lead quando permitido / sem permissão | Configuração do tenant; decisão aceita; 403 no padrão |
 | Fora de checkpoint; vazio | Textos exatos |
@@ -232,7 +232,7 @@ Nenhuma. `packages/rules` não passa a depender de `packages/knowledge` (a busca
   - um feedback gera no máximo uma versão, e cada versão aplica um feedback; com mais de um pendente, o comando aplica do mais antigo para o mais novo;
   - feedback recusado só por regra warning não aceita override (o caminho é `--justify`);
   - a decisão da mudança de escopo não gera comentário no Jira (a spec só pede o registro); a do override gera, aprovada ou negada;
-  - recusada a mudança de escopo, a tarefa volta a `ready` mesmo vinda do CP2, como a spec diz: o dev roda `/issue-pilot:spec` e segue o caminho até o checkpoint de novo;
+  - recusada a mudança de escopo, a tarefa volta a `ready` mesmo vinda do CP2, como a spec diz: o dev roda `/issue-pilot:spec` e segue o caminho até o checkpoint de novo (**revisto em 2026-12-17:** a recusa devolve a tarefa ao checkpoint de onde veio o feedback; ver a spec);
   - as listas do console não têm paginação (no máximo 200, as mais antigas primeiro);
   - a nota é opcional nas duas decisões; sem nota, o texto termina no nome;
   - o `rule-guardian` não entra no caminho do envio: o veredito que vale é o do `POST /feedback`.
