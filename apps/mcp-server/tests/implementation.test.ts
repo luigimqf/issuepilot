@@ -258,6 +258,15 @@ describe("complete_plan_task", () => {
     expect(h.sent("PATCH", "/plan-tasks/T-1")[0]!.body).toMatchObject({ commitSha: commit });
   });
 
+  it("outra branch aberta: recusa sem chamar a API", async () => {
+    const { h } = await started();
+    h.git("switch", "--quiet", "-c", "spike/outra");
+    expect(await h.call("complete_plan_task", { code: "T-1", status: "done" })).toEqual(
+      refusal(GATE_MESSAGES.wrongBranch(BRANCH)),
+    );
+    expect(h.sent("PATCH", "/plan-tasks/T-1")).toEqual([]);
+  });
+
   it("commit que não está na branch: recusa sem chamar a API", async () => {
     const { h } = await started();
     expect(

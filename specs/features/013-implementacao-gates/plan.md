@@ -146,7 +146,7 @@ O servidor não confere se o resultado é verdadeiro (ADR-0002). A conferência 
   - a separação entre nova e antiga é a que já existe (`introducedVulnerabilities`).
 - **Severidade:** `HIGH` e `CRITICAL` de `database_specific.severity`; com o osv-scanner, CVSS a partir de 7,0, como já é. Sem classificação conta como alta, menos o aviso informativo do RustSec (pacote sem manutenção), que é `info`.
 - **Não verificadas:** manifesto ou lockfile alterado que o plugin conhece pelo nome e não sabe ler vira achado `minor` com o texto "Dependências não verificadas".
-- **O aviso não depende do modelo:** `record_gate_result` do `security-auditor` acrescenta os achados da última varredura do mesmo commit que o agente deixou de fora e recusa `passed` quando ela deu `failed` ou `error`.
+- **O aviso não depende do modelo:** `record_gate_result` do `security-auditor` acrescenta os achados da última varredura do mesmo commit que o agente deixou de fora. Se ela não rodou para esse commit, roda ali. Quando ela deu `failed` ou `error`, só esse resultado é aceito; no `error`, o resumo começa pelo texto do problema.
 - **osv.dev fora:** resultado `error`, com o texto da spec (P3).
 - **Semgrep e SAST:** são do agente. A ferramenta só diz se o Semgrep está no PATH.
 
@@ -166,10 +166,11 @@ Os agentes de gate não têm ferramenta de edição. O shell poderia alterar arq
 
 ### Hook
 
-- `hooks.json`: `PreToolUse`, matcher `Bash|PowerShell`, `node ${CLAUDE_PLUGIN_ROOT}/server/hook.js`, 15 s. É um segundo pacote gerado de `apps/mcp-server`, com o mesmo cliente da API, cofre e endereço padrão. Sem `git push`, `gh pr create` ou equivalente no comando, sai na hora, sem rede.
+- `hooks.json`: `PreToolUse`, matcher `Bash|PowerShell` e as ferramentas de um MCP server do GitHub que abrem PR ou gravam na branch, `node ${CLAUDE_PLUGIN_ROOT}/server/hook.js`, 15 s. É um segundo pacote gerado de `apps/mcp-server`, com o mesmo cliente da API, cofre e endereço padrão. Sem `git push`, `gh pr create` ou equivalente no comando, sai na hora, sem rede.
 - **Qual tarefa:** pela chave contida no nome da branch, confirmada por `IssueStatus.branchName`. Outra branch nunca é bloqueada.
 - **Libera** em `impl_review`, `pr_draft`, `in_code_review` e `done`. Nos demais estados, bloqueia com o texto da spec.
-- **Sem resposta do servidor** (sem login, API fora): bloqueia só se existir `.issue-pilot/specs/<chave>/` no repositório; senão, libera.
+- **Sem resposta do servidor** (sem login, API fora): bloqueia só se existir `.issue-pilot/specs/<chave>/` no repositório (na pasta aberta ou no commit da branch); senão, libera.
+- **Prazos:** a consulta ao servidor (cofre e API) e a busca da spec local correm ao mesmo tempo, com prazo próprio; a soma fica abaixo dos 15 s.
 - **Limite aceito:** alias, script ou terminal fora do Claude Code escapam, e o Claude Code segue em frente se o hook quebrar ou estourar o prazo. A garantia é a conferência do commit na abertura do PR (014).
 
 ## Textos de apoio (valem com a aprovação do plano; entram na tabela da spec)

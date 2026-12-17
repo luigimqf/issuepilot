@@ -21,7 +21,7 @@ Funcionalidade: Quality gates com correção automática e escalada
     Quando os gates rodam na iteração 1 e todos os bloqueantes passam
     Então a tarefa vai para "impl_review"
     E vejo "Implementação pronta para revisão (checkpoint 2). Aprove com /issue-pilot:approve --id PAG-42 ou envie feedback."
-    E o status mostra o relatório com testes, revisão, segurança e cada AC com sua evidência
+    E o status mostra o relatório com testes, revisão, segurança, cada AC com sua evidência e as tarefas executadas
 
   Cenário: Gate falha e é corrigido
     Quando o "test-runner" falha na iteração 1 com "2 testes falharam"
@@ -38,6 +38,7 @@ Funcionalidade: Quality gates com correção automática e escalada
     Quando o "code-reviewer" falha na iteração 1 com um achado "critical"
     Então a tarefa vai para "implementing"
     E o code-reviewer não pode ser registrado como aprovado com um achado crítico
+    E depois da correção, os gates rodam na iteração 2
 
   Cenário: AC sem evidência
     Quando o "acceptance-verifier" não encontra evidência para AC-3

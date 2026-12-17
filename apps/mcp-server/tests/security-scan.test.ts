@@ -4,7 +4,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { GATE_MESSAGES } from "@issue-pilot/contracts";
+import { GATE_LIMITS, GATE_MESSAGES } from "@issue-pilot/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type CommandResult,
@@ -447,7 +447,7 @@ describe("record_gate_result depois da verificação (P10)", () => {
     expect(sent(h)).toEqual([[{ severity: "critical", file: "a.ts", line: 1, message }]]);
   });
 
-  it("não registra como aprovado o que a verificação reprovou; commit novo não herda o resultado", async () => {
+  it("não registra como aprovado o que a verificação reprovou; commit novo é verificado de novo", async () => {
     const { h } = await scan({ ...NONE, branch: { "a.ts": githubToken() } });
     expect(await record(h, { result: "passed" })).toEqual({
       text: GATE_MESSAGES.scanContradiction("failed"),
@@ -457,6 +457,59 @@ describe("record_gate_result depois da verificação (P10)", () => {
     expect((await record(h, { result: "failed" })).isError).toBe(false);
     h.write("b.ts", "x\n");
     h.commit("fix: b");
-    expect((await record(h, { result: "passed" })).isError).toBe(false);
+    // O commit novo é verificado de novo, e o token continua no histórico da branch.
+    expect(await record(h, { result: "passed" })).toEqual({
+      text: GATE_MESSAGES.scanContradiction("failed"),
+      isError: true,
+    });
+  });
+
+  it("sem verificação deste commit, ela roda no registro: o gate não passa sem conferir", async () => {
+    const { h } = await scan({ ...NONE });
+    h.write("b.ts", `${githubToken()}\n`);
+    h.commit("feat: b");
+    expect(await record(h, { result: "passed" })).toEqual({
+      text: GATE_MESSAGES.scanContradiction("failed"),
+      isError: true,
+    });
+    expect((await record(h, { result: "failed" })).isError).toBe(false);
+    expect(sent(h)[0]![0]!.severity).toBe("critical");
+
+    const clean = await scan({ ...NONE });
+    clean.h.write("pom.xml", "<project/>");
+    clean.h.commit("feat: pom");
+    expect((await record(clean.h, { result: "passed" })).isError).toBe(false);
+    const message = GATE_MESSAGES.dependenciesNotChecked(["pom.xml"], LINK);
+    expect(sent(clean.h)).toEqual([[{ severity: "minor", message }]]);
+  });
+
+  it("osv.dev fora do ar: só aceita error; reprovado não vira error", async () => {
+    const lock = { "package-lock.json": npmLock("lodash@4.17.20") };
+    const down = await scan({ ...NONE, branch: lock, api: null });
+    for (const result of ["passed", "failed"]) {
+      expect(await record(down.h, { result })).toEqual({
+        text: GATE_MESSAGES.scanContradiction("error"),
+        isError: true,
+      });
+    }
+    // O texto do problema é da ferramenta, mesmo que o agente escreva outra coisa; repetido, não sai duas vezes.
+    const problem = GATE_MESSAGES.vulnerabilityBaseUnavailable;
+    const recorded = await record(down.h, { result: "error", summary: "osv indisponível" });
+    expect(recorded.isError).toBe(false);
+    const summaries = (h: typeof down.h) =>
+      h.sent("POST", "/gate-runs").map((seen) => seen.body!.summary);
+    expect(summaries(down.h)).toEqual([`${problem} osv indisponível`]);
+    const copied = await scan({ ...NONE, branch: lock, api: null });
+    await record(copied.h, { result: "error", summary: problem });
+    expect(summaries(copied.h)).toEqual([problem]);
+    const long = await scan({ ...NONE, branch: lock, api: null });
+    await record(long.h, { result: "error", summary: "x".repeat(GATE_LIMITS.summary) });
+    expect(summaries(long.h)[0]).toHaveLength(GATE_LIMITS.summary);
+
+    const secret = await scan({ ...NONE, branch: { "a.ts": githubToken() } });
+    expect(await record(secret.h, { result: "error" })).toEqual({
+      text: GATE_MESSAGES.scanContradiction("failed"),
+      isError: true,
+    });
   });
 });

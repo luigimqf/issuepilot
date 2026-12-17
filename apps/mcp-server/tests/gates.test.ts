@@ -214,7 +214,8 @@ describe("record_gate_result", () => {
 
 describe("get_issue_status e approve_checkpoint com gates", () => {
   it("o status traz o relatório do ciclo num bloco de dados", async () => {
-    const { h } = await inGates();
+    const done = { ...DONE, completedCommitSha: "a".repeat(40) };
+    const { h } = await inGates({ tasks: [planTask("T-1", done)] });
     await record(h, "code-reviewer", {
       summary: "Segue o CLAUDE.md.",
       findings: [{ severity: "minor", message: "Nome pouco claro.", file: "src/pix.ts", line: 1 }],
@@ -223,6 +224,8 @@ describe("get_issue_status e approve_checkpoint com gates", () => {
     expect(status.text).toContain("<quality-gates>");
     expect(status.text).toContain("Iteração 1, code-reviewer: passou. Segue o CLAUDE.md.");
     expect(status.text).toContain("[minor] src/pix.ts:1 Nome pouco claro.");
+    expect(status.text).toContain("<tarefas-executadas>");
+    expect(status.text).toContain("T-1 concluída (aaaaaaa). Implementar T-1");
   });
 
   it("aprovar o checkpoint 2 ainda não está disponível (P5)", async () => {

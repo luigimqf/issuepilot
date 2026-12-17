@@ -1988,7 +1988,7 @@ paths:
         escalated.". Exige `repositoryId` e `branchName` (400 sem eles; recusados nos outros destinos). O
         repositório precisa ser o da versão atual da spec (409 CONFLICT, "A spec v{n} de {key} foi escrita para o
         repositório {repositório}. Rode /issue-pilot:dev nele.") e não ter pendência bloqueante (422). A branch
-        precisa conter a chave da tarefa; tarefa que já tem branch só aceita a mesma (409 CONFLICT). Grava
+        precisa ser um nome válido no Git, conter a chave da tarefa e não ser o branch padrão (400); tarefa que já tem branch só aceita a mesma (409 CONFLICT). Grava
         `branchName`, zera a iteração de gates e abre um ciclo novo.
 
         `implementing → quality_check` exige que não haja tarefa do plano a executar (409 CONFLICT, "Ainda há
@@ -2534,7 +2534,8 @@ paths:
       tags: [gates]
       summary: Registrar resultado de gate (MCP record_gate_result)
       description: |
-        Exige `quality_check` (409 INVALID_TRANSITION), a versão atual da spec (409 STALE_SPEC_VERSION) e a
+        Exige `quality_check` (409 INVALID_TRANSITION, "Os quality gates de {key} não estão abertos: a tarefa está
+        em {estado}."), a versão atual da spec (409 STALE_SPEC_VERSION) e a
         iteração atual (409 CONFLICT). Gate já registrado para o mesmo commit nesta iteração → 409 CONFLICT.
 
         Com os quatro gates do mesmo commit registrados, o servidor decide na mesma transação (ADR-0017): algum
@@ -2544,7 +2545,8 @@ paths:
 
         Resultado que contradiz os achados → 400: `passed` com achado `critical` (`code_reviewer` e
         `security_auditor`); no `acceptance_verifier`, é preciso um item por critério de aceite da versão atual, e
-        critério sem evidência só com `failed` (ou `error`, que dispensa os itens).
+        critério sem evidência só com `failed` (ou `error`, que dispensa os itens). `finishedAt` antes de
+        `startedAt` → 400.
 
         Segredos no resumo e nos achados são trocados por um marcador antes de gravar. Na escalada, o comentário
         no issue tracker entra na fila junto com a gravação: fila fora → 503 e nada é gravado.

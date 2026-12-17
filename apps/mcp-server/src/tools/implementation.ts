@@ -82,10 +82,26 @@ const deltaLine = (task: PlanTask) =>
     ? `- [reverter] ${task.code}: ${task.description} (feita em ${task.completedCommitSha ?? "commit desconhecido"})`
     : `- [implementar] ${task.code}: ${task.description} (${task.coversAcceptanceCriteria.join(", ")}) Testes: ${task.expectedTests ?? "não informados"}`;
 
-/** O que não passou na última iteração registrada: é o que a correção precisa tratar. */
+/** O que não passou na última iteração registrada, no commit que contou: é o que a correção precisa tratar. */
 function lastFailures(runs: readonly GateRun[]): GateRun[] {
-  const iteration = runs.at(-1)?.iteration;
-  return runs.filter((run) => run.iteration === iteration && run.result !== "passed");
+  const last = runs.at(-1);
+  return runs.filter(
+    (run) =>
+      run.iteration === last?.iteration &&
+      run.commitSha === last.commitSha &&
+      run.result !== "passed",
+  );
+}
+
+/** A branch da tarefa é a que está aberta? */
+export async function assertTaskBranch(
+  deps: ToolDeps,
+  root: string,
+  status: IssueStatus,
+): Promise<void> {
+  if (status.branchName && (await deps.git.currentBranch(root)) !== status.branchName) {
+    throw new ToolError(GATE_MESSAGES.wrongBranch(status.branchName));
+  }
 }
 
 /**
@@ -240,6 +256,10 @@ export function registerImplementationTools(server: McpServer, deps: ToolDeps): 
       guarded(deps, "pipeline", async () => {
         const { token } = await deps.session.require("pipeline");
         const root = await repositoryRoot(deps);
+        const current = await deps.api.request<IssueStatus>("GET", `/issues/${key}/status`, {
+          token,
+        });
+        await assertTaskBranch(deps, root, current);
         const commit = commitSha
           ? await deps.git.resolveCommit(root, commitSha)
           : await deps.git.head(root);

@@ -106,7 +106,8 @@ export function createOsvClient(options: {
 }): OsvClient {
   const base = options.url ?? OSV_URL;
 
-  async function request<T>(path: string, schema: z.ZodType<T>, body?: unknown): Promise<T> {
+  /** `null` = a base não conhece o endereço (404); lança se não deu para consultar. */
+  async function request<T>(path: string, schema: z.ZodType<T>, body?: unknown): Promise<T | null> {
     for (let attempt = 1; ; attempt += 1) {
       let retry = true;
       try {
@@ -118,6 +119,7 @@ export function createOsvClient(options: {
           signal: AbortSignal.timeout(TIMEOUT_MS),
         });
         if (response.ok) return schema.parse(await response.json());
+        if (response.status === 404) return null;
         retry = response.status >= 500 || response.status === 429;
       } catch {
         // Rede, prazo ou corpo que não é o esperado (ex. página de um proxy): tenta de novo.
@@ -134,7 +136,7 @@ export function createOsvClient(options: {
     while (pending.length > 0) {
       const batch = pending.slice(0, BATCH_SIZE);
       pending = pending.slice(BATCH_SIZE);
-      const { results } = await request("/v1/querybatch", batchSchema, {
+      const answer = await request("/v1/querybatch", batchSchema, {
         queries: batch.map(({ index, token }) => {
           const { ecosystem, name, version } = packages[index]!;
           return {
@@ -145,7 +147,8 @@ export function createOsvClient(options: {
         }),
       });
       // Resposta curta não pode virar "sem vulnerabilidades" nos que faltaram.
-      if (results.length !== batch.length) throw new OsvUnavailableError();
+      if (answer?.results.length !== batch.length) throw new OsvUnavailableError();
+      const { results } = answer;
       const more: typeof pending = [];
       results.forEach((result, position) => {
         const { index } = batch[position]!;
@@ -162,7 +165,9 @@ export function createOsvClient(options: {
     const queue = [...new Set(ids)];
     const worker = async () => {
       for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
-        found.set(id, await request(`/v1/vulns/${encodeURIComponent(id)}`, vulnerabilitySchema));
+        const path = `/v1/vulns/${encodeURIComponent(id)}`;
+        // Sem o detalhe, a vulnerabilidade continua existindo: fica sem classificação, e conta como alta.
+        found.set(id, (await request(path, vulnerabilitySchema)) ?? { id });
       }
     };
     await Promise.all(Array.from({ length: CONCURRENCY }, worker));

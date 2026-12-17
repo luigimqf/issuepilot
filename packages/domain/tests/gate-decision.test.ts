@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  countedGateRuns,
   decideGateRound,
   GATE_AGENTS,
   gateRunsOfRound,
@@ -74,6 +75,16 @@ describe("decisão da iteração (ADR-0017)", () => {
     ]);
     const others = [...round({}, { cycle: 0 }), ...round({}, { iteration: 2 })];
     expect(decide(others)).toMatchObject({ decided: false, pending: [...GATE_AGENTS] });
+  });
+});
+
+describe("resultados que contaram", () => {
+  it("em cada iteração, só os do commit mais recente dela", () => {
+    const stale = run("test_runner", "failed");
+    const first = round({ code_reviewer: "failed" }, { commitSha: "bbb" });
+    const second = round({}, { iteration: 2, commitSha: "ccc" });
+    expect(countedGateRuns([stale, ...first, ...second])).toEqual([...first, ...second]);
+    expect(countedGateRuns([])).toEqual([]);
   });
 });
 

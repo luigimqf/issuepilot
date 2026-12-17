@@ -5,8 +5,10 @@ import { describe, expect, it } from "vitest";
 import {
   escalationComment,
   GATE_MESSAGES,
+  executedTaskLines,
   gateReportLines,
   gateRunSummary,
+  isValidBranchName,
   type GateRun,
 } from "../src/index.js";
 
@@ -131,7 +133,71 @@ describe("textos × tabela da spec 013", () => {
     expect(M.preexistingVulnerability("lodash", "4.17.20", "GHSA-1")).toBe(
       fill(specText("Vulnerabilidade antiga"), { pacote: "lodash", versão: "4.17.20", id: "GHSA-1" }),
     );
+    expect(M.introducedVulnerability("lodash", "4.17.20", "GHSA-1", "severidade alta")).toBe(
+      fill(specText("Vulnerabilidade nova (P6)"), {
+        pacote: "lodash",
+        versão: "4.17.20",
+        id: "GHSA-1",
+        severidade: "severidade alta",
+      }),
+    );
+    expect(M.gatesClosed("PAG-42", "implementing")).toBe(
+      fill(specText("Gates fechados"), { key: "PAG-42", estado: "implementing" }),
+    );
+    expect(M.wrongBranch("feat/PAG-42-pix")).toBe(
+      fill(specText("Outra branch aberta"), { branch: "feat/PAG-42-pix" }),
+    );
     expect(M.checkpoint2Unavailable).toBe(specText("`approve` em `impl_review` (P5)"));
+  });
+
+  it("tarefas executadas no relatório: as concluídas e as revertidas, com o commit", () => {
+    const task = (code: string, over: object) => ({
+      code,
+      description: `Implementar ${code}`,
+      coversAcceptanceCriteria: ["AC-1"],
+      expectedTests: null,
+      status: "pending" as const,
+      introducedInVersion: 1,
+      invalidatedInVersion: null,
+      completedAt: null,
+      completedCommitSha: null,
+      revertedAt: null,
+      revertedCommitSha: null,
+      ...over,
+    });
+    const at = "2026-12-16T12:00:00.000Z";
+    const done = { completedAt: at, completedCommitSha: "a".repeat(40) };
+    const invalidated = { ...done, status: "invalidated" as const };
+    const values = { commit: "aaaaaaa", descrição: "Implementar T-1", code: "T-1" };
+    expect(
+      executedTaskLines([
+        task("T-1", { ...done, status: "done" }),
+        task("T-2", { ...invalidated, revertedAt: at, revertedCommitSha: "b".repeat(40) }),
+        // Por reverter, pendente e invalidada sem ter sido feita: nada foi executado nelas que ainda valha.
+        task("T-3", invalidated),
+        task("T-4", {}),
+        task("T-5", { status: "invalidated" }),
+      ]),
+    ).toEqual([
+      fill(specText("Tarefas executadas (relatório)"), values),
+      fill(specText("Reversões (relatório)"), {
+        code: "T-2",
+        commit: "bbbbbbb",
+        descrição: "Implementar T-2",
+      }),
+    ]);
+  });
+
+  it("nome de branch: as regras do git check-ref-format", () => {
+    for (const name of ["feat/PAG-42-pix", "PAG-42", "ana/ação_PAG-42", "a.b/c@d"]) {
+      expect(isValidBranchName(name), name).toBe(true);
+    }
+    for (const name of [
+      ...["", "-PAG-42", "@", "a b", "a..b", "a~1", "a^", "a:b", "a?", "a*", "a[b", "a\\b", "a@{1}"],
+      ...["/a", "a/", "a//b", "a.", ".a", "a/.b", "a.lock", "a.lock/b", "a\u0007", "a\u007f", "a\nb"],
+    ]) {
+      expect(isValidBranchName(name), JSON.stringify(name)).toBe(false);
+    }
   });
 
   it("hook", () => {

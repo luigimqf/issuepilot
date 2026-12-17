@@ -419,7 +419,8 @@ describe("manifesto e configuração do plugin", () => {
     expect(Object.keys(hooks)).toEqual(["PreToolUse"]);
     expect(hooks.PreToolUse).toEqual([
       {
-        matcher: "Bash|PowerShell",
+        matcher:
+          "Bash|PowerShell|mcp__.*__(create_pull_request|push_files|create_or_update_file|delete_file)",
         hooks: [
           {
             type: "command",
@@ -501,7 +502,7 @@ describe("bundle do MCP server", () => {
 
   it("o hook é outro arquivo único: libera um comando comum e barra o push sem servidor (feature 013)", async () => {
     const { spawnSync, execFileSync } = await import("node:child_process");
-    const { mkdirSync, mkdtempSync, rmSync } = await import("node:fs");
+    const { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");
     const repo = mkdtempSync(resolve(tmpdir(), "ip-hook-"));
     try {
@@ -527,6 +528,31 @@ describe("bundle do MCP server", () => {
       expect(blocked.status).toBe(2);
       expect(blocked.stderr).toContain("não foi possível conferir os quality gates de PAG-42");
       expect(blocked.stdout).toBe("");
+
+      // Com outra branch aberta, a spec só está no commit da branch da tarefa.
+      const git = (...args: string[]) =>
+        execFileSync(
+          "git",
+          [
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            ...args,
+          ],
+          { cwd: repo, stdio: "pipe" },
+        );
+      git("commit", "--quiet", "--allow-empty", "--message", "base");
+      git("branch", "main");
+      writeFileSync(resolve(repo, ".issue-pilot/specs/PAG-42/spec.md"), "# Spec\n");
+      git("add", ".issue-pilot");
+      git("commit", "--quiet", "--message", "spec");
+      git("switch", "--quiet", "main");
+      expect(existsSync(resolve(repo, ".issue-pilot/specs/PAG-42"))).toBe(false);
+      expect(hook("git push")).toMatchObject({ status: 0, stderr: "" });
+      expect(hook("git push origin feat/PAG-42-pix").status).toBe(2);
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }

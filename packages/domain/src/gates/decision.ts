@@ -55,6 +55,10 @@ export function gateRunsOfRound<T extends GateRunRecord>(
   return current.filter((run) => run.commitSha === commit);
 }
 
+/** Os resultados que valeram em cada iteração: sem os de um commit que deixou de contar. */
+export const countedGateRuns = <T extends GateRunRecord>(runs: readonly T[]): T[] =>
+  runs.filter((run) => gateRunsOfRound(runs, run).includes(run));
+
 /** Gates ainda sem resultado para o commit mais recente da iteração, na ordem em que rodam. */
 export function pendingGates(runs: readonly GateRunRecord[], round: GateRound): GateAgent[] {
   const recorded = new Set(gateRunsOfRound(runs, round).map((run) => run.agent));

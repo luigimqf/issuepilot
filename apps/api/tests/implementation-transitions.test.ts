@@ -1,5 +1,8 @@
 // Feature 013: a ida a `implementing` (repositório, branch, saúde, ciclo) e a abertura dos gates pela rota de
 // transições.
+import { GATE_MESSAGES } from "@issue-pilot/contracts";
+import { repositoriesRepo } from "@issue-pilot/db";
+import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   approved,
@@ -92,6 +95,28 @@ describe("→ implementing", () => {
     await ok(startImplementing(t, f, issue.externalKey, { repositoryId: relinked }));
   });
 
+  it("branch igual ao branch padrão do repositório: 400", async () => {
+    const f = await healthyTenant(t);
+    const issue = await approved(t, f);
+    const branchName = `release/${issue.externalKey}`;
+    const repositoryId = uuidv7();
+    await t.db.withTenant(f.tenant.id, (tx) =>
+      repositoriesRepo.insertRepository(tx, {
+        id: repositoryId,
+        tenantId: f.tenant.id,
+        projectId: f.projectId,
+        provider: "github",
+        externalId: uuidv7(),
+        fullName: "acme/release",
+        defaultBranch: branchName,
+      }),
+    );
+    const res = await startImplementing(t, f, issue.externalKey, { repositoryId, branchName });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toBe(GATE_MESSAGES.invalidBranch(branchName, issue.externalKey));
+    expect((await rowOf(f, issue.id)).state).toBe("spec_approved");
+  });
+
   it("com pendência bloqueante: 422; sem repositório, sem branch ou com branch sem a chave: 400", async () => {
     const f = await healthyTenant(t);
     const issue = await approved(t, f);
@@ -100,6 +125,9 @@ describe("→ implementing", () => {
       { branchName: undefined },
       { branchName: "feat/pix" },
       { branchName: `feat/${issue.externalKey}1` },
+      { branchName: `feat/${issue.externalKey} pix` },
+      { branchName: `feat/${issue.externalKey}..pix` },
+      { branchName: `-${issue.externalKey}` },
     ]) {
       const res = await startImplementing(t, f, issue.externalKey, over);
       expect(res.status, JSON.stringify(over)).toBe(400);

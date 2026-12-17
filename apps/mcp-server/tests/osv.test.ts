@@ -110,6 +110,23 @@ describe("createOsvClient", () => {
     expect(waits).toHaveLength(2);
   });
 
+  it("identificador sem detalhe (404): conta sem classificação, sem nova tentativa", async () => {
+    const { osv, waits } = client(async (input) =>
+      String(input).endsWith("/v1/querybatch")
+        ? Response.json({ results: [{ vulns: [{ id: "GHSA-sumiu" }] }] })
+        : Response.json({ code: 5 }, { status: 404 }),
+    );
+    expect(await osv.vulnerabilities([pkg("npm", "minimist", "1.2.0")])).toEqual([
+      expect.objectContaining({ ids: ["GHSA-sumiu"], level: null }),
+    ]);
+    expect(waits).toEqual([]);
+    // Na consulta em lote, o 404 continua sendo falha.
+    const missing = client(async () => new Response("", { status: 404 }));
+    await expect(missing.osv.vulnerabilities([pkg("npm", "minimist", "1.2.0")])).rejects.toThrow(
+      OsvUnavailableError,
+    );
+  });
+
   it("fora do ar, recusa ou resposta estranha: erro próprio, nunca 'sem vulnerabilidades'", async () => {
     const answers: Array<() => Response> = [
       () => new Response("", { status: 503 }),

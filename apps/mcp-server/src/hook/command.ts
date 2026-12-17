@@ -14,52 +14,140 @@ export interface Publication {
 
 type Token = { word: string } | { break: true };
 
+/** No PowerShell (e no `cmd`), `\\` é um caractere comum dos caminhos; o escape é a crase. */
+export type Shell = "bash" | "powershell";
+
 /**
- * Corpos de heredoc são dado, não comando. Fica no fim da linha que os abre (`cat <<'EOF' > x`) tudo o que
- * ainda é comando.
+ * Corpos de heredoc são dado, não comando. Fica no fim da linha que os abre (`cat <<'EOF' > x`) tudo o que ainda
+ * é comando. `<<` entre aspas não abre heredoc, a não ser dentro de `$(…)` (`-m "$(cat <<'EOF' …)"`), e o que não
+ * tem a linha de fechamento também não: na dúvida, o texto continua a ser lido como comando.
  */
 function withoutHeredocs(command: string): string {
-  const kept: string[] = [];
-  let closing: string | null = null;
-  for (const line of command.split(/\r?\n/)) {
-    if (closing !== null) {
-      if (line.trim() === closing) closing = null;
+  let kept = "";
+  /** O que está aberto: aspas ou `(`. */
+  const open: string[] = [];
+  let closings: string[] = [];
+  for (let i = 0; i < command.length; i += 1) {
+    const char = command[i]!;
+    const top = open.at(-1);
+    if (char === "\n" && closings.length > 0) {
+      for (const closing of closings) {
+        const body = command.slice(i + 1);
+        const end = new RegExp(`^[ \\t]*${closing}[ \\t]*\\r?$`, "m").exec(body);
+        if (end) i += end.index + end[0].length + 1;
+      }
+      closings = [];
+      kept += "\n";
       continue;
     }
-    kept.push(line);
-    closing = /<<-?\s*(["']?)([A-Za-z_]\w*)\1/.exec(line)?.[2] ?? null;
+    kept += char;
+    if (top === "'") {
+      if (char === "'") open.pop();
+    } else if (char === "\\") {
+      kept += command[i + 1] ?? "";
+      i += 1;
+    } else if (top === '"') {
+      if (char === '"') open.pop();
+      else if (char === "$" && command[i + 1] === "(") {
+        kept += "(";
+        i += 1;
+        open.push("(");
+      }
+    } else if (char === '"' || char === "'" || char === "(") open.push(char);
+    else if (char === ")") open.pop();
+    else if (char === "#" && /^$|\s/.test(command[i - 1] ?? "")) {
+      // Comentário: um apóstrofo nele não abre aspas.
+      const rest = /^[^\n]*/.exec(command.slice(i + 1))![0];
+      kept += rest;
+      i += rest.length;
+    } else if (char === "<" && command[i + 1] === "<") {
+      const opening = /^<<(?:<|-?[ \t]*\\?(["']?)([A-Za-z_]\w*)\1)/.exec(command.slice(i));
+      if (opening) {
+        kept += opening[0].slice(1);
+        i += opening[0].length - 1;
+        if (opening[2]) closings.push(opening[2]);
+      }
+    }
   }
-  return kept.join("\n");
+  return kept;
 }
 
-/** Palavras do comando, com aspas resolvidas, e as quebras entre um comando e outro. */
-function tokenize(command: string): Token[] {
+/** `@'…'@` e `@"…"@`, o texto de várias linhas do PowerShell: vira uma palavra vazia. */
+const withoutHereStrings = (command: string) =>
+  command.replace(/@(["'])[ \t]*\r?\n(?:[\s\S]*?\r?\n)?\1@/g, "''");
+
+/**
+ * Palavras do comando, com aspas resolvidas, e as quebras entre um comando e outro. Redirecionamento (`2>&1`,
+ * `> arquivo`) fica de fora: não é argumento, e o arquivo passaria por nome de branch.
+ */
+function tokenize(command: string, shell: Shell): Token[] {
   const tokens: Token[] = [];
   let word = "";
   let started = false;
   let quote: string | null = null;
+  /** Dentro de uma substituição com crases: a próxima fecha, mesmo no fim da linha. */
+  let backtick = false;
+  /** A próxima palavra é o destino de um redirecionamento. */
+  let redirected = false;
+  /** Fim de linha logo depois de `i`: quantos caracteres ocupa (0 = não é fim de linha). */
+  const newlineAfter = (i: number) => /^\r?\n/.exec(command.slice(i + 1, i + 3))?.[0].length ?? 0;
   const push = () => {
-    if (started) tokens.push({ word });
+    if (started) {
+      if (!redirected) tokens.push({ word });
+      redirected = false;
+    }
     word = "";
     started = false;
   };
   for (let i = 0; i < command.length; i += 1) {
     const char = command[i]!;
+    const next = command[i + 1];
     if (quote) {
-      if (char === quote) quote = null;
+      // Aspas com escape dentro de aspas duplas: `\\"` no Bash, crase no PowerShell.
+      const escaped =
+        quote === '"' &&
+        next !== undefined &&
+        (shell === "bash" ? char === "\\" && /["\\$`]/.test(next) : char === "`");
+      if (escaped) {
+        word += next;
+        i += 1;
+      } else if (char === quote) quote = null;
       else word += char;
       continue;
     }
+    // Comando que continua na linha de baixo: `\\` no Bash, crase depois de espaço no PowerShell.
+    if (newlineAfter(i) > 0 && (char === "\\" || (char === "`" && !started && !backtick))) {
+      i += newlineAfter(i);
+      continue;
+    }
+    // Fora das aspas, só a aspa com escape: `\` antes de outra letra pode ser um caminho do Windows.
+    if (shell === "bash" && char === "\\" && (next === '"' || next === "'")) {
+      word += next;
+      started = true;
+      i += 1;
+      continue;
+    }
+    if (char === "`") backtick = !backtick;
     if (char === '"' || char === "'") {
       quote = char;
       started = true;
     } else if (char === "#" && !started) {
       // Comentário até o fim da linha.
       while (i + 1 < command.length && command[i + 1] !== "\n") i += 1;
+    } else if (char === "&" && command[i + 1] === ">") {
+      // `&>`: os dois fluxos; o `>` vem a seguir.
+      push();
+    } else if (char === ">" || char === "<") {
+      // O número (ou `*`, no PowerShell) colado antes diz qual fluxo, não é palavra.
+      if (/^(?:\d+|\*)$/.test(word)) started = false;
+      push();
+      redirected = true;
+      while (/[<>&|]/.test(command[i + 1] ?? "")) i += 1;
     } else if (/[;|&\n(){}`]/.test(char)) {
       // `$(`: o cifrão solto não é palavra.
       if (word === "$") started = false;
       push();
+      redirected = false;
       tokens.push({ break: true });
     } else if (/\s/.test(char)) {
       push();
@@ -72,9 +160,10 @@ function tokenize(command: string): Token[] {
   return tokens;
 }
 
-function segments(command: string): string[][] {
+function segments(command: string, shell: Shell): string[][] {
   const result: string[][] = [[]];
-  for (const token of tokenize(withoutHeredocs(command))) {
+  const text = shell === "bash" ? withoutHeredocs(command) : withoutHereStrings(command);
+  for (const token of tokenize(text, shell)) {
     if ("break" in token) result.push([]);
     else result.at(-1)!.push(token.word);
   }
@@ -97,11 +186,44 @@ const executable = (word: string) =>
 /** Opções globais do git que levam o valor na palavra seguinte. */
 const GIT_OPTIONS_WITH_VALUE = new Set(["-c", "--git-dir", "--work-tree", "--namespace"]);
 /** Opções do `git push` que levam o valor na palavra seguinte. */
-const PUSH_OPTIONS_WITH_VALUE = new Set(["-o", "--push-option", "--receive-pack", "--exec"]);
-const SHELLS = new Set(["bash", "sh", "zsh", "dash", "powershell", "pwsh", "cmd"]);
-const PREFIXES = new Set(["sudo", "command", "env", "exec", "time", "nohup"]);
+const PUSH_OPTIONS_WITH_VALUE = new Set([
+  ...["-o", "--push-option", "--receive-pack", "--exec", "--repo"],
+]);
+const SHELLS: ReadonlyMap<string, Shell> = new Map([
+  ...["bash", "sh", "zsh", "dash"].map((name) => [name, "bash"] as const),
+  ...["powershell", "pwsh", "cmd"].map((name) => [name, "powershell"] as const),
+]);
+/**
+ * A opção que traz o comando: `-c`, também junto de outras no Bash (`-ec`); `-Command` e as abreviações dele no
+ * PowerShell (onde `-exec` é outra coisa); `/c` no `cmd`, que o Git Bash pede como `//c`.
+ */
+const COMMAND_FLAG: Record<Shell, RegExp> = {
+  bash: /^-[a-z]*c$/i,
+  powershell: /^(?:-c(?:o(?:m(?:m(?:a(?:nd?)?)?)?)?)?|\/{1,2}[ck])$/i,
+};
+/** Rodam o texto dos argumentos como comando, no mesmo shell. */
+const EVALS = new Set(["eval", "invoke-expression", "iex"]);
+/** Programas que rodam outro: o comando é a primeira palavra conhecida depois das opções deles. */
+const WRAPPERS = new Set([
+  ...["sudo", "command", "env", "exec", "time", "nohup", "timeout", "nice", "ionice", "stdbuf"],
+  ...["setsid", "winpty", "xargs"],
+]);
+/** Palavras do shell antes de um comando (`if ! git push; then`, `do git push`). */
+const KEYWORDS = new Set(["if", "then", "elif", "else", "while", "until", "do", "!"]);
+const COMMANDS = new Set(["git", "gh", "cd", "pushd", "set-location", ...SHELLS.keys()]);
 
-const branchOf = (ref: string) => ref.replace(/^\+/, "").replace(/^refs\/heads\//, "");
+/**
+ * Nome da branch numa referência. `@` é o HEAD, e o que só o shell resolve (`$BRANCH`, `$(git branch …)`) conta
+ * como ele: é o que esses comandos costumam dar, e sem o nome não há outra branch a conferir. `x~1` e `x^` são
+ * commits da branch `x`.
+ */
+const branchOf = (ref: string) => {
+  const name = ref
+    .replace(/^\+/, "")
+    .replace(/^(?:refs\/)?heads\//, "")
+    .replace(/[~^].*$/, "");
+  return name === "@" || /[$`]/.test(name) ? "HEAD" : name;
+};
 
 function gitPush(args: readonly string[], cwd: string): Publication | null {
   let dir = cwd;
@@ -116,19 +238,35 @@ function gitPush(args: readonly string[], cwd: string): Publication | null {
   if (args[i] !== "push") return null;
   const positional: string[] = [];
   let all = false;
+  let tags = false;
   for (i += 1; i < args.length; i += 1) {
     const arg = args[i]!;
     if (arg === "--all" || arg === "--branches" || arg === "--mirror") all = true;
+    else if (arg === "--tags") tags = true;
+    // Apagar uma branch do remoto não publica nada.
+    else if (arg === "--delete" || /^-[fnqu]*d[fnqu]*$/.test(arg)) return null;
     else if (PUSH_OPTIONS_WITH_VALUE.has(arg)) i += 1;
     else if (!arg.startsWith("-")) positional.push(arg);
   }
   // O primeiro é o remoto; os outros, `origem:destino`.
-  const refs = positional
-    .slice(1)
+  const specs = positional.slice(1);
+  // `:` sozinho: todas as que já existem no remoto. `:destino` apaga.
+  if (specs.some((spec) => /^\+?:$/.test(spec))) all = true;
+  const published = specs.filter((spec) => !/^\+?:/.test(spec));
+  if (!all && published.length === 0 && (specs.length > 0 || tags)) return null;
+  const refs = published
     .flatMap((spec) => spec.split(":"))
     .map(branchOf)
     .filter(Boolean);
-  return { dir, refs, all };
+  // `refs/heads/*`: todas, como `--all`.
+  return { dir, refs, all: all || refs.some((ref) => ref.includes("*")) };
+}
+
+/** Os argumentos a partir do subcomando: `gh -R dono/repo pr create` → `pr create`. */
+function withoutGlobalOptions(args: readonly string[]): readonly string[] {
+  let start = 0;
+  while (args[start]?.startsWith("-")) start += /^(-R|--repo)$/.test(args[start]!) ? 2 : 1;
+  return args.slice(start);
 }
 
 function openPullRequest(args: readonly string[], cwd: string): Publication | null {
@@ -148,23 +286,47 @@ function openPullRequest(args: readonly string[], cwd: string): Publication | nu
     args[0] === "api" &&
     args.some((arg) => /\/pulls\/?$/.test(arg)) &&
     (method ? method === "POST" : fields);
+  const graphql =
+    args[0] === "api" && args.includes("graphql")
+      ? args.find((arg) => arg.includes("createPullRequest"))
+      : undefined;
+  if (graphql) {
+    // Numa variável (`headRefName: $head`), o nome pode estar em qualquer campo: vale a branch atual.
+    const name = /headRefName:\s*\\?"([^"\\]+)/.exec(graphql)?.[1];
+    return { dir: cwd, refs: name ? [branchOf(name.split(":").at(-1)!)] : [], all: false };
+  }
   if (!creates && !viaApi) return null;
-  // `--head dono:branch` num fork.
-  const head = value("-H", "--head")?.split(":").at(-1);
+  // No `gh api`, `-H` é um cabeçalho HTTP: a branch vem no campo `head`.
+  const field = /^(?:-[fF]|--(?:raw-)?field=)?head=(.+)$/;
+  const source = viaApi
+    ? args.map((arg) => field.exec(arg)?.[1]).find(Boolean)
+    : value("-H", "--head");
+  // `dono:branch` num fork.
+  const head = source?.split(":").at(-1);
   return { dir: cwd, refs: head ? [branchOf(head)] : [], all: false };
 }
 
 /** Os pushes e aberturas de PR do comando, na ordem. */
-export function findPublications(command: string, cwd: string): Publication[] {
+export function findPublications(
+  command: string,
+  cwd: string,
+  shell: Shell = "bash",
+): Publication[] {
   const found: Publication[] = [];
   let dir = cwd;
-  for (const words of segments(command)) {
+  for (const words of segments(command, shell)) {
     let start = 0;
     while (
       start < words.length &&
-      (PREFIXES.has(words[start]!) || /^[A-Za-z_]\w*=/.test(words[start]!))
+      (KEYWORDS.has(words[start]!) || /^[A-Za-z_]\w*=/.test(words[start]!))
     ) {
       start += 1;
+    }
+    if (words[start] && WRAPPERS.has(executable(words[start]!))) {
+      const wrapped = words.findIndex(
+        (word, index) => index > start && COMMANDS.has(executable(word)),
+      );
+      if (wrapped >= 0) start = wrapped;
     }
     const name = words[start] ? executable(words[start]!) : "";
     const args = words.slice(start + 1);
@@ -174,11 +336,14 @@ export function findPublications(command: string, cwd: string): Publication[] {
       const push = gitPush(args, dir);
       if (push) found.push(push);
     } else if (name === "gh") {
-      const pullRequest = openPullRequest(args, dir);
+      const pullRequest = openPullRequest(withoutGlobalOptions(args), dir);
       if (pullRequest) found.push(pullRequest);
     } else if (SHELLS.has(name)) {
-      const inner = args.findIndex((arg) => /^(-c|-lc|-command|\/c)$/i.test(arg));
-      if (inner >= 0) found.push(...findPublications(args.slice(inner + 1).join(" "), dir));
+      const inner = SHELLS.get(name)!;
+      const flag = args.findIndex((arg) => COMMAND_FLAG[inner].test(arg));
+      if (flag >= 0) found.push(...findPublications(args.slice(flag + 1).join(" "), dir, inner));
+    } else if (EVALS.has(name)) {
+      found.push(...findPublications(args.join(" "), dir, shell));
     }
   }
   return found;

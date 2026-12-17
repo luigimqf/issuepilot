@@ -110,6 +110,29 @@ Decidido pelo Luigi em 2026-12-17: a mudança de escopo recusada devolve a taref
 - [x] T71 `AGENTS.md` (transições e armadilha da mudança de escopo); `pnpm lint`, `typecheck`, `test` e o aceite completo. — **verificação:** saídas no Registro
 - [x] T72 **(com aprovação do Luigi)** KAN-16 do tenant `minha-empresa`, presa em `spec_generating`, levada de volta a `impl_review`. — **verificação:** estado e evento no Registro
 
+## Fase H — Correções da revisão independente (2026-12-17)
+
+Pedidas pelo Luigi depois do relatório do revisor. Nenhum texto de interface novo.
+
+- [x] T73 Hook: expressão do shell, `@`, chave depois de `_`, programas e palavras do shell na frente, `gh -R`, continuação de linha, ferramentas MCP do GitHub, spec no commit da branch e consultas ao mesmo tempo. Antes: casos em `hook.test.ts` e `plugin.test.ts`. — **verificação:** `pnpm --filter @issue-pilot/mcp-server test`
+- [x] T74 `record_gate_result` do `security-auditor`: roda a verificação que faltar e só aceita o resultado dela quando não passou. Antes: casos em `security-scan.test.ts`. — **verificação:** a mesma
+- [x] T75 Segredos em commit de merge. Antes: caso em `git-workspace.test.ts` com conflito de verdade. — **verificação:** a mesma
+- [x] T76 API e contrato: branch igual ao padrão e `finishedAt` antes de `startedAt` → 400. Antes: casos em `implementation-transitions.test.ts` e `gate-runs.test.ts`. — **verificação:** `pnpm contract:check` e `pnpm test`
+- [x] T77 Spec (nota da 009 superada, limites), plano e `AGENTS.md`. — **verificação:** lint, typecheck, testes e aceite no Registro
+- [x] T78 Hook (segunda revisão independente): redirecionamento lido como nome de branch (`git push origin 2>&1` passava) e `-H` do `gh api` lido como `--head`. Antes: casos em `hook.test.ts`. — **verificação:** `pnpm --filter @issue-pilot/mcp-server test hook`
+
+## Fase I — Correções da terceira revisão independente (2026-12-17)
+
+Pedidas pelo Luigi ("corrigir tudo"). Textos novos na tabela da spec, a confirmar.
+
+- [x] T79 Spec, plano e contrato: textos, limites, nota da 009 fechada e notas da 011 atualizadas. — **verificação:** `pnpm contract:check` e `gates-spec-texts.test.ts`
+- [x] T80 Relatório do checkpoint 2 com as tarefas executadas. Antes: casos em `gates.test.ts` e no aceite. — **verificação:** `pnpm test` e RF-022
+- [x] T81 Segurança: texto do osv.dev fora do ar posto pela ferramenta, 404 no detalhe e vulnerabilidade nova pela tabela. Antes: casos em `security-scan.test.ts` e `osv.test.ts`. — **verificação:** a mesma
+- [x] T82 Hook: formas que escapavam, o que não publica e prazos. Antes: casos em `hook.test.ts`. — **verificação:** `pnpm --filter @issue-pilot/mcp-server test`
+- [x] T83 `complete_plan_task` confere a branch; API recusa nome inválido no Git, responde "gates fechados" e tira do comentário o resultado que não contou. Antes: casos em `implementation.test.ts`, `implementation-transitions.test.ts`, `gate-runs.test.ts` e `gate-decision.test.ts`. — **verificação:** `pnpm test`
+- [ ] T84 Aceite: "Retomar após escalada" confere a sequência de estados e "Achado crítico" confere a correção. — **verificação:** `pnpm test:e2e`
+- [ ] T85 `AGENTS.md`, lint, typecheck, testes e aceite completos. — **verificação:** saídas no Registro
+
 ## Ordem e paralelismo
 
 - Fase G: T66 antes de tudo; T67 a T70 com o teste antes do código; T72 só depois da T71.
@@ -165,3 +188,6 @@ Decidido pelo Luigi em 2026-12-17: a mudança de escopo recusada devolve a taref
 - 2026-12-17 — Fase G, skill `verificacao`: (1) comandos, todos passam; (2) spec 012, os dois cenários de recusa têm aceite que passa, e o resto está em casos da API e do domínio; nada além do decidido, fora o prazo de 60 s em `spec-files.test.ts`; (3) contrato, só as descrições de duas rotas mudaram, sem payload, código HTTP nem migração (`scope_changes.return_state` já existia); (4) interface, nenhuma tela nem texto mudou; (5) higiene, nenhuma variável nova nem log esquecido; (6) tarefas marcadas, status da spec 012 e `AGENTS.md` atualizados. Em aberto: T72 (KAN-16, com aprovação) e T51.
 - 2026-12-17 — T72, aprovada pelo Luigi: a KAN-16 (`minha-empresa`) saiu de `spec_generating` para `impl_review` numa transação no banco, fora da máquina de estados (que não tem esse caminho), com `previous_state` nulo, a sincronização com o Jira `pending` e o evento `issue.transitioned` (ator `system`, `manual:fix`, `trigger: manual_fix`, `reason: scope_change_rejected`). A spec v2, os gates do ciclo 2 e a recusa do PO ficaram como estavam. O Jira é atualizado pela varredura `issues.sync.sweep` do worker do compose.
 - 2026-12-17 — T51, roteiro manual (Luigi, Jira e Claude Code reais, repositório `branch-teste`, tarefa KAN-16): todos os passos feitos e aprovados. São eles: A (implementação até o checkpoint 2), B (delta do checkpoint 2), C (falha e correção), D (hook no Windows), E (sem os scanners, escalada e retomada) e F (sessão interrompida). Achado: a mudança de escopo recusada deixava a tarefa presa (Fase G, corrigida e verificada no mesmo dia).
+- 2026-12-17 — Fase H (T73 a T78): `pnpm contract:check`, `lint`, `typecheck` e `test` (19 tarefas com sucesso) e o aceite completo (**320 passed**) passam, rodados em sequência com a árvore da Fase H.
+- 2026-12-17 — Fase I, pedida por Luigi ("corrigir tudo") depois da terceira revisão independente. Antes, 32 testes novos ou mudados falhavam (1 do domínio, 3 de contracts, 28 do MCP server) e, numa releitura do hook, mais 3 (`powershell -exec bypass -c`, `-Comm` e `cmd //c`); depois, passam. Dois achados da revisão não procediam: com `git push --repo=origin <branch>` o Git toma a branch por remoto e falha, e `users.name` é obrigatório, então o comentário da escalada sempre tem o nome. A validação de nome de branch foi comparada com o `git check-ref-format` em 371 nomes: só difere em `@`, recusado de propósito.
+- 2026-12-17 — Fase I, comandos: `pnpm contract:check`, `lint`, `typecheck`, `build` e `test` passam (19 tarefas, 3148 testes passando e 2 pulados). Aceite completo em execução no momento deste registro: T84 e T85 seguem abertas até o resultado.

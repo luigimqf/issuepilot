@@ -2,7 +2,7 @@
 // - `start_quality_gates`: abre a iteração (ou a retoma) e diz o commit avaliado, a base e os gates que faltam.
 // - `run_security_scan`: segredos e dependências vulneráveis da branch, já classificados (P6, P10).
 // - `record_gate_result`: registra o resultado de um gate; o servidor decide com o quarto. No `security-auditor`,
-//   confere o resultado com a verificação do mesmo commit.
+//   confere o resultado com a verificação do mesmo commit, e a roda se ela ainda não rodou.
 // Commit, iteração e versão da spec são lidos aqui, nunca informados pelo modelo que roda o gate.
 import {
   currentGateIteration,
@@ -31,8 +31,13 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { ApiRequestError, ApiUnavailableError } from "../api-client.js";
 import { ToolError } from "../messages.js";
-import { runSecurityScan, type SecurityScanResult, withScanFindings } from "../security-scan.js";
-import { commandLines, shownFiles } from "./implementation.js";
+import {
+  runSecurityScan,
+  type SecurityScanResult,
+  withScanFindings,
+  withScanProblems,
+} from "../security-scan.js";
+import { assertTaskBranch, commandLines, shownFiles } from "./implementation.js";
 import { dataBlock, guarded, text, type ToolDeps } from "./shared.js";
 import { repositoryRoot } from "./specs.js";
 
@@ -53,12 +58,6 @@ async function evaluatedCommit(deps: ToolDeps, root: string): Promise<string> {
 
 const readStatus = (deps: ToolDeps, token: string, key: string) =>
   deps.api.request<IssueStatus>("GET", `/issues/${key}/status`, { token });
-
-async function assertTaskBranch(deps: ToolDeps, root: string, status: IssueStatus): Promise<void> {
-  if (status.branchName && (await deps.git.currentBranch(root)) !== status.branchName) {
-    throw new ToolError(GATE_MESSAGES.wrongBranch(status.branchName));
-  }
-}
 
 /** Commit em que a branch saiu do branch padrão. */
 async function baseCommit(deps: ToolDeps, root: string, defaultBranch: string): Promise<string> {
@@ -97,7 +96,12 @@ function recordedText(input: {
   if (state === "impl_review") decision.push(GATE_MESSAGES.readyForReview(key));
   const broken = round.findLast((item) => item.result === "error");
   if (state === "escalated" && broken) {
-    decision.push(GATE_MESSAGES.escalatedByError(broken.agent, gateRunSummary(broken), key));
+    // Como nas falhas abaixo, o resumo é texto de um modelo: vai num bloco de dados.
+    decision.push(
+      dataBlock("gate-com-erro", "Quality gate que não pôde rodar", [
+        GATE_MESSAGES.escalatedByError(broken.agent, gateRunSummary(broken), key),
+      ]),
+    );
   } else if (state === "escalated") {
     decision.push(GATE_MESSAGES.escalated(limit, key));
   }
@@ -128,6 +132,23 @@ export function registerGateTools(server: McpServer, deps: ToolDeps): void {
   const openedAt = new Map<string, number>();
   /** Última verificação de segurança de cada tarefa neste processo, com o commit verificado. */
   const lastScan = new Map<string, { commit: string; scan: SecurityScanResult }>();
+
+  async function scanCommit(
+    key: string,
+    root: string,
+    commit: string,
+    defaultBranch: string,
+  ): Promise<SecurityScanResult> {
+    const scan = await runSecurityScan({
+      git: deps.git,
+      runCommand: deps.runCommand,
+      osv: deps.osv,
+      root,
+      base: await baseCommit(deps, root, defaultBranch),
+    });
+    lastScan.set(key, { commit, scan });
+    return scan;
+  }
 
   server.registerTool(
     "start_quality_gates",
@@ -202,14 +223,7 @@ export function registerGateTools(server: McpServer, deps: ToolDeps): void {
         const root = await repositoryRoot(deps);
         await assertTaskBranch(deps, root, await readStatus(deps, token, key));
         const commit = await evaluatedCommit(deps, root);
-        const scan = await runSecurityScan({
-          git: deps.git,
-          runCommand: deps.runCommand,
-          osv: deps.osv,
-          root,
-          base: await baseCommit(deps, root, repository!.defaultBranch),
-        });
-        lastScan.set(key, { commit, scan });
+        const scan = await scanCommit(key, root, commit, repository!.defaultBranch);
         const semgrep = await deps.local.findExecutable("semgrep", root);
         return text(
           [
@@ -257,21 +271,31 @@ export function registerGateTools(server: McpServer, deps: ToolDeps): void {
     },
     ({ issueKey: key, gate, result, summary, findings }) =>
       guarded(deps, "pipeline", async () => {
-        const { token } = await deps.session.require("pipeline");
+        const { token, repository } = await deps.session.require("pipeline");
         const root = await repositoryRoot(deps);
         const status = await readStatus(deps, token, key);
         await assertTaskBranch(deps, root, status);
         const commit = await evaluatedCommit(deps, root);
-        const scanned = gate === "security-auditor" ? lastScan.get(key) : undefined;
-        const scan = scanned?.commit === commit ? scanned.scan : null;
-        if (scan && scan.result !== "passed" && result === "passed") {
+        let scan: SecurityScanResult | null = null;
+        if (gate === "security-auditor") {
+          const last = lastScan.get(key);
+          if (last?.commit === commit) scan = last.scan;
+          // O agente pulou a verificação, ou o servidor reiniciou: sem ela, o gate só pode terminar em `error`.
+          else if (result !== "error") {
+            scan = await scanCommit(key, root, commit, repository!.defaultBranch);
+          }
+        }
+        // As ferramentas reprovaram ou não terminaram: o gate tem o mesmo resultado (P3, P10).
+        if (scan && scan.result !== "passed" && scan.result !== result) {
           throw new ToolError(GATE_MESSAGES.scanContradiction(scan.result));
         }
         const spec = await deps.api.request<Spec>("GET", `/issues/${key}/spec`, { token });
         const agent = gateOf(gate);
         const iteration = Math.max(1, status.gateIteration ?? 1);
         const finishedAt = deps.now();
-        const startedAt = openedAt.get(`${key}:${iteration}:${commit}`) ?? finishedAt;
+        const opened = openedAt.get(`${key}:${iteration}:${commit}`) ?? finishedAt;
+        // O relógio da máquina pode ter sido atrasado no meio dos gates.
+        const startedAt = Math.min(opened, finishedAt);
 
         const roundOf = async () =>
           (
@@ -295,7 +319,7 @@ export function registerGateTools(server: McpServer, deps: ToolDeps): void {
                 iteration,
                 agent,
                 result,
-                summary,
+                summary: scan ? withScanProblems(summary, scan, GATE_LIMITS.summary) : summary,
                 findings: scan ? withScanFindings(findings, scan, GATE_LIMITS.findings) : findings,
                 commitSha: commit,
                 startedAt: new Date(startedAt).toISOString(),

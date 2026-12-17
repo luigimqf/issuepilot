@@ -75,7 +75,7 @@ Se estiverem no `PATH`, estas ferramentas são usadas, porque cobrem mais:
 
 ## O hook
 
-Antes de cada comando de shell do Claude Code, o hook procura `git push` e abertura de PR. Se a branch é de uma tarefa do Issue-Pilot cujos quality gates ainda não passaram, o comando é barrado com o motivo. Nos outros comandos e branches, ele sai sem consultar nada. Se o servidor não responder, o push da branch de uma tarefa também é barrado. Um `git push` seu, fora do Claude Code, não passa por ele.
+Antes de cada comando de shell do Claude Code, o hook procura `git push` e abertura de PR; faz o mesmo com as ferramentas de um MCP server do GitHub que abrem PR ou gravam na branch. Se a branch é de uma tarefa do Issue-Pilot cujos quality gates ainda não passaram, o comando é barrado com o motivo. Subir só tags ou apagar uma branch do remoto não é barrado. Nos outros comandos e branches, ele sai sem consultar nada. Se o servidor não responder, o push da branch de uma tarefa também é barrado. Um `git push` seu, fora do Claude Code, não passa por ele.
 
 ## O que o `/issue-pilot:doc` faz na sua máquina
 

@@ -5,6 +5,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import {
   branchHasIssueKey,
   GATE_MESSAGES,
+  isValidBranchName,
   WORKFLOW_MESSAGES,
   type Issue,
   type IssueCommentInput,
@@ -143,8 +144,8 @@ function decide(issue: IssueRow, to: IssueRow["state"], actor: TransitionActor):
 }
 
 /**
- * Ida a `implementing` (feature 013): a branch contém a chave da tarefa e é a mesma das execuções anteriores, e
- * o repositório local é aquele para o qual a versão atual da spec foi escrita (P7).
+ * Ida a `implementing` (feature 013): a branch tem nome válido, contém a chave da tarefa, não é o branch padrão e é
+ * a mesma das execuções anteriores, e o repositório local é aquele para o qual a versão atual da spec foi escrita (P7).
  */
 async function assertImplementable(
   tx: Tx,
@@ -155,14 +156,14 @@ async function assertImplementable(
   const key = issue.externalKey;
   // Os dois são obrigatórios para este destino (schema do corpo).
   const branchName = input.branchName!;
-  if (!branchHasIssueKey(branchName, key)) {
-    const message = GATE_MESSAGES.invalidBranch(branchName, key);
-    throw ApiError.validation(message, [{ field: "branchName", message }]);
+  if (!isValidBranchName(branchName) || !branchHasIssueKey(branchName, key)) {
+    throw invalidBranch(branchName, key);
   }
   if (issue.branchName && issue.branchName !== branchName) {
     throw ApiError.conflict(GATE_MESSAGES.otherBranch(key, issue.branchName));
   }
-  await findIssueRepository(tx, auth, issue, input.repositoryId!);
+  const repository = await findIssueRepository(tx, auth, issue, input.repositoryId!);
+  if (branchName === repository.defaultBranch) throw invalidBranch(branchName, key);
   const spec = await specsRepo.findSpecByIssue(tx, issue.id);
   if (spec && spec.current.repositoryId !== input.repositoryId) {
     // Repositório desvinculado e vinculado de novo ganha outro id: sem a linha antiga não há com o que comparar,
@@ -174,6 +175,11 @@ async function assertImplementable(
       );
     }
   }
+}
+
+function invalidBranch(branchName: string, key: string): ApiError {
+  const message = GATE_MESSAGES.invalidBranch(branchName, key);
+  return ApiError.validation(message, [{ field: "branchName", message }]);
 }
 
 /** Os gates só abrem com o plano executado: nada pendente nem por reverter (feature 013). */

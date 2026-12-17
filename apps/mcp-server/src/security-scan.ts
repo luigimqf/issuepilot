@@ -170,7 +170,12 @@ function introducedFinding(item: Vulnerability): GateFinding {
   const rating = item.level ? LEVEL_TEXT[item.level] : item.score && `CVSS ${item.score}`;
   return {
     severity: severityOf(item),
-    message: `${item.name} ${item.version}: ${item.ids.join(", ")} (${rating || "sem severidade"})`,
+    message: GATE_MESSAGES.introducedVulnerability(
+      item.name,
+      item.version,
+      item.ids.join(", "),
+      rating || "sem severidade",
+    ),
   };
 }
 
@@ -226,6 +231,16 @@ export function withScanFindings(
   });
   const missing = scan.findings.filter((item) => !findings.some((own) => sameFinding(own, item)));
   return missing.length === 0 ? kept : [...kept, ...missing].sort(bySeverity).slice(0, limit);
+}
+
+/** O resumo do agente, precedido do que impediu a verificação: o texto da spec não depende do modelo. */
+export function withScanProblems(
+  summary: string,
+  scan: Pick<SecurityScanResult, "problems">,
+  limit: number,
+): string {
+  const missing = scan.problems.filter((problem) => !summary.includes(problem));
+  return [...missing, summary].join(" ").slice(0, limit);
 }
 
 /** Roda o scanner; se ele não está instalado (`null`) ou falha, roda a verificação própria. */

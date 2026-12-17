@@ -23,6 +23,7 @@ import {
   type Tx,
 } from "@issue-pilot/db";
 import {
+  countedGateRuns,
   decideGateRound,
   decideTransition,
   invalidTransitionMessage,
@@ -154,7 +155,7 @@ export class GatesService {
               reason: decision.reason === "gate_error" ? "gate_error" : "limit_reached",
               limit,
               dev: dev?.name ?? "",
-              runs: runs.map(toGateRun),
+              runs: countedGateRuns(runs).map(toGateRun),
             }),
           });
         }
@@ -176,7 +177,7 @@ export class GatesService {
   private async assertRecordable(tx: Tx, issue: IssueRow, input: GateRunInput): Promise<void> {
     if (issue.state !== "quality_check") {
       throw ApiError.conflict(
-        invalidTransitionMessage(issue.state, "impl_review"),
+        GATE_MESSAGES.gatesClosed(issue.externalKey, issue.state),
         "INVALID_TRANSITION",
       );
     }

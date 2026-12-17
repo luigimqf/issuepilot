@@ -110,7 +110,8 @@ function diffPath(raw: string): string | null {
 
 /**
  * Lê a saída de `git log --patch --unified=0 --format=%x00%H`. Conta as linhas de cada trecho pelo cabeçalho `@@`:
- * um conteúdo que começa com "++ b/" não se confunde com o cabeçalho do arquivo.
+ * um conteúdo que começa com "++ b/" não se confunde com o cabeçalho do arquivo. Num commit de merge (`-c`), o
+ * trecho tem um `@` a mais por lado e uma coluna de sinal para cada um: só conta a linha que nenhum lado tinha.
  */
 function parseAddedLines(output: string): AddedLine[] {
   const added: AddedLine[] = [];
@@ -119,8 +120,20 @@ function parseAddedLines(output: string): AddedLine[] {
   let line = 0;
   let removedLeft = 0;
   let addedLeft = 0;
+  /** Linhas do resultado que faltam no trecho de um merge, e quantos lados ele tem. */
+  let mergedLeft = 0;
+  let sides = 0;
   for (const row of output.split("\n")) {
-    if (removedLeft > 0 && row.startsWith("-")) {
+    if (mergedLeft > 0) {
+      const signs = row.slice(0, sides);
+      // Linha que saiu, ou "\\ No newline at end of file": não está no resultado.
+      if (signs.includes("-") || signs.startsWith("\\")) continue;
+      if (file && signs === "+".repeat(sides)) {
+        added.push({ commit, file, line, text: row.slice(sides).replace(/\r$/, "") });
+      }
+      mergedLeft -= 1;
+      line += 1;
+    } else if (removedLeft > 0 && row.startsWith("-")) {
       removedLeft -= 1;
     } else if (addedLeft > 0 && row.startsWith("+")) {
       if (file) added.push({ commit, file, line, text: row.slice(1).replace(/\r$/, "") });
@@ -137,6 +150,12 @@ function parseAddedLines(output: string): AddedLine[] {
         removedLeft = Number(hunk[1] ?? 1);
         line = Number(hunk[2]);
         addedLeft = Number(hunk[3] ?? 1);
+      }
+      const merged = /^@@(@+) (?:-\d+(?:,\d+)? )+\+(\d+)(?:,(\d+))? @@\1/.exec(row);
+      if (merged) {
+        sides = merged[1]!.length + 1;
+        line = Number(merged[2]);
+        mergedLeft = Number(merged[3] ?? 1);
       }
     }
   }
@@ -205,7 +224,7 @@ export function createGitWorkspace(): GitWorkspace {
       const output = await git(
         root,
         [
-          ...["-c", "core.quotePath=false", "log", "--reverse", "--no-merges", "--patch"],
+          ...["-c", "core.quotePath=false", "log", "--reverse", "-c", "--patch"],
           ...["--unified=0", "--find-renames", "--no-color", "--no-ext-diff", "--no-textconv"],
           ...["--src-prefix=a/", "--dst-prefix=b/", "--no-show-signature", "--format=%x00%H"],
           ...[`${base}..HEAD`, "--"],

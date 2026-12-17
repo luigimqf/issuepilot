@@ -1,5 +1,10 @@
 // Feature 013 (RF-022; ADR-0017): registro dos quality gates e a decisão do servidor com os quatro resultados.
-import { gateRunRecordedSchema, GATE_AGENTS, issueStatusSchema } from "@issue-pilot/contracts";
+import {
+  GATE_AGENTS,
+  GATE_MESSAGES,
+  gateRunRecordedSchema,
+  issueStatusSchema,
+} from "@issue-pilot/contracts";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   COMMIT,
@@ -85,7 +90,10 @@ describe("registro de um gate", () => {
     const early = await implementing(t, f);
     const before = await record(t, f, early.externalKey, "test_runner");
     expect(before.status).toBe(409);
-    expect(before.body.code).toBe("INVALID_TRANSITION");
+    expect(before.body).toMatchObject({
+      code: "INVALID_TRANSITION",
+      message: GATE_MESSAGES.gatesClosed(early.externalKey, "implementing"),
+    });
 
     const issue = await inGates(t, f);
     const key = issue.externalKey;
@@ -111,6 +119,7 @@ describe("registro de um gate", () => {
     const cases = [
       ["test_runner", { commitSha: "xyz" }],
       ["test_runner", { summary: "" }],
+      ["test_runner", { finishedAt: "2026-12-16T11:59:59.000Z" }],
       ["code_reviewer", { findings: critical }],
       ["security_auditor", { findings: critical }],
       ["acceptance_verifier", { findings: coverage().slice(1) }],
@@ -248,6 +257,25 @@ describe("decisão com os quatro gates", () => {
     expect(third.issue.state).toBe("quality_check");
     const last = await ok(record(t, f, key, "acceptance_verifier", common), 201);
     expect(last.issue).toMatchObject({ state: "impl_review", gateIteration: 1 });
+  });
+
+  it("o comentário da escalada não cita o resultado de um commit que deixou de contar", async () => {
+    const f = await healthyTenant(t);
+    await setLimit(f, 1);
+    const issue = await inGates(t, f);
+    const key = issue.externalKey;
+    await ok(record(t, f, key, "test_runner", failed("Falha já corrigida.")), 201);
+    const after = await recordAll(
+      t,
+      f,
+      key,
+      { code_reviewer: failed("Fere o CLAUDE.md.") },
+      { commitSha: OTHER_COMMIT },
+    );
+    expect(after.state).toBe("escalated");
+    const { body } = t.workflowQueue.commentJobs[0]!;
+    expect(body).toContain("Iteração 1, code-reviewer: falhou. Fere o CLAUDE.md.");
+    expect(body).not.toContain("Falha já corrigida.");
   });
 
   it("dois gates ao mesmo tempo no fim: uma decisão só", async () => {

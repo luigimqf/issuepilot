@@ -76,6 +76,29 @@ describe("o que a branch mudou (P10)", () => {
     await expect(workspace.addedLines(repo.root, "naoexiste")).rejects.toThrow();
   });
 
+  it("commit de merge: só o que a resolução do conflito criou, não o que veio dos dois lados", async () => {
+    const repo = repository();
+    repo.write("a.txt", "um\ndois\ntrês\n");
+    const base = repo.commit("antes");
+    repo.git("switch", "--quiet", "-c", "feat/PAG-42");
+    repo.write("a.txt", "um\nda branch\ntrês\n");
+    const own = repo.commit("feat: branch");
+    repo.git("switch", "--quiet", "main");
+    repo.write("a.txt", "um\ndo main\ntrês\n");
+    repo.write("b.txt", "só do main\n");
+    repo.commit("feat: main");
+    repo.git("switch", "--quiet", "feat/PAG-42");
+    expect(() => repo.git("merge", "--quiet", "main")).toThrow();
+    repo.write("a.txt", "um\nda branch\ndo main\n++ criada no merge\ntrês\n");
+    const merge = repo.commit("merge");
+    const added = await workspace.addedLines(repo.root, "main");
+    expect(added).toEqual([
+      { commit: own, file: "a.txt", line: 2, text: "da branch" },
+      { commit: merge, file: "a.txt", line: 4, text: "++ criada no merge" },
+    ]);
+    expect(base).toBeTruthy();
+  });
+
   it("arquivos mudados, arquivos do HEAD e conteúdo num commit", async () => {
     const repo = repository();
     repo.write("velho.lock", "x\n");

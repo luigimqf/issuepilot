@@ -8,16 +8,12 @@ import path from "node:path";
 import type { IssueStatus } from "@issue-pilot/contracts";
 import { ApiClient } from "./api-client.js";
 import { loadConfig } from "./config.js";
-import { createGitWorkspace } from "./git-workspace.js";
-import { readRepositoryRoot } from "./git.js";
-import { decideHook } from "./hook/decide.js";
+import { decideHook, HOOK_DEADLINES_MS } from "./hook/decide.js";
 import { specDirOf } from "./spec-files.js";
 import { createTokenStore } from "./token-store/index.js";
 
 /** O mesmo padrão do `.mcp.json` do plugin (o hook não recebe o `env` de lá). */
 const DEFAULT_API_URL = "http://localhost:3000/api";
-/** Abaixo do prazo do hook (15 s em hooks.json), para o texto do bloqueio chegar ao dev. */
-const API_TIMEOUT_MS = 8_000;
 
 async function readStdin(): Promise<unknown> {
   const chunks: Buffer[] = [];
@@ -29,42 +25,66 @@ async function readStdin(): Promise<unknown> {
   }
 }
 
-const localBranches = (dir: string) =>
-  new Promise<string[]>((resolve) => {
+/** Saída do Git; nula se ele recusou ou passou do prazo. */
+const readGit = (dir: string, args: string[]) =>
+  new Promise<string | null>((resolve) => {
     execFile(
       "git",
-      ["for-each-ref", "--format=%(refname:short)", "refs/heads"],
-      { cwd: dir, timeout: 5_000, windowsHide: true },
-      (error, stdout) => resolve(error ? [] : stdout.split(/\r?\n/).filter(Boolean)),
+      args,
+      { cwd: dir, timeout: HOOK_DEADLINES_MS.git, windowsHide: true },
+      (error, stdout) => resolve(error ? null : stdout),
     );
   });
 
-const git = createGitWorkspace();
+/** Uma leitura do cofre só, mesmo com várias tarefas a consultar. */
+let session: Promise<{ api: ApiClient; token: string }> | undefined;
+async function openSession() {
+  const config = loadConfig({
+    ...process.env,
+    MCP_API_URL: process.env.MCP_API_URL?.trim() || DEFAULT_API_URL,
+  });
+  const token = await createTokenStore(config).get();
+  if (!token) throw new Error("sem login");
+  return { api: new ApiClient(config.apiUrl, fetch, HOOK_DEADLINES_MS.status), token };
+}
+
+/** O cofre do sistema tem prazo próprio, maior que o do hook: aqui vale o da consulta inteira. */
+function withinDeadline<T>(work: Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("sem resposta")), HOOK_DEADLINES_MS.status);
+    work.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+}
+
+const firstLine = (output: string | null) => output?.trim() || null;
 
 const reason = await decideHook(await readStdin(), {
-  currentBranch: (dir) => git.currentBranch(dir),
-  localBranches,
-  async hasLocalSpec(dir, issueKey) {
-    const root = await readRepositoryRoot(dir);
+  currentBranch: async (dir) => firstLine(await readGit(dir, ["branch", "--show-current"])),
+  localBranches: async (dir) =>
+    // `refname:short` daria `heads/x` se houvesse uma tag com o mesmo nome.
+    ((await readGit(dir, ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"])) ?? "")
+      .split(/\r?\n/)
+      .filter(Boolean),
+  async hasLocalSpec(dir, issueKey, branch) {
+    const root = firstLine(await readGit(dir, ["rev-parse", "--show-toplevel"]));
     if (!root) return false;
-    return stat(path.join(root, specDirOf(issueKey))).then(
+    const inFolder = await stat(path.join(root, specDirOf(issueKey))).then(
       (info) => info.isDirectory(),
       () => false,
     );
+    // Com outra branch aberta, a spec está só no commit da branch da tarefa.
+    const inBranch = `refs/heads/${branch}:${specDirOf(issueKey).replace(/\/$/, "")}`;
+    return inFolder || (await readGit(root, ["cat-file", "-e", inBranch])) !== null;
   },
-  async status(issueKey) {
-    const config = loadConfig({
-      ...process.env,
-      MCP_API_URL: process.env.MCP_API_URL?.trim() || DEFAULT_API_URL,
-    });
-    const token = await createTokenStore(config).get();
-    if (!token) throw new Error("sem login");
-    const api = new ApiClient(config.apiUrl, fetch, API_TIMEOUT_MS);
-    return api.request<IssueStatus>("GET", `/issues/${issueKey}/status`, { token });
-  },
+  status: (issueKey) =>
+    withinDeadline(
+      (session ??= openSession()).then(({ api, token }) =>
+        api.request<IssueStatus>("GET", `/issues/${issueKey}/status`, { token }),
+      ),
+    ),
 });
 
-if (reason) {
-  process.stderr.write(`${reason}\n`);
-  process.exitCode = 2;
-}
+// Sai na hora: uma leitura do cofre ou do Git que passou do prazo seguraria o processo. O `exit` espera o texto ser
+// escrito, porque no Windows a escrita num pipe é assíncrona.
+if (reason) process.stderr.write(`${reason}\n`, () => process.exit(2));
+else process.exit(0);

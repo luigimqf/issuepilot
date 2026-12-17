@@ -3,7 +3,7 @@
 // "Textos da interface" da spec 013.
 import { z } from "zod";
 import type { IssueState } from "./integrations.js";
-import { ACCEPTANCE_CRITERION_CODE_PATTERN } from "./specs.js";
+import { ACCEPTANCE_CRITERION_CODE_PATTERN, type PlanTask } from "./specs.js";
 
 /** Os quatro gates bloqueantes, na ordem em que rodam. */
 export const GATE_AGENTS = [
@@ -51,17 +51,22 @@ export const gateFindingInputSchema = z.object({
 });
 
 /** Corpo de POST /issues/{issueKey}/gate-runs. */
-export const gateRunInputSchema = z.object({
-  specVersion: z.int().min(1),
-  iteration: z.int().min(1),
-  agent: gateAgentSchema,
-  result: gateResultSchema,
-  summary: z.string().min(1).max(GATE_LIMITS.summary),
-  findings: z.array(gateFindingInputSchema).max(GATE_LIMITS.findings),
-  commitSha: commitShaSchema,
-  startedAt: z.iso.datetime(),
-  finishedAt: z.iso.datetime(),
-});
+export const gateRunInputSchema = z
+  .object({
+    specVersion: z.int().min(1),
+    iteration: z.int().min(1),
+    agent: gateAgentSchema,
+    result: gateResultSchema,
+    summary: z.string().min(1).max(GATE_LIMITS.summary),
+    findings: z.array(gateFindingInputSchema).max(GATE_LIMITS.findings),
+    commitSha: commitShaSchema,
+    startedAt: z.iso.datetime(),
+    finishedAt: z.iso.datetime(),
+  })
+  .refine((run) => Date.parse(run.finishedAt) >= Date.parse(run.startedAt), {
+    path: ["finishedAt"],
+    message: "Não pode ser antes de startedAt.",
+  });
 export type GateRunInput = z.infer<typeof gateRunInputSchema>;
 
 export const gateFindingSchema = z.object({
@@ -125,6 +130,12 @@ export function currentGateIteration(state: IssueState, gateIteration: number): 
 export const branchHasIssueKey = (branch: string, issueKey: string): boolean =>
   new RegExp(`(^|[^A-Z0-9])${issueKey}(?![0-9])`, "i").test(branch);
 
+/** Nome aceito pelo Git para uma branch (as regras do `git check-ref-format --branch`). */
+export const isValidBranchName = (name: string): boolean =>
+  !/^$|^-|^@$|\.\.|@\{|[\s~^:?*[\\]|\.$/.test(name) &&
+  ![...name].some((char) => char < " " || char === "\u007f") &&
+  name.split("/").every((part) => part !== "" && !part.startsWith(".") && !part.endsWith(".lock"));
+
 /** Nome do gate nos textos e no plugin: `test_runner` → `test-runner`. */
 export const gateAgentName = (agent: GateAgent): string => agent.replaceAll("_", "-");
 
@@ -158,8 +169,8 @@ export const GATE_MESSAGES = {
   /** Nem o branch padrão remoto nem o local existem nesta cópia (texto de apoio). */
   baseMissing: (branch: string) =>
     `Não encontrei o branch padrão ${branch} neste repositório. Traga-o com o Git e rode /issue-pilot:dev de novo.`,
-  /** Os gates avaliam o commit da branch da tarefa, e outra está aberta (texto de apoio). */
-  wrongBranch: (branch: string) => `Abra a branch ${branch} antes dos quality gates.`,
+  wrongBranch: (branch: string) =>
+    `Abra a branch ${branch}, que é a da tarefa, e tente de novo.`,
   unknownCommit: (commit: string) => `O commit ${commit} não está na branch atual.`,
   invalidBranch: (branch: string, key: string) =>
     `O nome de branch ${branch} não serve: ele precisa ser válido no Git, conter ${key} e não ser o branch padrão.`,
@@ -179,6 +190,9 @@ export const GATE_MESSAGES = {
   gatePassed: (agent: GateAgent) => `${gateAgentName(agent)} passou.`,
   gateFailed: (agent: GateAgent, summary: string, iteration: number, limit: number) =>
     `${gateAgentName(agent)} falhou: ${inline(summary)}. Corrigindo (iteração ${iteration} de ${limit}).`,
+  /** 409 de um resultado com a tarefa fora de `quality_check`. */
+  gatesClosed: (key: string, state: IssueState) =>
+    `Os quality gates de ${key} não estão abertos: a tarefa está em ${state}.`,
   /** 409 de um resultado que não é da iteração aberta (texto de apoio). */
   staleIteration: (iteration: number) =>
     `O resultado não é da iteração atual dos quality gates (iteração ${iteration}).`,
@@ -204,6 +218,8 @@ export const GATE_MESSAGES = {
     `A verificação de segurança deste commit deu ${result}: registre o gate com esse resultado.`,
   /** O scanner instalado rodou e falhou, e vale a verificação própria (texto de apoio). */
   scannerFailed: (tool: string) => `O ${tool} não terminou a verificação.`,
+  introducedVulnerability: (name: string, version: string, id: string, severity: string) =>
+    `${name} ${version}: ${id} (${severity})`,
   preexistingVulnerability: (name: string, version: string, id: string) =>
     `Já existia no branch padrão: ${name} ${version} (${id}).`,
   checkpoint2Unavailable:
@@ -261,6 +277,19 @@ export function gateReportLines(runs: readonly GateRun[]): string[] {
   ]);
 }
 
+/** As tarefas do plano que valem no código: as concluídas e as reversões, cada uma com o commit. */
+export function executedTaskLines(tasks: readonly PlanTask[]): string[] {
+  return tasks.flatMap((task) => {
+    const line =
+      task.status === "done" && task.completedCommitSha
+        ? GATE_MESSAGES.taskDone(task.code, task.completedCommitSha.slice(0, 7))
+        : task.revertedCommitSha
+          ? GATE_MESSAGES.taskReverted(task.code, task.revertedCommitSha.slice(0, 7))
+          : null;
+    return line ? [`${line} ${oneLine(task.description)}`] : [];
+  });
+}
+
 /** Tamanho do resumo de cada gate no comentário do issue tracker. */
 const COMMENT_SUMMARY_MAX = 300;
 
@@ -269,7 +298,7 @@ export function escalationComment(input: {
   reason: "limit_reached" | "gate_error";
   limit: number;
   dev: string;
-  /** Execuções do ciclo atual, da mais antiga para a mais nova. */
+  /** Execuções do ciclo atual que contaram, da mais antiga para a mais nova. */
   runs: readonly GateRun[];
 }): string {
   const failing = input.runs.filter((run) => run.result !== "passed");

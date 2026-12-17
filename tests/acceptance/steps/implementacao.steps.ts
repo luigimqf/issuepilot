@@ -180,7 +180,11 @@ Then(
       world.data.issueId as string,
       "issue.transitioned",
     );
-    expect(transitions.map((event) => event.to_state).slice(-3)).toContain(state);
+    expect(transitions.map((event) => event.to_state).slice(-3)).toEqual([
+      "escalated",
+      state,
+      "quality_check",
+    ]);
     // O dev já reabriu os gates: a contagem recomeçou em 1, num ciclo novo.
     expect(await statusOf(world)).toMatchObject({ state: "quality_check", gateIteration: 1 });
     expect(await gateRunsOf(world)).toEqual([]);
@@ -210,7 +214,7 @@ Given("que todos os gates passaram", async ({ world }) => {
 });
 
 Then(
-  "o status mostra o relatório com testes, revisão, segurança e cada AC com sua evidência",
+  "o status mostra o relatório com testes, revisão, segurança, cada AC com sua evidência e as tarefas executadas",
   async ({ world }) => {
     const output = await run(world, "get_issue_status", { issueKey: KEY });
     for (const text of [
@@ -223,6 +227,11 @@ Then(
       "AC-3: tests/pix.test.ts:12",
     ]) {
       expect(output).toContain(text);
+    }
+    const tasks = await tasksOf(world);
+    for (const code of ["T-1", "T-2", "T-3"]) {
+      const commit = tasks.get(code)!.completedCommitSha!.slice(0, 7);
+      expect(output).toContain(`${code} concluída (${commit}).`);
     }
   },
 );
@@ -370,12 +379,11 @@ When("o security-auditor roda", async ({ world }) => {
   world.data.devOutput = `${world.data.devOutput as string}\n${scan.text}`;
   const result = scan.text.match(/^Resultado das ferramentas: (passed|failed|error)$/m)?.[1];
   expect(result, scan.text).toBeDefined();
-  const problem = scan.text.split("\n").find((line) => line.startsWith("Não foi possível"));
-  // Sem os achados: o agente esqueceu de repassá-los, e a ferramenta os acrescenta.
+  // Sem os achados nem o texto do problema: o agente os esqueceu, e a ferramenta os acrescenta.
   await runGates(world, {
     "security-auditor": {
       result: result as "passed" | "failed" | "error",
-      summary: problem ?? "Verificação concluída.",
+      summary: result === "error" ? "A verificação não terminou." : "Verificação concluída.",
     },
   });
 });
@@ -395,7 +403,9 @@ Then(
     expect(runs.map((item) => item.result)).toEqual([result]);
     expect(await issueState(world)).toBe(state);
     if (result === "error") {
-      expect(world.data.cliOutput).toContain("O gate security-auditor não pôde rodar:");
+      expect(world.data.cliOutput).toContain(
+        "O gate security-auditor não pôde rodar: Não foi possível consultar o osv.dev para verificar as dependências. ",
+      );
     }
   },
 );
