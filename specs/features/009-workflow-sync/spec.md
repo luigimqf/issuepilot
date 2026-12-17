@@ -40,15 +40,15 @@ Funcionalidade: Máquina de estados e sincronização
   Esquema do Cenário: Transições inválidas
     Dado a tarefa em "<de>"
     Quando alguém tenta levá-la para "<para>"
-    Então recebo 409 com code "INVALID_TRANSITION" e a mensagem "Não é possível passar de <de> para <para>."
+    Então recebo 409 com code "INVALID_TRANSITION" e a mensagem "<mensagem>"
 
     Exemplos:
-      | de              | para           |
-      | ready           | implementing   |
-      | needs_info      | spec_review    |
-      | spec_review     | pr_draft       |
-      | done            | implementing   |
-      | quality_check   | done           |
+      | de            | para          | mensagem                                                                            |
+      | ready         | implementing  | A implementação só pode rodar nos estados spec_approved, implementing ou escalated. |
+      | needs_info    | spec_approved | Não é possível passar de needs_info para spec_approved.                             |
+      | spec_review   | pr_draft      | Não é possível passar de spec_review para pr_draft.                                 |
+      | done          | implementing  | A implementação só pode rodar nos estados spec_approved, implementing ou escalated. |
+      | quality_check | done          | Não é possível passar de quality_check para done.                                   |
 
   Cenário: Estado sem status mapeado
     Dado "quality_check" mapeado só com a label "ip:quality-check"
@@ -119,6 +119,7 @@ Funcionalidade: Máquina de estados e sincronização
 | Onde | Texto |
 |---|---|
 | Transição inválida | Não é possível passar de {de} para {para}. |
+| Transição inválida para `implementing` (desde a feature 013, P9) | A implementação só pode rodar nos estados spec_approved, implementing ou escalated. |
 | Sincronização pendente (`/issue-pilot:status`, feature 010) | O status no Jira ainda está sendo atualizado. |
 | Sincronização falhou (saúde) | Mapeamento de status desatualizado: o status "{status}" não existe mais no Jira. |
 | Saúde, título do item (`integrations.status_sync`) | Status do Jira em dia |
@@ -174,6 +175,7 @@ Funcionalidade: Máquina de estados e sincronização
   - Sincronização: quando o job `issue.sync` termina, o worker relê a tarefa e, se ela voltou a `pending` enquanto o job rodava, enfileira a sincronização de novo na hora. É o caso da transição gravada depois de o job marcar `synced`: o enfileiramento dela caía no job ainda ativo (mesmo id) e a tarefa esperava a varredura (15 a 25 minutos). O job que falha de vez não ganha esse reenfileiramento: a varredura continua cobrindo, com o intervalo dela.
   - `needs_info → ready` por PO ou Tech Lead (glossário: mudança de escopo decidida no console) não entra na 009: a máquina de estados só tem o ator `system` nessa transição, e a feature 012 acrescenta o ator quando implementar a decisão no console (nota na spec 012).
   - A resposta de `POST /issues/{issueKey}/transitions` traz o responsável (`assignee`, objeto `User` sem os papéis) quando a tarefa tem um; antes, o campo ficava de fora.
+- 2026-12-17 (Luigi, achado do roteiro manual da 013): a mudança de escopo recusada devolve a tarefa ao checkpoint (`needs_info → spec_review` e `needs_info → impl_review`, ator `scope_approver`; ver a spec 012). O exemplo `needs_info → spec_review` de "Transições inválidas" passou a ser uma transição válida, de outro ator, e foi trocado por `needs_info → spec_approved`, com o mesmo sentido.
 
 ## Perguntas em aberto
 

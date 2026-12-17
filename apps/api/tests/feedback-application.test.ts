@@ -143,7 +143,11 @@ describe("save_spec com feedbackId", () => {
     expect(without.body.code).toBe("INVALID_TRANSITION");
     const generic = await call(t.baseUrl, "POST", `/issues/${issue.externalKey}/transitions`, {
       token: f.dev,
-      body: { to: "implementing" },
+      body: {
+        to: "implementing",
+        repositoryId: f.repositoryId,
+        branchName: `feat/${issue.externalKey}`,
+      },
     });
     expect(generic.status).toBe(403);
     expect((await issueOf(f, issue.id)).state).toBe("impl_review");

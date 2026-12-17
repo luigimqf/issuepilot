@@ -1,6 +1,7 @@
 // Steps de RF-014 (máquina de estados, sincronização com o Jira e webhooks), feature 009.
 // As tarefas são gravadas direto no banco (a importação é da 010). O fake do Jira do worker é outro
 // processo: o que foi aplicado é lido do evento `issue.external_synced`.
+import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
 import { FAKE_JIRA_STATUSES } from "@issue-pilot/integrations";
 import type { IssueEventRow, TenantFixture } from "../../support/world.js";
@@ -113,7 +114,13 @@ async function transition(world: World, to: string, agent?: string) {
   }
   return world.call("POST", `/issues/${key}/transitions`, {
     token: agent ? await cliToken(world) : dev.token,
-    body: { to },
+    // A ida a `implementing` leva o repositório e a branch (feature 013); o estado é conferido antes deles.
+    body: {
+      to,
+      ...(to === "implementing"
+        ? { repositoryId: randomUUID(), branchName: `feat/${key}-teste` }
+        : {}),
+    },
     headers: agent ? { "x-issue-pilot-agent": agent } : undefined,
   });
 }

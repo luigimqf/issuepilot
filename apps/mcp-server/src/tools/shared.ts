@@ -3,8 +3,11 @@ import { agentNameSchema } from "@issue-pilot/contracts";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { ApiClient } from "../api-client.js";
 import type { IssueContextCache } from "../context-cache.js";
+import type { GitWorkspace } from "../git-workspace.js";
 import type { LocalEnvironment } from "../local-checks.js";
 import { errorText, type ToolKind } from "../messages.js";
+import type { OsvClient } from "../security/osv.js";
+import type { CommandRunner } from "../security-scan.js";
 import type { Session } from "../session.js";
 import type { SpecFileStore } from "../spec-files.js";
 
@@ -22,6 +25,12 @@ export interface ToolDeps {
   local: LocalEnvironment;
   /** Arquivos da spec no repositório local (`.issue-pilot/specs/`) e o último commit de um arquivo. */
   specFiles: SpecFileStore;
+  /** Branch da tarefa, commit avaliado e mudanças sem commit (feature 013). */
+  git: GitWorkspace;
+  /** Executa os scanners de segurança (os testes passam um executor simulado). */
+  runCommand: CommandRunner;
+  /** Base pública de vulnerabilidades (osv.dev). */
+  osv: OsvClient;
   /** Contexto da tarefa lido há pouco (`get_issue_context`), para o comando e o `spec-writer` lerem uma vez. */
   contexts: IssueContextCache;
 }

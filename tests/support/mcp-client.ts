@@ -1,7 +1,7 @@
 // Sessão de CLI dos testes: inicia o MCP server compilado (apps/mcp-server/dist/main.js) por stdio, como o
 // plugin faz, apontando para a API do e2e. O cofre do token é um arquivo numa pasta temporária, e o
 // "repositório local" é um repositório Git temporário com o remote `origin` pedido.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -19,6 +19,12 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { apiUrl } from "../e2e/urls.js";
 
 const SERVER_ENTRY = resolve(import.meta.dirname, "../../apps/mcp-server/dist/main.js");
+const HOOK_ENTRY = resolve(import.meta.dirname, "../../apps/mcp-server/dist/hook.js");
+
+const GIT_IDENTITY = [
+  ...["-c", "user.name=Issue-Pilot Tests", "-c", "user.email=tests@example.com"],
+  ...["-c", "commit.gpgsign=false"],
+];
 
 export interface CliSessionOptions {
   /** Remote `origin` do repositório local; sem ele, a pasta não é um repositório Git. */
@@ -72,6 +78,7 @@ export class CliSession {
     private readonly client: Client,
     private readonly root: string,
     readonly projectDir: string,
+    private readonly env: Record<string, string>,
   ) {}
 
   static async start(options: CliSessionOptions = {}): Promise<CliSession> {
@@ -83,7 +90,7 @@ export class CliSession {
     if (options.remote) {
       const git = (...args: string[]) =>
         execFileSync("git", args, { cwd: projectDir, stdio: "ignore" });
-      git("init", "--quiet");
+      git("init", "--quiet", "--initial-branch=main");
       git("remote", "add", "origin", options.remote);
     }
     for (const [name, content] of Object.entries(options.files ?? {})) {
@@ -93,17 +100,7 @@ export class CliSession {
       const git = (...args: string[]) =>
         execFileSync("git", args, { cwd: projectDir, stdio: "ignore" });
       git("add", "--all");
-      git(
-        ...["-c", "user.name=Issue-Pilot Tests", "-c", "user.email=tests@example.com"],
-        ...[
-          "-c",
-          "commit.gpgsign=false",
-          "commit",
-          "--quiet",
-          "--message",
-          "chore: arquivos do teste",
-        ],
-      );
+      git(...GIT_IDENTITY, "commit", "--quiet", "--message", "chore: arquivos do teste");
     }
     if (options.token) {
       // Formato do cofre em arquivo do MCP server (apps/mcp-server/src/token-store/file.ts).
@@ -123,23 +120,24 @@ export class CliSession {
       for (const key of Object.keys(env)) if (key.toLowerCase() === "path") delete env[key];
       env.PATH = options.pathDirs.join(delimiter);
     }
+    const serverEnv = {
+      ...env,
+      MCP_API_URL: apiUrl,
+      ISSUE_PILOT_TOKEN_STORE: "file",
+      ISSUE_PILOT_CONFIG_DIR: configDir,
+      CLAUDE_PROJECT_DIR: projectDir,
+      ...options.env,
+    };
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [SERVER_ENTRY],
       cwd: projectDir,
-      env: {
-        ...env,
-        MCP_API_URL: apiUrl,
-        ISSUE_PILOT_TOKEN_STORE: "file",
-        ISSUE_PILOT_CONFIG_DIR: configDir,
-        CLAUDE_PROJECT_DIR: projectDir,
-        ...options.env,
-      },
+      env: serverEnv,
       stderr: "pipe",
     });
     const client = new Client({ name: "issue-pilot-tests", version: "0.0.0" });
     await client.connect(transport);
-    return new CliSession(client, root, projectDir);
+    return new CliSession(client, root, projectDir, serverEnv);
   }
 
   /** Token que o MCP server guardou no cofre em arquivo (depois do login). */
@@ -162,12 +160,37 @@ export class CliSession {
     writeFileSync(file, content);
   }
 
+  /** Roda o git no repositório local e devolve a saída. */
+  git(...args: string[]): string {
+    return execFileSync("git", args, { cwd: this.projectDir, encoding: "utf8" }).trim();
+  }
+
   /** Último commit do repositório local. */
   headCommit(): string {
-    return execFileSync("git", ["rev-parse", "HEAD"], {
+    return this.git("rev-parse", "HEAD");
+  }
+
+  /** Faz o commit de tudo o que mudou, como o `implementer`, e devolve o commit. */
+  commitAll(message: string): string {
+    this.git("add", "--all");
+    this.git(...GIT_IDENTITY, "commit", "--quiet", "--message", message);
+    return this.headCommit();
+  }
+
+  /** Roda o hook `PreToolUse` do plugin (feature 013) com a entrada que o Claude Code manda. */
+  hook(command: string, toolName = "Bash"): { code: number | null; stderr: string } {
+    const result = spawnSync(process.execPath, [HOOK_ENTRY], {
       cwd: this.projectDir,
+      env: this.env,
       encoding: "utf8",
-    }).trim();
+      input: JSON.stringify({
+        hook_event_name: "PreToolUse",
+        cwd: this.projectDir,
+        tool_name: toolName,
+        tool_input: { command },
+      }),
+    });
+    return { code: result.status, stderr: result.stderr };
   }
 
   serverInfo(): { name: string; version: string } | undefined {

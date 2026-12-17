@@ -75,8 +75,8 @@ describe("transições da spec", () => {
   );
 
   it("as outras transições inválidas continuam com o texto da 009", () => {
-    expect(invalidTransitionMessage("ready", "implementing")).toBe(
-      "Não é possível passar de ready para implementing.",
+    expect(invalidTransitionMessage("ready", "spec_approved")).toBe(
+      "Não é possível passar de ready para spec_approved.",
     );
   });
 

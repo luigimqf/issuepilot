@@ -13,6 +13,8 @@ export function toPlanTask(row: PlanTaskRow): PlanTask {
     invalidatedInVersion: row.invalidatedInVersion,
     completedAt: row.completedAt?.toISOString() ?? null,
     completedCommitSha: row.completedCommitSha,
+    revertedAt: row.revertedAt?.toISOString() ?? null,
+    revertedCommitSha: row.revertedCommitSha,
   };
 }
 

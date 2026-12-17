@@ -20,6 +20,21 @@ describe("primeiros passos: domínio = contrato (feature 016)", () => {
   });
 });
 
+describe("quality gates: domínio = contrato (feature 013)", () => {
+  it("gates, resultados e severidades, na mesma ordem, e o texto do estado errado", () => {
+    expect([...domain.GATE_AGENTS]).toEqual([...contracts.GATE_AGENTS]);
+    expect([...domain.GATE_RESULTS]).toEqual([...contracts.GATE_RESULTS]);
+    expect([...domain.GATE_FINDING_SEVERITIES]).toEqual([...contracts.GATE_FINDING_SEVERITIES]);
+    expect(domain.IMPLEMENTATION_WRONG_STATE_MESSAGE).toBe(contracts.GATE_MESSAGES.wrongState);
+  });
+
+  it("cada gate tem um agente do plugin com o mesmo nome", () => {
+    for (const gate of contracts.GATE_AGENTS) {
+      expect([...contracts.AGENT_NAMES]).toContain(contracts.gateAgentName(gate));
+    }
+  });
+});
+
 describe("catálogo do CLI: domínio = contrato (feature 007)", () => {
   it("agentes do plugin, motivos de revogação e alfabeto do código", () => {
     expect([...domain.AGENT_NAMES]).toEqual([...contracts.AGENT_NAMES]);
@@ -112,7 +127,7 @@ describe("textos das transições: domínio = contrato (feature 009)", () => {
   it("409 INVALID_TRANSITION e 403 de outro ator", () => {
     // A API responde com os textos do domínio; o MCP server compara com os de contracts.
     for (const [from, to] of [
-      ["ready", "implementing"],
+      ["ready", "spec_approved"],
       ["in_code_review", "done"],
     ] as const) {
       expect(domain.invalidTransitionMessage(from, to)).toBe(

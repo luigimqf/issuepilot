@@ -1,5 +1,6 @@
 import { Module } from "@nestjs/common";
 import { ConfigHealthModule } from "../config-health/config-health.module.js";
+import { PlanTasksService } from "./plan-tasks.service.js";
 import { SpecContextService } from "./spec-context.service.js";
 import { RuleConflictChecksController, SpecsController } from "./specs.controller.js";
 import { SpecsService } from "./specs.service.js";
@@ -12,7 +13,7 @@ import { SpecsService } from "./specs.service.js";
 @Module({
   imports: [ConfigHealthModule],
   controllers: [SpecsController, RuleConflictChecksController],
-  providers: [SpecsService, SpecContextService],
+  providers: [SpecsService, SpecContextService, PlanTasksService],
   exports: [SpecsService],
 })
 export class SpecsModule {}

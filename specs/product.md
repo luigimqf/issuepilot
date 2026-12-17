@@ -745,10 +745,15 @@ Cenário: PO resolve editando a tarefa
   Quando o PO ajusta os critérios no Jira
   Então a DoR passa, a tarefa volta a "ready" e o próximo "/issue-pilot:spec" gera uma nova versão sobre a spec existente
 
-Cenário: Aprovar ou recusar no console
+Cenário: Aprovar no console
   Dado uma mudança de escopo pendente
-  Quando o PO a aprova (ou recusa) em "Aprovações pendentes"
-  Então a tarefa volta a "ready" com a decisão registrada, e o próximo "/issue-pilot:spec" a aplica (ou mantém o escopo)
+  Quando o PO a aprova em "Aprovações pendentes"
+  Então a tarefa volta a "ready" com a decisão registrada, e o próximo "/issue-pilot:spec" a aplica
+
+Cenário: Recusar no console
+  Dado uma mudança de escopo pendente, vinda do checkpoint 1 ou do 2
+  Quando o PO a recusa em "Aprovações pendentes"
+  Então a tarefa volta ao checkpoint de onde veio ("spec_review" ou "impl_review") com a decisão registrada, e a spec e o código continuam como estavam
 
 Cenário: Tech Lead decide quando o tenant permite
   Dado o tenant com "scopeChangeApprover = po_or_tech_lead"
@@ -782,9 +787,9 @@ Cenário: Primeira implementação
   E marca cada tarefa como "done"
 
 Cenário: Implementar só o delta
-  Dado a spec v3 com T-1 e T-2 "done", T-2 "invalidated" pela v3 e T-4 "pending"
+  Dado a spec v3 com T-1 "done", T-2 concluída e depois "invalidated" pela v3 e T-4 "pending"
   Quando rodo "/issue-pilot:dev --id PAG-42"
-  Então a IA refaz T-2, implementa T-4 e não toca em T-1
+  Então a IA reverte T-2, implementa T-4 e não toca em T-1
 ```
 
 ---
@@ -816,10 +821,11 @@ Cenário: Limite estourado
 
 **Regras de negócio**
 - Gates bloqueantes no MVP: `test-runner`, `code-reviewer` (achados críticos), `security-auditor`, `acceptance-verifier`.
-- O `acceptance-verifier` mapeia cada `AC-n` a uma evidência (teste ou trecho de código).
+- O `acceptance-verifier` mapeia cada `AC-n` a uma evidência: o nome do teste ou a localização no código (`arquivo:linha`), nunca o trecho.
 - Todo resultado de gate é gravado (`record_gate_result`) e vai para o relatório do CP2 e para a descrição do PR.
 - Limite padrão de 3 iterações, configurável por tenant entre 1 e 10.
-- `security-auditor`: gitleaks (segredos), osv-scanner (dependências) e revisão SAST pelo agente (Semgrep se instalado).
+- `security-auditor`: segredos nos commits da branch, vulnerabilidades nas dependências que ela muda (base pública do osv.dev) e revisão SAST pelo agente. O dev não precisa instalar nada: gitleaks, osv-scanner e Semgrep são usados se existirem. Arquivo de dependências que o plugin não sabe ler não reprova e aparece no relatório como não verificado. Reprova com segredo nos commits da branch, vulnerabilidade alta ou crítica que a branch introduziu ou achado SAST crítico; o que já existia no branch padrão vai só para o relatório.
+- Gate que não pôde rodar (`error`) leva a tarefa direto a `escalated`.
 - Hook do plugin bloqueia `git push` da branch da tarefa e a abertura de PR enquanto os gates bloqueantes da iteração atual não passaram; commits locais são livres.
 - O backend confia nos resultados enviados pelo plugin (ADR-0002), mas só abre o PR se o head da branch for o commit avaliado pelos gates.
 

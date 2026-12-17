@@ -1,0 +1,43 @@
+{
+  "_readme": [
+    "This file locks the dependencies of your project to a known state",
+    "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
+    "This file is @generated automatically"
+  ],
+  "content-hash": "bbb9ffc97dcec54f38fdc5b4bf9a287d",
+  "packages": [
+    {
+      "name": "composer/ca-bundle",
+      "version": "1.4.0",
+      "source": {
+        "type": "git",
+        "url": "https://github.com/composer/ca-bundle.git",
+        "reference": "b66d11b7479109ab547f9405b97205640b17d385"
+      },
+      "type": "library"
+    },
+    {
+      "name": "composer/class-map-generator",
+      "version": "1.1.0",
+      "source": {
+        "type": "git",
+        "url": "https://github.com/composer/class-map-generator.git",
+        "reference": "953cc4ea32e0c31f2185549c7d216d7921f03da9"
+      },
+      "type": "library"
+    }
+  ],
+  "packages-dev": [
+    {
+      "name": "phpstan/phpstan",
+      "version": "1.10.57",
+      "source": {
+        "type": "git",
+        "url": "https://github.com/phpstan/phpstan.git",
+        "reference": "1627b1d03446904aaa77593f370c5201d2ecc34e"
+      },
+      "type": "library"
+    }
+  ],
+  "minimum-stability": "stable"
+}

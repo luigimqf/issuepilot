@@ -64,6 +64,10 @@ describe("configuração", () => {
 
   it("sem MCP_API_URL, com URL inválida ou cofre desconhecido: erro de configuração", () => {
     expect(() => loadConfig({})).toThrow(ConfigError);
+    // O osv.dev simulado é só dos testes.
+    const osv = { MCP_API_URL: "https://app.exemplo.test/api", OSV_API_URL: "http://127.0.0.1:1" };
+    expect(() => loadConfig({ ...osv, NODE_ENV: "production" })).toThrow(ConfigError);
+    expect(loadConfig({ ...osv, NODE_ENV: "test" }).osvUrl).toBe("http://127.0.0.1:1");
     expect(() => loadConfig({ MCP_API_URL: "app.exemplo.test" })).toThrow(ConfigError);
     expect(() => loadConfig({ ...base, ISSUE_PILOT_TOKEN_STORE: "nuvem" })).toThrow(ConfigError);
   });

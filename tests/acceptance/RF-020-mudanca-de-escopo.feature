@@ -6,6 +6,7 @@
 # Ajustes de forma, sem mudar o sentido: o Contexto traz o projeto, o template e o login; "uma mudança de
 # escopo pendente" é a do cenário "Mudança de escopo volta ao PO", que parte da v1: a versão que aplica o
 # feedback aprovado é a v2 (a spec 012 escreve "v3", contando uma versão a mais no histórico).
+# A recusa no checkpoint 2 parte da preparação de RF-021 (v1 implementada e gates aprovados), com o mesmo AC-2.
 
 Funcionalidade: Feedback que muda escopo volta ao PO
   Como PO
@@ -34,7 +35,13 @@ Funcionalidade: Feedback que muda escopo volta ao PO
   Cenário: PO recusa a mudança de escopo
     Dado uma mudança de escopo pendente em "PAG-42"
     Quando o PO a recusa com a nota "o e-mail é exigência legal"
-    Então "PAG-42" volta a "ready", o feedback não é aplicado e a nota aparece no /issue-pilot:status
+    Então "PAG-42" volta a "spec_review", o feedback não é aplicado e a nota aparece no /issue-pilot:status
+
+  Cenário: PO recusa a mudança de escopo do checkpoint 2
+    Dado "PAG-42" em "impl_review" com todos os gates aprovados
+    E uma mudança de escopo pendente em "PAG-42"
+    Quando o PO a recusa com a nota "o e-mail é exigência legal"
+    Então "PAG-42" volta a "impl_review", o feedback não é aplicado e a nota aparece no /issue-pilot:status
 
   Cenário: PO resolve editando a tarefa
     Dado uma mudança de escopo pendente em "PAG-42"

@@ -4,6 +4,8 @@
 import {
   CONFIG_HEALTH_MESSAGES,
   FEEDBACK_MESSAGES,
+  executedTaskLines,
+  gateReportLines,
   ISSUE_INTAKE_MESSAGES,
   ISSUE_STATES,
   ISSUE_TYPES,
@@ -15,6 +17,7 @@ import {
   type IssueList,
   type IssueListSyncStatus,
   type IssueStatus,
+  type Spec,
 } from "@issue-pilot/contracts";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -158,6 +161,18 @@ export function registerIssueTools(server: McpServer, deps: ToolDeps): void {
           ]),
           ...(status.notices ?? []),
         ];
+        // O relatório dos gates do ciclo atual (feature 013): texto escrito pelos agentes sobre o código do dev.
+        const runs = status.lastGateRuns ?? [];
+        if (runs.length > 0) {
+          lines.push(
+            dataBlock("quality-gates", "Relatório dos quality gates", gateReportLines(runs)),
+          );
+          const spec = await deps.api.request<Spec>("GET", `/issues/${key}/spec`, { token });
+          const executed = executedTaskLines(spec.planTasks);
+          if (executed.length > 0) {
+            lines.push(dataBlock("tarefas-executadas", "Tarefas executadas", executed));
+          }
+        }
         if ((status.blockingHealthChecks ?? []).length > 0) {
           lines.push(CONFIG_HEALTH_MESSAGES.blocking);
         }

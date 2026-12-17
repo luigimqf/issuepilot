@@ -295,8 +295,12 @@ export function feedbackStatusNotices(input: {
         ...(scope.note ? [FEEDBACK_MESSAGES.statusDecisionNote(decider, scope.note)] : []),
       ];
     }
-    // A recusa aparece enquanto a tarefa espera o próximo passo do dev.
-    if (scope.status === "rejected" && (state === "ready" || state === "needs_info")) {
+    // A recusa aparece enquanto a tarefa espera o próximo passo do dev: de volta ao checkpoint de onde veio o
+    // feedback (desde 2026-12-17), ou em `needs_info`/`ready` quando a DoR segurou a tarefa.
+    if (
+      scope.status === "rejected" &&
+      (state === CHECKPOINT_STATES[latest.checkpoint] || state === "ready" || state === "needs_info")
+    ) {
       return [FEEDBACK_MESSAGES.statusScopeRejected(decider, scope.note)];
     }
     return [];

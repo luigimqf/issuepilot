@@ -60,7 +60,10 @@ export const issues = pgTable(
     /** SHA-256 do título, da descrição, do tipo e da prioridade lidos do tracker; nulo antes da correção da 011. */
     externalContentSha256: text("external_content_sha256"),
     branchName: text("branch_name"),
+    /** Última iteração de gates aberta no ciclo; sobe em `implementing → quality_check`. */
     gateIteration: integer("gate_iteration").notNull().default(0),
+    /** Sobe a cada zeragem de `gate_iteration` (feature 013): separa as execuções de cada contagem. */
+    gateCycle: integer("gate_cycle").notNull().default(0),
     /** `synced` / `pending` / `failed`. */
     externalSyncStatus: text("external_sync_status").notNull().default("pending"),
     /** Código da última falha de sincronização; nulo em `synced` e `pending`. */

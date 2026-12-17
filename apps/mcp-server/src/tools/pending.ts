@@ -1,7 +1,8 @@
-// Ferramentas das próximas features (013 e 014): registradas com a verificação comum (login, tenant ativo,
+// Ferramentas da próxima feature (014): registradas com a verificação comum (login, tenant ativo,
 // permissão); a implementação de cada uma chega com a feature que a usa. `transition_issue` e
 // `add_issue_comment` saíram daqui na feature 009 (tools/workflow.ts), `list_issues` na 010
-// (tools/issues.ts) e `get_issue_context`, `check_rule_conflict` e `save_spec` na 011 (tools/specs.ts).
+// (tools/issues.ts) e `get_issue_context`, `check_rule_conflict` e `save_spec` na 011 (tools/specs.ts). O `record_gate_result`
+// saiu na 013 (tools/gates.ts).
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { MESSAGES, type ToolKind } from "../messages.js";
@@ -24,12 +25,6 @@ const PENDING_TOOLS: ReadonlyArray<{
     kind: "pipeline",
     feature: "014",
     description: "Abre o pull request draft da tarefa.",
-  },
-  {
-    name: "record_gate_result",
-    kind: "pipeline",
-    feature: "013",
-    description: "Registra o resultado de um quality gate.",
   },
 ];
 

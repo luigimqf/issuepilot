@@ -12,3 +12,4 @@ export * from "./knowledge.js";
 export * from "./issues.js";
 export * from "./specs.js";
 export * from "./feedback.js";
+export * from "./gates.js";

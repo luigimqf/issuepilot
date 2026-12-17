@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createSpecFileStore,
   PLAN_FILE,
@@ -20,6 +20,9 @@ import {
   SPEC_FILE,
   SpecPathOutsideRepositoryError,
 } from "../src/spec-files.js";
+
+// Git real: no Windows, com a máquina ocupada, passa dos 5 s padrão (armadilha do AGENTS.md).
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const dirs: string[] = [];
 

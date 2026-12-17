@@ -219,8 +219,12 @@ export type ScopeChangeDecision =
   | {
       ok: true;
       status: "approved" | "rejected";
-      /** A tarefa só volta a `ready` se ainda está em `needs_info` e a DoR passa (P8). */
-      toReady: boolean;
+      /**
+       * Para onde a tarefa vai: `ready` na aprovação (o próximo `/issue-pilot:spec` aplica o feedback) ou, na
+       * recusa, o checkpoint de onde veio o feedback (2026-12-17). Nulo se a tarefa já saiu de `needs_info` ou
+       * a DoR não passa (P8).
+       */
+      to: IssueState | null;
     }
   | { ok: false; error: "already_decided" };
 
@@ -229,12 +233,15 @@ export function decideScopeChange(input: {
   decision: "approved" | "rejected";
   issueState: IssueState;
   dorResult: DorResult | null;
+  /** O checkpoint de onde a tarefa saiu (`scope_changes.return_state`). */
+  returnState: IssueState;
 }): ScopeChangeDecision {
   if (input.status !== "pending") return { ok: false, error: "already_decided" };
+  const moves = input.issueState === "needs_info" && input.dorResult === "passed";
   return {
     ok: true,
     status: input.decision,
-    toReady: input.issueState === "needs_info" && input.dorResult === "passed",
+    to: moves ? (input.decision === "approved" ? "ready" : input.returnState) : null,
   };
 }
 

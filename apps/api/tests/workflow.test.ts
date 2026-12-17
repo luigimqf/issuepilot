@@ -41,9 +41,9 @@ const transition = (key: string, to: string, token: string, extra: Record<string
 describe("POST /issues/{issueKey}/transitions", () => {
   it("transição válida: estado, evento e job de sincronização", async () => {
     const acme = await newTenant();
-    // Aprovar o plano (`spec_review → spec_approved`) tem rota própria desde a feature 011.
-    const issue = await seedIssue(t.db, acme, "Pagamentos", "spec_approved");
-    const res = await transition(issue.externalKey, "implementing", acme.users.dev!.token, {
+    // Aprovar o plano tem rota própria (011), e a ida a `implementing` exige repositório e branch (013).
+    const issue = await seedIssue(t.db, acme, "Pagamentos", "spec_review");
+    const res = await transition(issue.externalKey, "spec_generating", acme.users.dev!.token, {
       reason: "Plano revisado.",
     });
     expect(res.status).toBe(200);
@@ -51,19 +51,19 @@ describe("POST /issues/{issueKey}/transitions", () => {
       id: issue.id,
       key: issue.externalKey,
       projectId: acme.projects.Pagamentos,
-      state: "implementing",
+      state: "spec_generating",
       externalSyncStatus: "pending",
       type: "feature",
     });
     const row = await findIssue(t.db, acme.id, issue.id);
-    expect(row).toMatchObject({ state: "implementing", externalSyncStatus: "pending" });
+    expect(row).toMatchObject({ state: "spec_generating", externalSyncStatus: "pending" });
     const events = (await eventsOf(t.db, acme.id, "issue.transitioned")).filter(
       (e) => e.issueId === issue.id,
     );
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
-      fromState: "spec_approved",
-      toState: "implementing",
+      fromState: "spec_review",
+      toState: "spec_generating",
       actorType: "user",
       actorId: acme.users.dev!.id,
       projectId: acme.projects.Pagamentos,
@@ -73,10 +73,8 @@ describe("POST /issues/{issueKey}/transitions", () => {
   });
 
   it.each([
-    ["ready", "implementing"],
-    ["needs_info", "spec_review"],
+    ["needs_info", "spec_approved"],
     ["spec_review", "pr_draft"],
-    ["done", "implementing"],
     ["quality_check", "done"],
   ] as const)("transição inválida %s → %s: 409 com a mensagem da spec", async (from, to) => {
     const acme = await newTenant();
@@ -310,17 +308,17 @@ describe("segunda revisão independente (feature 009)", () => {
   it("transição de tarefa com responsável: a resposta traz o assignee (User sem os papéis)", async () => {
     const acme = await newTenant();
     const dev = acme.users.dev!;
-    const issue = await seedIssue(t.db, acme, "Pagamentos", "spec_approved", {
+    const issue = await seedIssue(t.db, acme, "Pagamentos", "spec_review", {
       assigneeUserId: dev.id,
     });
-    const res = await transition(issue.externalKey, "implementing", dev.token);
+    const res = await transition(issue.externalKey, "spec_generating", dev.token);
     expect(res.status).toBe(200);
     const body = issueSchema.parse(res.body);
     expect(body.assignee).toMatchObject({ id: dev.id, status: "active" });
     expect(body.assignee).not.toHaveProperty("roleAssignments");
 
-    const free = await seedIssue(t.db, acme, "Pagamentos", "spec_approved");
-    const res2 = await transition(free.externalKey, "implementing", dev.token);
+    const free = await seedIssue(t.db, acme, "Pagamentos", "spec_review");
+    const res2 = await transition(free.externalKey, "spec_generating", dev.token);
     expect(issueSchema.parse(res2.body).assignee).toBeNull();
   });
 

@@ -1,7 +1,7 @@
 # Feature 012 — Feedback, validação de conflito, override e mudança de escopo
 
 - **Requisitos do PRD:** RF-018, RF-019, RF-020
-- **Status:** concluída (roteiro manual feito em 2026-12-14)
+- **Status:** concluída (roteiro manual feito em 2026-12-14); revista em 2026-12-17: a mudança de escopo recusada volta ao checkpoint (ver "Decisões registradas")
 - **Aprovada por / em:** Luigi, 2026-12-14
 
 ## Objetivo
@@ -104,7 +104,13 @@ Funcionalidade: Feedback com validação de conflito
 
   Cenário: PO recusa a mudança de escopo
     Quando o PO a recusa com a nota "o e-mail é exigência legal"
-    Então "PAG-42" volta a "ready", o feedback não é aplicado e a nota aparece no /issue-pilot:status
+    Então "PAG-42" volta a "spec_review", o feedback não é aplicado e a nota aparece no /issue-pilot:status
+
+  Cenário: PO recusa a mudança de escopo do checkpoint 2
+    Dado "PAG-42" em "impl_review" com todos os gates aprovados
+    E uma mudança de escopo pendente em "PAG-42"
+    Quando o PO a recusa com a nota "o e-mail é exigência legal"
+    Então "PAG-42" volta a "impl_review", o feedback não é aplicado e a nota aparece no /issue-pilot:status
 
   Cenário: PO resolve editando a tarefa
     Quando o PO remove o AC-2 direto no Jira e a DoR passa
@@ -202,7 +208,7 @@ Funcionalidade: Feedback com validação de conflito
 
 ## Decisões registradas
 
-- D6/Q2: mudança de escopo cria um `ScopeChange` e leva a tarefa a `needs_info`. Decide o PO; o Tech Lead também, se o tenant configurar `po_or_tech_lead`. Aprovada ou recusada no console (ou resolvida editando a tarefa no Jira), a tarefa volta a `ready` e o próximo `/issue-pilot:spec` gera nova versão sobre a existente.
+- D6/Q2: mudança de escopo cria um `ScopeChange` e leva a tarefa a `needs_info`. Decide o PO; o Tech Lead também, se o tenant configurar `po_or_tech_lead`. Aprovada no console (ou resolvida editando a tarefa no Jira), a tarefa volta a `ready` e o próximo `/issue-pilot:spec` gera nova versão sobre a existente. Recusada, volta ao checkpoint de onde veio o feedback (revisto em 2026-12-17; ver abaixo).
 - Q4: `/issue-pilot:feedback --id <id> --request-override "<justificativa>"` pede override do último feedback recusado; decisão na tela **Aprovações pendentes** (overrides + mudanças de escopo).
 - Q5: `--justify "<motivo>"` para regra warning; a justificativa vai ao comentário no Jira e à auditoria.
 - Q6: validação de conflito no servidor com a Claude API (ADR-0007).
@@ -230,7 +236,7 @@ Funcionalidade: Feedback com validação de conflito
   - **Feedback que perde a vez:** um feedback liberado deixa de estar pendente de aplicação quando a tarefa sai do checkpoint dele ou quando uma versão da spec é salva depois dele sem aplicá-lo.
   - **Autor e pedido:** o feedback é sempre do dev (ator `user`), mesmo com o header de agente. Só o autor pede override do próprio feedback (para os outros, 404), e quem pediu não aprova nem nega.
   - **Comentários:** entram na fila dentro da transação que grava (feedback, pedido ou decisão); se a fila recusa, 503 e nada é gravado. A decisão da mudança de escopo não comenta no Jira.
-  - **Avisos do status:** saem do feedback mais recente da tarefa. A nota de um override negado aparece enquanto a tarefa está no checkpoint; a de uma mudança recusada, enquanto ela está em `ready` ou `needs_info`.
+  - **Avisos do status:** saem do feedback mais recente da tarefa. A nota de um override negado aparece enquanto a tarefa está no checkpoint; a de uma mudança recusada, enquanto ela está no checkpoint de onde veio o feedback, em `ready` ou em `needs_info` (o checkpoint entrou em 2026-12-17).
   - **CLI:** o `submit_feedback` aceito devolve uma instrução ao agente com o `feedbackId`; o texto para o dev ("Feedback aceito. Spec v{n} gerada…" ou "Override aprovado por {nome}…") sai do `save_spec`.
   - **Console:** o item do menu aparece para quem tem `overrides.approve` ou `scope_changes.approve` em algum projeto, com o selo da contagem; cada aba só existe para quem tem a permissão dela. No sucesso o diálogo fecha e o aviso sai pelo toast; o erro aparece dentro do diálogo.
   - **Banco:** a FK `spec_versions_feedback_fk` foi criada normal (não havia linha antiga a poupar); o enum `checkpoint` nasce na `0019_feedback`.
@@ -243,6 +249,8 @@ Funcionalidade: Feedback com validação de conflito
     - o `spec-writer`, o `rule-guardian` e o comando `feedback.md` são arquivos de instrução: os testes conferem a estrutura deles e as ferramentas, não o texto que o modelo escreve. O comportamento real fica para o roteiro manual.
 
 - Revisão independente (2026-12-15) — ressalvas corrigidas. Os quatro textos da revisão foram aprovados pelo Luigi em 2026-12-15.
+
+- 2026-12-17 (Luigi) — achado do roteiro manual da 013: recusada a mudança de escopo de um feedback do checkpoint 2, a tarefa voltava a `ready`, e dali o único caminho era gerar uma versão sem mudança, aprovar o plano de novo e rodar os gates outra vez sobre o mesmo código. O `spec-writer` não tinha o que escrever e parava sem salvar, e a tarefa ficava presa em `spec_generating`. Decisão: **a recusa devolve a tarefa ao checkpoint de onde veio o feedback** (`scope_changes.return_state`: `spec_review` ou `impl_review`), com a spec e o código como estavam. Entram as transições `needs_info → spec_review` e `needs_info → impl_review`, do ator `scope_approver`. A aprovação continua indo para `ready`, e a condição da DoR (P8) vale para as duas: com a DoR falhando, a tarefa fica em `needs_info`. Os textos não mudam. A explicação do console ("A tarefa volta para a fila do dev, e o feedback não é aplicado.") continua certa. O exemplo `needs_info → spec_review` de "Transições inválidas" (spec 009) virou `needs_info → spec_approved`. Correção feita na branch da 013 (tarefas T66 a T72 de `013-implementacao-gates/tasks.md`).
   - **Cenário "PO aprova a mudança de escopo":** a versão que aplica o feedback é a v2 (a mudança parte da v1; o texto dizia "v3").
   - **Override de feedback que perdeu a vez:** pedir ou aprovar override de um feedback com uma versão da spec salva depois dele responde 409 (antes o override era aprovado e comentado no Jira, e o `--apply` não achava nada a aplicar). Negar continua possível.
   - **Avisos do status:** o feedback aceito que ainda não virou versão (agente interrompido) ganha aviso com o `--apply`; a nota de quem aprovou um override ou uma mudança de escopo aparece numa linha depois do aviso, enquanto o feedback espera a aplicação (o diálogo já dizia "A nota aparece para o dev no /issue-pilot:status.").

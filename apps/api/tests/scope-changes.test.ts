@@ -132,20 +132,49 @@ describe("POST /scope-changes/{scopeChangeId}/decision", () => {
     });
   });
 
-  it("o PO recusa com nota: a tarefa volta a ready e o feedback não é aplicado", async () => {
+  it.each([
+    ["plan", "spec_review"],
+    ["implementation", "impl_review"],
+  ] as const)(
+    "o PO recusa com nota (checkpoint %s): a tarefa volta a %s, com a spec como estava, e o feedback não é aplicado",
+    async (checkpoint, returnState) => {
+      const f = await healthyTenant(t);
+      const { issue, feedback, change } = await pendingChange(f, checkpoint);
+      const po = f.tenant.users.po!;
+      const body = await ok(
+        decideScopeChange(t, change.id, po.token, "rejected", " o e-mail é exigência legal "),
+      );
+      expect(body).toMatchObject({ status: "rejected", note: "o e-mail é exigência legal" });
+      expect(await stateOf(f, issue.id)).toBe(returnState);
+      expect(t.workflowQueue.syncFor(issue.id)).toHaveLength(1);
+      expect(t.workflowQueue.commentJobs).toEqual([]);
+      const current = await feedbackOf(f, issue.externalKey, feedback.id);
+      expect(current).toMatchObject({ outcome: "scope_change", pendingApplication: false });
+      expect(current.scopeChange).toMatchObject({ status: "rejected" });
+      const [decided] = await issueEvents(t, f, "scope_change.decided", issue.id);
+      expect(decided!.payload).toMatchObject({ status: "rejected", hasNote: true });
+      expect(JSON.stringify(decided!.payload)).not.toContain("exigência");
+      const transitions = await issueEvents(t, f, "issue.transitioned", issue.id);
+      expect(transitions.at(-1)).toMatchObject({
+        fromState: "needs_info",
+        toState: returnState,
+        actorType: "user",
+        actorId: po.id,
+        payload: { trigger: "scope_decision", scopeChangeId: change.id, decision: "rejected" },
+      });
+      // A spec não ganhou versão: o dev segue do checkpoint com a mesma spec.
+      expect(await issueEvents(t, f, "spec.version_created", issue.id)).toHaveLength(1);
+    },
+  );
+
+  it("recusada com a DoR falhando: a decisão vale e a tarefa fica em needs_info (P8)", async () => {
     const f = await healthyTenant(t);
-    const { issue, feedback, change } = await pendingChange(f, "implementation");
-    const body = await ok(
-      decideScopeChange(t, change.id, token(f, "po"), "rejected", " o e-mail é exigência legal "),
-    );
-    expect(body).toMatchObject({ status: "rejected", note: "o e-mail é exigência legal" });
-    expect(await stateOf(f, issue.id)).toBe("ready");
-    const current = await feedbackOf(f, issue.externalKey, feedback.id);
-    expect(current).toMatchObject({ outcome: "scope_change", pendingApplication: false });
-    expect(current.scopeChange).toMatchObject({ status: "rejected" });
-    const [decided] = await issueEvents(t, f, "scope_change.decided", issue.id);
-    expect(decided!.payload).toMatchObject({ status: "rejected", hasNote: true });
-    expect(JSON.stringify(decided!.payload)).not.toContain("exigência");
+    const { issue, change } = await pendingChange(f, "implementation");
+    await setDor(t, f, issue.id, "missing_fields");
+    const body = await ok(decideScopeChange(t, change.id, token(f, "po"), "rejected"));
+    expect(body.status).toBe("rejected");
+    expect(await stateOf(f, issue.id)).toBe("needs_info");
+    expect(t.workflowQueue.syncFor(issue.id)).toEqual([]);
   });
 
   it("com a DoR falhando, a decisão vale e a tarefa fica em needs_info (P8)", async () => {

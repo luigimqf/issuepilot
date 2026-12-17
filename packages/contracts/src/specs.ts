@@ -57,6 +57,9 @@ export const planTaskSchema = z.object({
   invalidatedInVersion: z.int().nullable().optional(),
   completedAt: z.iso.datetime().nullable().optional(),
   completedCommitSha: z.string().nullable().optional(),
+  /** Reversão de uma tarefa invalidada que já tinha sido concluída (feature 013). */
+  revertedAt: z.iso.datetime().nullable().optional(),
+  revertedCommitSha: z.string().nullable().optional(),
 });
 export type PlanTask = z.infer<typeof planTaskSchema>;
 
@@ -167,7 +170,7 @@ export type RuleConflictCheck = z.infer<typeof ruleConflictCheckSchema>;
 
 // ── Checkpoint 1 (POST /issues/{issueKey}/approvals) ──
 
-/** Só o checkpoint do plano; `implementation` e `pull_request` chegam com as features 013 e 014. */
+/** Só o checkpoint do plano; `implementation` e `pull_request` chegam com a feature 014. */
 export const approvalInputSchema = z.object({
   checkpoint: z.literal("plan"),
   specVersion: z.int().min(1),
