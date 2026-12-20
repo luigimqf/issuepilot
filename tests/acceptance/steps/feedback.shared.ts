@@ -113,7 +113,12 @@ export const latestFeedback = async (world: World, key = KEY) =>
   (await feedbacksOf(world, key))[0]!;
 
 /** O `spec-writer` simulado: salva o delta de fixture com o `feedbackId`. */
-async function saveDelta(world: World, key: string, feedbackId: string, variant: SpecVariant) {
+export async function saveDelta(
+  world: World,
+  key: string,
+  feedbackId: string,
+  variant: SpecVariant,
+) {
   const { fixture, baseVersion } = await fixtureFor(world, key, variant);
   return callTool(world, "save_spec", { ...saveArgs(key, fixture, baseVersion), feedbackId });
 }

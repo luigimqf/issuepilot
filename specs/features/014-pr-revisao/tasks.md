@@ -1,31 +1,175 @@
 # Tarefas — Feature 014
 
-> Gerado pelo agente a partir de `plan.md` (prompt P4c).
-> Cada tarefa: pequena (≤ ~1 hora de trabalho do agente), verificável, com o teste vindo antes.
-> `[P]` marca tarefas que podem rodar em paralelo.
+> Gerado pelo agente a partir de `plan.md` (aprovado por Luigi em 2026-12-18). Tarefas aprovadas por Luigi em 2026-12-18.
+> Cada tarefa: pequena, verificável, com o teste vindo antes. `[P]` marca o que pode rodar em paralelo com as vizinhas.
+> Regra da execução: cada teste novo falha pelo motivo esperado antes da implementação; o Registro anota o que falhou antes e o que passa depois.
 
-## Fase A — Contratos e testes
+## Fase A — Contratos e testes de aceite que falham
 
-- [ ] T01 Atualizar `contracts/openapi.yaml` com [[PREENCHER]]
-- [ ] T02 Escrever a migração de banco para [[PREENCHER]]
-- [ ] T03 Escrever testes de aceite (falhando) para os cenários da spec
+- [x] T01 `contracts/openapi.yaml`: itens 1 a 11 do plano (approvals com os três checkpoints, `getPullRequestContext`, `openPullRequest` com 200/409/503, `PullRequest`, `PendingFeedback`, `Feedback.reviewUrl`, transições, `saveSpecVersion`, webhook do GitHub). — **verificação:** `pnpm contract:check`
+- [x] T02 [P] `contracts/modelo-de-dados.md`: `pull_requests`, enum, `issues.impl_approved_gate_cycle`, colunas da revisão em `feedbacks`, eventos novos e regras de integridade. — **verificação:** diff revisado
+- [x] T03 [P] `specs/glossario.md` (31 transições, `in_code_review → implementing`), `specs/product.md` (RF-024, cenário de P1) e `specs/adr/0018-pr-e-revisao-de-terceiro.md`. — **verificação:** diff revisado
+- [x] T04 Tabela "Textos da interface" da spec com os nove textos de apoio do plano (confirmados na aprovação do plano). — **verificação:** diff revisado
+- [x] T05 `packages/contracts`: `pull-requests.ts` (schemas e `PR_MESSAGES`), `approvalInputSchema`, `issueDetailSchema.pullRequest`, `pendingFeedbackSchema`/`feedbackSchema`; testes de paridade Zod × OpenAPI e `pull-requests-spec-texts.test.ts` escritos antes. — **verificação:** os testes novos de `packages/contracts` falham (schema ausente) e depois passam
+- [x] T06 Suporte do aceite:
+  - `FakeGithubSharedStore` em `INTEGRATIONS_FAKE_DIR` (PRs, revisões, recusa de abertura, head da branch lido do `origin` local);
+  - `CliSession` com `origin` `--bare` e chamadas a `get_pull_request_context` e `open_pull_request`;
+  - `World.sendGithubWebhook` (assinado), `World.githubReview`, `World.pullRequestOf`;
+  - `runPrCommand` (simula o `pr-writer` com título e resumo de fixture).
+  — **verificação:** `pnpm typecheck`; os cenários de RF-021 e RF-022 continuam passando
+- [x] T07 `tests/acceptance/RF-023-pr-draft.feature` (4 cenários) e steps. — **verificação:** falham com "Tool get_pull_request_context not found" ou equivalente
+- [x] T08 `tests/acceptance/RF-024-revisao-merge.feature` (CP3, revisor pede mudanças até o `save_spec`, gates sem o delta, fere regra, reaproveitar, fechado sem merge, merge, merge fora de `in_code_review`, aprovação do revisor, commits depois dos gates) e steps. — **verificação:** falham pelo motivo esperado, anotado no Registro por cenário
 
-## Fase B — Backend
+## Fase B — Domínio e banco
 
-- [ ] T04 [[PREENCHER]] — **verificação:** [[PREENCHER: qual teste passa]]
-- [ ] T05 [P] [[PREENCHER]] — **verificação:** [[PREENCHER]]
+- [x] T09 [P] Máquina de estados: 6 transições `→ done` do `webhook`; `pr_draft → in_code_review` em `hasDedicatedRoute`. Teste antes: tabela das 31 válidas e amostra das inválidas. — **verificação:** `state-machine.test.ts`
+- [x] T10 [P] `decideImplementationApproval` e `decidePullRequestApproval` (`specs/approval.ts`): estado, versão, feedback pendente (P7), PR aberto, head (P6). — **verificação:** `approval.test.ts`
+- [x] T11 [P] `pull-requests/decision.ts`: `decidePullRequestEvent` (merge, fechamento, reabertura, aprovação, mudanças pedidas × estado da tarefa e do PR). — **verificação:** `pull-request-decision.test.ts`
+- [x] T12 [P] Feedback do revisor no domínio: `decideReviewerFeedback` (P2, P3), `reviewFeedbackBody` (junção, corte em 10 000), `FeedbackCheckpoint` com `pull_request`, `isFeedbackPendingApplication` e `planSpecSave` em `implementing`, `canRequestOverride` recusando o revisor. — **verificação:** `feedback-decision.test.ts`
+- [x] T13 [P] contracts: `pullRequestBody` (template + ACs com evidência + `gateReportLines` + link), avisos do revisor e do PR em `feedbackStatusNotices`/novo `pullRequestStatusNotices`, `issueNextStep` de `escalated` com PR fechado; paridade com o domínio em `catalog-parity.test.ts`. — **verificação:** testes de `packages/contracts` e `catalog-parity.test.ts`
+- [x] T14 Migração `0022_pull_requests` (`pnpm db:generate`, parte manual no fim: RLS com `nullif`, policies, grants sem `DELETE`) e `down/0022_pull_requests.sql`; schema Drizzle. Teste de isolamento antes (`pull_requests` em `isolation.test.ts` e em `NO_DELETE_TABLES`). — **verificação:** `pnpm db:migrate`, `pnpm db:migrate:down` e de novo `pnpm db:migrate`; `isolation.test.ts`
+- [x] T15 `pullRequestsRepo` (achar por tarefa e por repositório + número, gravar/substituir, mudar estado, revisão pendente), `issuesRepo.approveImplementation`, `feedbacksRepo` com os campos da revisão. — **verificação:** `pull-requests-repo.test.ts`, `feedbacks-repo.test.ts`
 
-## Fase C — Frontend
+## Fase C — Integrações
 
-- [ ] T06 [[PREENCHER]] — **verificação:** [[PREENCHER]]
+- [x] T16 `GitProvider`: `findOpenPullRequest`, `getPullRequest`, `updatePullRequest`, `convertToDraft`, `getReview`; fake em memória primeiro, com o teste de contrato da interface. — **verificação:** `integration-providers.test.ts`
+- [x] T17 [P] Adapter do GitHub para os métodos novos (REST e GraphQL), contra respostas gravadas; erros do GitHub viram `IntegrationError` com código. — **verificação:** `github.test.ts`
+- [x] T18 [P] `GithubWebhookHandler.toDomainEvents`: `pull_request` (`closed` com e sem `merged`, `reopened`) e `pull_request_review` (`submitted`: `approved`, `changes_requested`); o resto devolve vazio; nenhum texto da revisão no evento. — **verificação:** `github.test.ts` (webhooks)
 
-## Fase D — Fechamento
+## Fase D — API
 
-- [ ] T07 Testes de aceite passando
-- [ ] T08 Lint, typecheck e CI verdes
-- [ ] T09 Atualizar `spec.md` se algo mudou; status → concluída
-- [ ] T10 Adicionar armadilhas novas ao `AGENTS.md`, se houver
+- [x] T19 Módulo `pull-requests`: `GET /issues/{issueKey}/pull-request/context` e `GET /issues/{issueKey}/pull-request`. — **verificação:** `pull-requests.test.ts` (leituras, 404, acesso por projeto)
+- [x] T20 `POST /approvals` com `implementation`: grava a aprovação e o evento, sem transição; P7; idempotente. — **verificação:** `approvals.test.ts`
+- [x] T21 `POST /issues/{issueKey}/pull-request`, PR novo: recusas baratas, head no GitHub, abertura draft, linha, evento, comentário pela `CommentOutbox`, `impl_review → pr_draft`, sincronização; 424 mantém `impl_review`. — **verificação:** `pull-requests.test.ts`
+- [x] T22 Reaproveitamento: PR aberto volta a draft com a descrição nova (200); PR fechado é substituído (201); nova tentativa depois de transação falha acha o PR pela branch. — **verificação:** `pull-requests.test.ts`
+- [x] T23 `POST /approvals` com `pull_request` (CP3): head (P6), `markReadyForReview`, estado do PR, transição, evento; `pr_draft → in_code_review` recusada na rota genérica. — **verificação:** `approvals.test.ts`, `transitions.test.ts`
+- [x] T24 [P] `GithubWebhooksService`: eventos de PR conhecido → entrega `received` + `enqueueWebhookEvents`; PR desconhecido → `ignored`; fila fora → `failed`. — **verificação:** `github-webhooks.test.ts`; parser e caminho real em `workflow-queue.test.ts`
+- [x] T25 [P] `IssueQueryService`: `IssueDetail.pullRequest`, endereço no próximo passo, avisos do revisor e do PR. — **verificação:** `issues.test.ts`
+- [x] T26 Delta do revisor: `save_spec` com `feedbackId` do revisor em `implementing` (sem transição); `implementing → quality_check` recusado com ele pendente; `pendingFeedback` do contexto com `source` e `reviewerLogin`. — **verificação:** `spec-versions.test.ts`, `transitions.test.ts`
+
+## Fase E — Worker
+
+- [x] T27 `pull-request-events.ts`: merge (→ `done`, inclusive fora de `in_code_review`), fechamento (→ `escalated` ou só o PR), reabertura, aprovação; entrega fechada na mesma transação; sincronização depois do commit. — **verificação:** `pull-request-events.test.ts`
+- [x] T28 Mudanças pedidas em `in_code_review`: lê a revisão, julga, grava o feedback (único por revisão), evento com revisor e link, `→ implementing`; os quatro resultados (aceito, regra, documento, escopo); consumo de IA gravado. — **verificação:** `pull-request-events.test.ts`
+- [x] T29 Mudanças pedidas fora de `in_code_review` (P5) e julgamento indisponível na última tentativa: revisão pendente no PR, entrega `failed` no segundo caso. Ligação em `webhook-events.ts` e `main.ts`. — **verificação:** `pull-request-events.test.ts`, `webhook-events.test.ts`
+
+## Fase F — MCP server e plugin
+
+- [x] T30 [P] `GitWorkspace.push` (sem `--force`, sem pedir credencial). — **verificação:** `git-workspace.test.ts` com Git real e `origin` `--bare`
+- [x] T31 `get_pull_request_context` e `open_pull_request` (`tools/pull-requests.ts`): branch e commit locais, push, descrição montada, textos de sucesso, de falha e de "já tem um PR"; `pending.ts` sai e os testes que o usavam são reescritos. — **verificação:** `pull-requests.test.ts` do MCP server, `server.test.ts`
+- [x] T32 `approve_checkpoint` em `impl_review` (aprova e devolve o passo seguinte) e em `pr_draft` (CP3); sai `checkpoint2Unavailable`. — **verificação:** `specs.test.ts` do MCP server
+- [x] T33 [P] `get_issue` com a linha do PR; `start_implementation` avisa do feedback do revisor pendente. — **verificação:** `issues.test.ts`, `implementation.test.ts` do MCP server
+- [x] T34 Plugin: `commands/pr.md`, `agents/pr-writer.md`, `templates/pr.md.template`; `commands/approve.md` e `commands/dev.md`; `README.md`; versão 0.8.0 em `version.ts` e `plugin.json`; bundle. — **verificação:** `plugin.test.ts`; `pnpm --filter @issue-pilot/mcp-server bundle`; `claude plugin validate ./plugin`
+
+## Fase G — Fechamento
+
+- [x] T35 Aceite completo: `E2E_WEB_PORT=3100 E2E_API_PORT=3101 pnpm test:e2e` (com o compose no ar). — **verificação:** RF-023 e RF-024 passam; nenhum cenário antigo quebra
+- [x] T36 `pnpm lint && pnpm typecheck && pnpm test` (pelo script com limpeza) e `pnpm contract:check`. — **verificação:** tudo verde, com a saída no Registro
+- [x] T37 [P] Documentos: status da spec e "O que mudou na execução"; `specs/features/README.md`; nota "Deixado pronto pela 014" na spec 015; armadilhas novas e corrigidas no `AGENTS.md` (entre elas "25 transições" e a ferramenta pendente de exemplo). — **verificação:** diff revisado
+- [x] T38 Skill `verificacao`, com o resultado no Registro.
+- [x] T39 Roteiro manual (`roteiro-manual.md`, fora do Git), passo a passo para o Luigi:
+  - assinar "Pull request" e "Pull request review" no GitHub App e conferir a entrega de teste;
+  - conferir as filas antes de reconstruir o worker do compose;
+  - CP2 → PR draft real; falha simulada e `/issue-pilot:pr`; CP3;
+  - revisão com mudanças pedidas (aceita e com conflito), `/issue-pilot:dev` com o delta, PR reaproveitado;
+  - aprovação e merge → `done` no Jira; PR fechado sem merge.
+  — **verificação:** resultado de cada passo no Registro (executado pelo Luigi)
 
 ## Registro
 
 <!-- O agente anota aqui decisões tomadas durante a execução e dúvidas que surgirem. -->
+
+- 2026-12-18 — Spec aprovada por Luigi. Branch `feat/014-pr-revisao` criada da `main` atualizada (com a 013, PR #17).
+- 2026-12-18 — Sete dúvidas levantadas antes do plano (P1 a P7: delta do revisor × ADR-0015, mudança de escopo, regra `warning` e base de conhecimento, eventos do PR fora de `in_code_review`, revisão fora de `in_code_review`, commits depois dos gates, CP2 com feedback não aplicado). Luigi aprovou as sete recomendações; foram para spec › Perguntas em aberto (marcadas) e cenários novos.
+- 2026-12-18 — Plano aprovado por Luigi, com a ADR-0018, os nove textos de apoio e as seis decisões de margem (sem comentário no Jira para o feedback do revisor; comentário do PR só no PR novo; mudança manual no GitHub não move a tarefa; `commented` e `dismissed` ignoradas; `specVersion` atual no CP2 e no CP3; frase do juiz fake no aceite).
+- 2026-12-18 — Tarefas aprovadas por Luigi. Docker Desktop iniciado pelo agente, só com `postgres` e `redis` do compose (o worker do compose não foi ligado).
+- 2026-12-18 — T01 a T04: contrato (`pnpm contract:check` passa), modelo de dados, glossário (31 transições), PRD (RF-024), ADR-0018 e os textos de apoio na tabela da spec. Fora do plano, no contrato: `Feedback.affectedAcceptanceCriteria` (os critérios que o pedido do revisor muda, P2), porque o aviso do status precisa deles e o revisor não gera `ScopeChange`.
+- 2026-12-18 — T05: `pull-requests-parity.test.ts` e `pull-requests-spec-texts.test.ts` escritos antes. **Antes:** 14 de 15 falhavam (schemas ausentes) e o arquivo de textos nem carregava. **Depois:** `packages/contracts` com 27 arquivos e 365 testes passando. `GATE_MESSAGES.checkpoint2Unavailable` continua até T32 (o MCP server ainda o usa).
+- 2026-12-18 — T06 a T08: `FakeGithubSharedStore` (PRs, revisões, head lido de um `origin` `--bare` local, recusa programada), `CliSession` com `pushRemote` (o `pushurl` do `origin` aponta para a cópia local; o endereço de leitura continua o do GitHub), helpers do `World` e os dois `.feature` (RF-023 com 5 cenários, RF-024 com 11). O step `"PAG-42" em "pr_draft"` colidia com `{string} em {string}` (consulta.steps.ts) e virou `que "PAG-42" chegou a "pr_draft" pelo fluxo`. A API não compilava com o `PendingFeedback` novo; `spec-context.service.ts` passou a mandar `source` e `reviewerLogin`. **Aceite de RF-023 e RF-024: 16 failed**, todos com "A aprovação do checkpoint 2 ainda não está disponível nesta versão do plugin." (o motivo esperado).
+- 2026-12-18 — T09 a T13 (domínio e contracts). Testes escritos antes; **antes:** 30 falhas (funções ausentes e as 6 transições novas); **depois:** `packages/domain` com 22 arquivos e 461 testes. Ficou assim:
+  - `MERGED_OUTSIDE_REVIEW_STATES` e as seis transições `→ done` do `webhook`; `pr_draft → in_code_review` em `hasDedicatedRoute`;
+  - `approvedGateCommit` (o commit dos quatro gates aprovados da rodada), `decideImplementationApproval` e `decidePullRequestApproval`. Rodada sem os quatro aprovados em `impl_review` (só acontece com tarefa gravada direto no banco) responde como estado inválido, sem texto novo;
+  - `decidePullRequestEvent`: decide pelo estado atual da tarefa e do PR. Além do plano: PR `merged` não muda mais; o merge de um PR dado como `closed` ainda conclui a tarefa; a aprovação do revisor só conta com a tarefa em `in_code_review`; mudanças pedidas num PR ainda draft deixam o PR em `draft`, com a revisão pendente;
+  - `decideReviewerFeedback`, `reviewFeedbackBody` (corte em 10 000 com "[…] (cortado)") e `AnyFeedbackCheckpoint`: `FeedbackCheckpoint` continua sendo só o do dev, para o override e a mudança de escopo não mudarem;
+  - `planSpecSave` devolve `transition: null` para o delta do revisor em `implementing`.
+  - T13 já estava coberta pelos testes de T05 (`pullRequestBody`, avisos e próximo passo); a paridade domínio × contracts entra com os testes da API (T19).
+- 2026-12-18 — T14: `0022_pull_requests` gerada pelo drizzle-kit, com a parte manual (RLS com `nullif`, `REVOKE DELETE, TRUNCATE`) e a reversão. **Antes:** `isolation.test.ts` não semeava (tabela ausente; 108 testes pulados). **Depois:** 108 passam. `pnpm db:migrate` → `pnpm db:migrate:down` ("Migração 0022_pull_requests revertida.") → `pnpm db:migrate` sem erro.
+- 2026-12-18 — T15: `pullRequestsRepo` (`saveForIssue`, `findByIssue`, `findByExternalRepository`, `setState`), `issuesRepo.approveImplementation` e `feedbacksRepo.findByReview`. O teste foi escrito antes, mas só rodou depois da implementação (sem o módulo ele não carregava): 3 arquivos, 40 testes passam.
+- 2026-12-18 — T16 a T18 (integrações). Testes escritos antes; **antes:** 15 falhas (métodos e eventos ausentes); **depois:** `packages/integrations` com 9 arquivos e 207 testes. `GitProvider` ganhou `findOpenPullRequest`, `getPullRequest`, `updatePullRequest`, `convertToDraft` e `getReview`, e `PullRequest` ganhou `id` (no GitHub, o `node_id`). O adapter lê só o texto e a referência dos comentários da revisão (o `diff_hunk` fica no GitHub). O handler emite `pull_request.merged`, `.closed`, `.reopened`, `.review_approved` e `.changes_requested`, com o id do repositório, o número, o id e o link da revisão e o login; link que não é `https` não vira evento. No fake, um PR aberto por branch (como o GitHub), e `open_pull_request`, `mark_ready_for_review` e `get_review` podem ser recusados pelo teste.
+- 2026-12-18 — T19 a T23 (API: PR e checkpoints). `pull-requests.test.ts` escrito antes; **antes:** os 31 testes falhavam (rotas ausentes); **depois:** 31 passam. Decisões da execução:
+  - módulo novo `pull-requests`, que importa `SpecsModule` e `ProjectsModule`. A rota `POST /approvals` saiu do `SpecsController` e ficou nele: despacha o plano para `SpecsService.approve` e os outros dois para `PullRequestsService` (no `SpecsModule` haveria ciclo);
+  - toda recusa da abertura leva a frase inteira da spec ("Não foi possível abrir o PR: {motivo}. Tente de novo com /issue-pilot:pr --id {key}."), também o 424. O contrato dizia só o motivo; a descrição foi corrigida;
+  - fora de `impl_review`, o 409 traz "Esta tarefa já tem um PR: {url}." (PR não fechado) ou "O PR só pode ser aberto no checkpoint 2 (impl_review).";
+  - PR aberto no GitHub por uma tentativa cuja gravação não terminou (fila do comentário fora, por exemplo) é adotado na nova tentativa: responde 201 e pede o comentário, porque o PR ainda não tinha sido anunciado;
+  - a abertura e o checkpoint 3 chamam o GitHub fora da transação e conferem o estado de novo com a tarefa travada.
+- 2026-12-18 — T24 a T26 (webhook, status e delta do revisor). **Fora da ordem:** o código destas três tarefas foi escrito junto com o de T19 a T23, antes de `pull-request-review.test.ts`; o teste rodou depois e pegou um erro meu no plano (abaixo). 17 testes passam.
+  - **Correção do plano (item 11 do contrato):** o pedido de override de um feedback do revisor responde 409 ("Só um feedback recusado por conflito aceita pedido de override."), como já era na 012, e não 404. Nada mudou no código nem no contrato.
+  - O feedback do revisor entra em `feedbackApplications` como os outros: só o `accepted` fica liberado (não há override nem `ScopeChange`).
+  - O `save_spec` do delta do revisor não transiciona e por isso não pede sincronização com o Jira.
+- 2026-12-18 — Três testes antigos mudaram por causa das decisões desta feature, sem enfraquecer nada:
+  - `spec-versions.test.ts`: `implementation` e `pull_request` fora do estado deles respondem 409 `INVALID_TRANSITION` (antes, 400 "até a 014");
+  - `feedback-application.test.ts`: `pendingFeedback` traz `source` e `reviewerLogin`;
+  - "Transições inválidas" (spec 009, RF-014, teste da API e do domínio): `quality_check → done` passou a existir para o webhook (P4), e o exemplo virou `spec_review → done`.
+- 2026-12-18 — Suíte da API inteira: **55 arquivos, 846 testes passam**. Paridade domínio × contracts da 014 em `catalog-parity.test.ts`.
+- 2026-12-18 — T27 a T29 (worker). `pull-request-events.test.ts` foi escrito antes do código, mas só rodou depois (sem o módulo ele não carregava): 24 testes passam; suíte do worker inteira com **16 arquivos e 188 testes**. Ficou assim:
+  - `webhook.process` com `provider: github` vai para `processPullRequestEvents`; o julgamento usa o mesmo motor do `rule_conflict.check` com `subject: feedback` (`checkFeedbackConflict`), ligado em `queues.ts`;
+  - a tarefa e o PR são travados (tarefa primeiro, como na API); a leitura da revisão e o julgamento ficam fora da transação, e a gravação decide de novo pelo estado de então;
+  - revisão sem texto nenhum não é julgada: fica pendente no PR, como em P5;
+  - validação ou GitHub indisponível: o job falha e tenta de novo (3 tentativas, as do `webhook.process`); na última, a entrega fica `failed`, o PR fica `changes_requested` com a revisão pendente e a tarefa continua em `in_code_review`;
+  - o job refeito não julga nem grava de novo (acha o feedback pelo id da revisão);
+  - a escalada por PR fechado não comenta no Jira (a spec não pede): o motivo fica no evento e no próximo passo do status.
+- 2026-12-18 — T30 a T33 (MCP server). Testes escritos antes; **antes:** 19 falhas (`workspace.push is not a function`, ferramentas ausentes, "A aprovação do checkpoint 2 ainda não está disponível"); **depois:** suíte do MCP server com **17 arquivos, 509 testes** (2 pulados, como antes). Ficou assim:
+  - `GitWorkspace.push`: `git push --no-verify origin refs/heads/<b>:refs/heads/<b>`, sem forçar e só a branch pedida; a saída do Git nunca vai para o texto do dev (pode trazer o endereço do remoto com credencial);
+  - `get_pull_request_context` e `open_pull_request` em `tools/pull-requests.ts`; `pending.ts` saiu (não há mais ferramenta pendente), e os testes da verificação comum passaram a usar `get_pull_request_context`. O teste "as ferramentas das próximas features dizem que ainda não existem" foi retirado com ela;
+  - a ferramenta confere a branch aberta e o commit local antes do push, só para não enviar à toa: a garantia é a conferência do servidor no GitHub;
+  - `approve_checkpoint`: em `impl_review` confere a spec local (como no checkpoint 1) e registra a aprovação; em `pr_draft` usa a versão atual do servidor;
+  - `start_implementation` com o pedido do revisor pendente devolve o aviso e o `feedbackId`, sem a lista de tarefas, e o `get_issue_context` mostra "pedido do revisor {login} no PR" no bloco do feedback a aplicar;
+  - `GATE_MESSAGES.checkpoint2Unavailable` saiu de contracts; a linha da tabela da spec 013 ficou marcada como retirada pela 014.
+- 2026-12-18 — T34 (plugin). Testes de estrutura antes: **8 falhas** (arquivos ausentes, versão); depois passam. `commands/pr.md`, `agents/pr-writer.md`, `templates/pr.md.template`; `approve.md` (passo 4: delega ao `pr-writer` quando o texto é o do checkpoint 2 aprovado) e `dev.md` (pedido do revisor → `spec-writer` → `start_implementation` de novo); `spec-writer.md` cita `implementing`; README; versão **0.8.0** em `version.ts`, `plugin.json` e `package.json` do MCP server. Bundle gerado. `claude plugin validate ./plugin`: "Validation passed with warnings" (o aviso é a falta da linha de instalação por marketplace no README, que já existia).
+- 2026-12-18 — **Textos que só o agente lê, fora da tabela (a confirmar com o Luigi):**
+  - em `get_pull_request_context`: "Contexto do PR de {key}", "Tarefa", "Endereço da tarefa", "Padrão de PR da empresa", "Convenção de PR do projeto", "Critérios de aceite da spec v{n}", "Resultado dos quality gates", "Repositório", "Branch", "Branch de destino", "Commit aprovado", "PR da tarefa: ainda não aberto.", "PR da tarefa: {url} ({estado}). Ele será reaproveitado e volta a draft." (ou "Ele foi fechado: um PR novo será aberto.") e a instrução final de escrever título e resumo;
+  - em `start_implementation`: "Não implemente nada ainda: delegue ao spec-writer a nova versão da spec com o delta do feedback {id} (ele aparece no get_issue_context) e chame start_implementation de novo.";
+  - em `get_issue_context`: "pedido do revisor {login} no PR" e "A tarefa está em implementing (o revisor pediu mudanças no PR): não chame transition_issue; o save_spec com o feedbackId salva a versão e a tarefa continua em implementing.";
+  - no `/issue-pilot:show`, sem PR: "Pull request: ainda não aberto." (já existia desde a 010).
+- 2026-12-18 — T35 (aceite completo, `E2E_WEB_PORT=3100 E2E_API_PORT=3101 pnpm test:e2e`): RF-023 e RF-024 sozinhos, **16 passed** (antes, 16 failed). Na execução completa, **335 passed, 1 failed**: o cenário "Aprovação do checkpoint 2 ainda indisponível" de RF-022 (feature 013, P5), que esperava o texto retirado nesta feature. O cenário saiu do `.feature` (o comportamento novo é o primeiro cenário de RF-023); RF-022 rodado de novo: **14 passed**. A execução completa não foi repetida depois disso.
+- 2026-12-18 — T36: `pnpm lint` (ESLint e Prettier) e `pnpm typecheck` (18 tarefas) passam; `pnpm contract:check` passa. `pnpm test`, duas execuções: todos os pacotes passam, **menos um teste da API que não é desta feature**: `platform.test.ts › lista os tenants paginados` estoura os 60 s do próprio teste. Ele percorre todas as páginas de `GET /platform/tenants`, e o banco local tem 85.174 tenants de execuções antigas; sozinho o arquivo leva 40 s e passa (9 de 9), e a suíte da API rodada sozinha passou inteira mais cedo (846 testes). Com a falha da API o Turborepo não rodou o pacote do MCP server; rodado à parte, 509 passam. **Tarefa em aberto, à espera de decisão do Luigi** (não mexi no teste nem no banco).
+- 2026-12-18 — T37: spec com o status "implementada; falta o roteiro manual (T39)", "O que mudou na execução", os textos só do agente (a confirmar) e os limites conhecidos; `specs/features/README.md`; nota "Deixado pronto pela 014" na spec 015; spec 009 (exemplo de transição inválida) e spec 013 (texto retirado); plano com o item 11 corrigido; nove armadilhas novas e oito corrigidas no `AGENTS.md`.
+- 2026-12-18 — T38 (skill `verificacao`):
+  - **Comandos:** lint e typecheck passam; aceite e testes como em T35 e T36 (a única falha é a do teste de tenants, do ambiente local).
+  - **Spec:** os 20 cenários têm teste. No aceite: os cinco de RF-023 e onze de RF-024. Só em testes de API, worker e unidade: "Pedido do revisor muda o escopo" e "Pedido do revisor contraria a base de conhecimento" (o juiz fake do e2e não os produz sem documento indexado; o veredito é programado nos testes do worker). Nada foi implementado fora da spec e das decisões P1 a P7.
+  - **Contrato:** rotas, códigos e schemas com paridade Zod × OpenAPI (`pull-requests-parity.test.ts`); `modelo-de-dados.md` com a tabela, as colunas e os eventos; migração `0022` com reversão testada.
+  - **Interface:** a feature não tem tela. Os textos da tabela da spec são conferidos por `pull-requests-spec-texts.test.ts`.
+  - **Higiene:** nenhuma variável nova; nenhum `console.log`; o texto da revisão, o título e a descrição do PR não vão para log nem evento (testado na API e no worker).
+  - **Em aberto:** T36 (decisão sobre o teste de tenants), T39 (roteiro manual, do Luigi) e a confirmação dos textos que só o agente lê.
+- 2026-12-18 — Luigi confirmou os textos que só o agente lê e aprovou ajustar o teste de tenants. `platform.test.ts › lista os tenants paginados` passou a procurar o Globex a partir da última página (a lista vem do mais antigo para o mais novo) e confere que as páginas lidas não repetem tenant: o arquivo caiu de 40 s para menos de 4 s.
+- 2026-12-18 — T36, depois do ajuste: mais duas execuções de `pnpm test`, cada uma com **uma** falha por prazo, em teste antigo e diferente a cada vez, com o resto verde:
+  - `packages/db` › `linked-accounts-migration.test.ts` (016): o `afterAll`, que apaga o banco descartável, passou dos 10 s (os três testes do arquivo passaram). É o mesmo estouro visto antes do merge da 013;
+  - `apps/worker` › `jira-webhooks-refresh.test.ts` (002): passou dos 15 s. O job olha as integrações de todos os tenants.
+  O banco local tem 87.387 tenants, 39.538 integrações e 1,2 GB, de todas as execuções; não havia processo meu sobrando (2 processos `node`, parados). Nenhum dos dois testes foi tocado. **T36 continua aberta.**
+- 2026-12-18 — Aceite completo repetido: **334 passed, 1 failed**. Falhou "Retomar após escalada" (RF-021, feature 013) por prazo: 30,1 s para um limite de 30 s. Na execução anterior ele passou com 28,6 s e, sozinho, passa em 19 s. Os 16 cenários de RF-023 e RF-024 passaram nas duas execuções completas.
+- 2026-12-18 — Limpeza do banco local, aprovada por Luigi: backup com `pg_dump` em `C:\Users\luigimqf\issue-pilot-backups\issue_pilot_2026-12-18_antes_da_limpeza.dump` (93 MB); numa transação só, como superusuário e com os triggers desligados, saíram os dados de 87.751 tenants de teste (2.463.658 linhas em 32 tabelas), e as contagens do `minha-empresa` ficaram iguais em todas as tabelas. Depois: 72 FKs conferidas, nenhuma linha órfã; `VACUUM FULL`; o banco foi de 1,2 GB para 11 MB. No Redis saíram só as 125 chaves `e2e:*`; as filas `bull:*` do compose não tinham nada esperando e não foram tocadas.
+- 2026-12-18 — Depois da limpeza, `linked-accounts-migration.test.ts` (016) continuou falhando no `afterAll` em duas execuções seguidas de `pnpm test`: não era o tamanho do banco. Sozinho, o arquivo leva 1 s; em paralelo, apagar o banco descartável passa dos 10 s padrão do hook. O `afterAll` ganhou o mesmo prazo do `beforeAll` (120 s); nenhuma asserção mudou. Na execução seguinte o pacote `db` passou (26 arquivos, 418 testes).
+- 2026-12-18 — Essa mesma execução foi interrompida de fora: os contêineres `postgres` e `redis` do compose foram parados (saída 0) enquanto os testes do worker rodavam, e 35 testes falharam com "the database system is shutting down". Não fui eu que parei. **T36 continua aberta:** falta uma execução completa de `pnpm test` e do aceite com o banco no ar. A limpeza do fim do `pnpm test` (que marca como conferido o trabalho de IA dos tenants da execução) não rodou nessa execução.
+- 2026-12-18 — T36 fechada, com `postgres` e `redis` religados (aprovado por Luigi):
+  - `pnpm test`: **19 tarefas, todos os pacotes verdes** (db 418, worker 188, API 846, MCP server 509, mais os demais), com a limpeza final. Antes disso, duas execuções falharam só em `apps/mcp-server/tests/local-checks.test.ts` (Git de verdade, limite padrão de 5 s) e uma em `token-store.test.ts` (DPAPI, não se repetiu). `local-checks.test.ts` ganhou o `vi.setConfig({ testTimeout: 60_000 })` que o `AGENTS.md` pede nas suítes com Git real; nenhuma asserção mudou. As suítes com Git do MCP server levam mais de 2 minutos cada quando rodam com os outros pacotes.
+  - Aceite completo: os quatro cenários da 013 que rodam três iterações de gates ficam entre 26 e 31 s em toda execução, no limite padrão de 30 s do Playwright (duas execuções falharam por isso, em cenários diferentes). O projeto `aceite` do `playwright.config.ts` passou a ter `timeout: 60_000`. Depois disso: uma execução com **334 passed, 1 failed** ("Primeira implementação", `ECONNRESET` num `GET` à API do e2e, que não se repetiu) e a seguinte com **335 passed**.
+  - `pnpm lint` e `pnpm typecheck` passam.
+  - Ajustes em testes que não são desta feature, todos de prazo ou de leitura, sem mudar asserção de comportamento: `platform.test.ts` (procura o Globex a partir da última página), `linked-accounts-migration.test.ts` (prazo do `afterAll`), `local-checks.test.ts` (prazo das suítes com Git) e o prazo do projeto de aceite.
+- 2026-12-19 — **Achado do Luigi no roteiro manual (T39, parte D):** o "Request changes" levava a tarefa a `implementing` na hora, pelo webhook; o tempo até o dev perceber contava como implementação, e o Jira mostrava "em implementação" sem ninguém trabalhando. Era o que a spec mandava (RF-024, glossário, D10, ADR-0018). Luigi aprovou a mudança: a tarefa fica em `in_code_review` e quem faz `in_code_review → implementing` é o dev, com o `/issue-pilot:dev`.
+  - **Antes do código:** spec 014 (objetivo, escopo, cenários "Revisor pede mudanças", "Dev atende o pedido do revisor", "Dev sem pedido do revisor", "Segunda revisão antes de o dev agir", os três de recusa, D10 e a decisão de 2026-12-19), glossário (transição do dev), `product.md` (RF-024), ADR-0018, `openapi.yaml` (409 da rota de transições) e `modelo-de-dados.md`.
+  - **Testes que falharam antes:** domínio, 5 (ator `user` na transição e `webhook` recusado; reset do ciclo pelo dev; pendente de aplicação em `in_code_review`; segunda revisão com pedido pendente; `reviewAllowsImplementation` inexistente). Contracts, 2 (avisos do revisor em `in_code_review`; próximo passo e texto da recusa). Worker, 2 ("outra revisão com o pedido aceito": 2 feedbacks em vez de 1; motor real: estado). API, 1 ("sem mudanças pedidas": 200 em vez de 409). MCP server, 3 (`start_implementation` recusava `in_code_review`). **Depois:** todos passam.
+  - **Fora da ordem, registrado:** os demais testes do worker e da API que esperavam `implementing` já passaram na primeira execução, porque o domínio compilado antes deles já recusava a transição do `webhook`; eles não falharam pelo motivo deles.
+  - **O que mudou:** máquina de estados (ator `user`); `decidePullRequestEvent` com `reviewerFeedbackPending` e `reviewAllowsImplementation` (domínio); pendente de aplicação do revisor em `in_code_review` e `implementing`; worker sem a transição (grava o feedback e o PR `changes_requested`; segunda revisão com pedido pendente fica pendente no PR); guard na rota de transições (409 `PR_MESSAGES.noChangesRequested`); avisos e próximo passo do status em `in_code_review`; `start_implementation` aceita `in_code_review` com mudanças pedidas e confere antes de mexer na branch; `plugin/commands/dev.md`; aceite da RF-024 (19 cenários com a RF-023, três novos).
+  - **Aceite:** a primeira execução completa deu 337 passed, 1 failed ("Reaproveitar o PR após mudanças"): a contagem do comentário "PR aberto para revisão" era imediata, e sem a espera pela transição do webhook o cenário termina antes dos 5 s do `issue.comment`. O passo passou a esperar o comentário (`waitCommentWith`) antes de contar. Depois: **338 passed**.
+  - **Verificação:** `pnpm contract:check` válido; `pnpm lint` e `pnpm typecheck` passam; `pnpm test` 19 tarefas (domínio 463, contracts 367, db 418, worker 190, API 850, MCP server 512), com a limpeza final; filas `bull:rules:wait` e `bull:knowledge:wait` em 0.
+  - **Em aberto:** dois textos novos a confirmar (as duas últimas linhas da tabela da spec); `GATE_MESSAGES.wrongState` (013) continua dizendo "spec_approved, implementing ou escalated", sem citar a revisão com mudanças pedidas; o roteiro manual foi atualizado na parte D e E (passos 18a, 20, 20a, 22, 26 e 27) e a T39 continua com o Luigi.
+- 2026-12-19 — Texto de "Estado errado" da 013 ampliado, aprovado por Luigi: "A implementação só pode rodar nos estados spec_approved, implementing ou escalated, ou em in_code_review com mudanças pedidas pelo revisor." Specs 013 e 009 primeiro; falharam antes `state-machine.test.ts` (domínio) e `gates-spec-texts.test.ts` (contracts), 1 teste cada, pelo texto antigo; depois passam. Continuam a confirmar os dois textos novos da tabela da 014.
+- 2026-12-19 — Luigi confirmou os dois textos novos da 014 (próximo passo de `in_code_review` com mudanças pedidas e a recusa do `dev` sem elas). Da mudança do revisor não resta texto a confirmar.
+- 2026-12-20 — **T39 concluída: roteiro manual executado e aprovado por Luigi**, com o GitHub, o Jira e o Claude Code reais, no tenant dele (tarefa KAN-16, PR #1). O resultado passo a passo é o relato dele; o que conferi no banco:
+  - Parte D (mudanças pedidas): a entrega `pull_request_review` foi processada, o pedido virou feedback `reviewer` aceito, o PR ficou `changes_requested` e a tarefa continuou em `in_code_review`; o `/issue-pilot:status` mostrou o pedido (relato do Luigi).
+  - Parte F: a aprovação do revisor deixou o PR `approved` com a tarefa em `in_code_review`; depois do merge, KAN-16 está em `done`, com o PR `merged` e a sincronização com o Jira `synced`. No dia, 4 entregas do GitHub `processed` e 6 `ignored`, nenhuma `failed`.
+  - **Achado 1 (resolvido em 2026-12-19):** a volta a `implementing` pelo webhook; ver a entrada anterior.
+  - **Achado 2 (ambiente, não código):** no passo 19 o status não mudou porque o worker do compose estava desligado; a entrega ficou `received` e o job, na fila. Processou quando o worker subiu.
+  - **Achado 3 (sobras de teste, causa minha):** suítes rodadas direto nos pacotes e uma execução interrompida em 2026-12-18 deixaram trabalho de tenants de teste que o worker real pegaria (444 regras a conferir, 28 versões sem sugestão, 7 na fila de ingestão, 244 tarefas `pending`, 264 integrações conectadas, 72 jobs `issue.sync` na fila `bull`). Com a aprovação do Luigi, apliquei a mesma marcação da limpeza do `pnpm test` a todos os tenants menos o dele e retirei os 72 jobs, antes de religar o worker.
+  - **Em aberto:** o Luigi relatou que o `/issue-pilot:show` "continuava como aguardando aprovação" depois do pedido do revisor. Esse texto não existe na saída da ferramenta, e os dados lidos por ela estavam certos; a saída não foi colada para conferir. Hipóteses: o estado `in_code_review` (que não muda, por decisão) ou o modelo ter resumido a saída.
+- 2026-12-20 — Luigi conferiu o `/issue-pilot:show` (a pendência da entrada anterior está encerrada, sem mudança de código) e confirmou os textos que só o agente lê. Nada mais em aberto na feature.

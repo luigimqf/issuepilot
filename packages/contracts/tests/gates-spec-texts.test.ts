@@ -147,7 +147,6 @@ describe("textos × tabela da spec 013", () => {
     expect(M.wrongBranch("feat/PAG-42-pix")).toBe(
       fill(specText("Outra branch aberta"), { branch: "feat/PAG-42-pix" }),
     );
-    expect(M.checkpoint2Unavailable).toBe(specText("`approve` em `impl_review` (P5)"));
   });
 
   it("tarefas executadas no relatório: as concluídas e as revertidas, com o commit", () => {

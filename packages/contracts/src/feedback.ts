@@ -3,6 +3,7 @@
 // (que importa daqui o schema do histórico).
 import { z } from "zod";
 import { userSchema } from "./identity.js";
+import { PR_MESSAGES } from "./pull-requests.js";
 import { CHECKPOINTS, ruleConflictSchema, conflictDocumentSchema } from "./specs.js";
 
 export const FEEDBACK_LIMITS = {
@@ -239,11 +240,15 @@ export const feedbackSchema = z.object({
   source: z.enum(FEEDBACK_SOURCES),
   author: userSchema.nullable(),
   reviewerLogin: z.string().nullable().optional(),
+  /** Origem `reviewer` (feature 014): link da revisão no GitHub. */
+  reviewUrl: z.url().nullable().optional(),
   body: z.string(),
   outcome: feedbackOutcomeSchema,
   conflicts: z.array(ruleConflictSchema),
   warningJustification: z.string().nullable(),
   scopeChange: scopeChangeSchema.nullable(),
+  /** Pedido do revisor que muda o escopo (feature 014, P2): os critérios afetados; não há `scopeChange`. */
+  affectedAcceptanceCriteria: z.array(z.string()).optional(),
   overrides: z.array(overrideSchema),
   resultingSpecVersion: z.int().nullable(),
   pendingApplication: z.boolean(),
@@ -258,6 +263,9 @@ export type FeedbackList = z.infer<typeof feedbackListSchema>;
 export const pendingFeedbackSchema = z.object({
   id: z.uuid(),
   checkpoint: checkpointSchema,
+  source: z.enum(FEEDBACK_SOURCES),
+  /** Origem `reviewer`: o texto é de alguém de fora do tenant. */
+  reviewerLogin: z.string().nullable(),
   body: z.string(),
   origin: z.enum(PENDING_FEEDBACK_ORIGINS),
   warningJustification: z.string().nullable(),
@@ -271,6 +279,52 @@ export type PendingFeedback = z.infer<typeof pendingFeedbackSchema>;
 /** Estado da tarefa em cada checkpoint em que o dev envia feedback. */
 const CHECKPOINT_STATES: Record<string, string> = { plan: "spec_review", implementation: "impl_review" };
 
+/** Estados em que o pedido do revisor ainda espera uma resposta do dev (da volta a `implementing` até o CP3). */
+const REVIEWER_NOTICE_STATES = ["implementing", "quality_check", "impl_review", "pr_draft", "escalated"];
+
+/**
+ * Em `in_code_review` a tarefa espera o dev agir (2026-12-19): o aceito aparece enquanto espera o delta; o
+ * recusado e o de mudança de escopo, enquanto o PR está em `changes_requested` (de volta à revisão depois das
+ * correções, o PR já saiu desse estado).
+ */
+function reviewerNoticeApplies(state: string, pullRequestState: string | null, latest: Feedback) {
+  if (REVIEWER_NOTICE_STATES.includes(state)) return true;
+  if (state !== "in_code_review") return false;
+  return latest.outcome === "accepted" || pullRequestState === "changes_requested";
+}
+
+/**
+ * Avisos do pedido do revisor (feature 014): recusado por regra ou documento, mudança de escopo (P2, P3) e o
+ * aceito que ainda espera o delta (P1). Sem override nem decisão do PO: o dev responde ao revisor no PR.
+ */
+function reviewerNotices(
+  key: string,
+  state: string,
+  pullRequestState: string | null,
+  latest: Feedback,
+): string[] {
+  if (!reviewerNoticeApplies(state, pullRequestState, latest)) return [];
+  const login = latest.reviewerLogin ?? "";
+  if (latest.outcome === "accepted") {
+    return latest.pendingApplication ? [PR_MESSAGES.reviewerDeltaPending(login, key)] : [];
+  }
+  if (latest.outcome === "scope_change") {
+    return [PR_MESSAGES.reviewerScopeChange(login, latest.affectedAcceptanceCriteria ?? [])];
+  }
+  if (latest.outcome !== "rejected_conflict") return [];
+  return latest.conflicts
+    .filter((conflict) => conflict.severity === "blocker")
+    .map((conflict) =>
+      conflict.source === "document"
+        ? PR_MESSAGES.reviewerDocumentConflict(
+            login,
+            conflict.document?.title ?? "",
+            conflict.document?.version ?? 0,
+          )
+        : PR_MESSAGES.reviewerRuleConflict(login, conflict.ruleTitle ?? "", conflict.ruleVersion ?? 0),
+    );
+}
+
 /**
  * Avisos do `/issue-pilot:status` (`IssueStatus.notices`) a partir do feedback mais recente da tarefa: o que o
  * dev espera (override ou validação do PO), o que foi decidido (com a nota de quem decidiu) e o comando que
@@ -282,9 +336,14 @@ export function feedbackStatusNotices(input: {
   state: string;
   /** O feedback mais recente; sem feedback, não há aviso. */
   latest: Feedback | null;
+  /** Estado do PR da tarefa, se houver: decide os avisos do pedido do revisor em `in_code_review`. */
+  pullRequestState?: string | null;
 }): string[] {
   const { latest, key, state } = input;
   if (!latest) return [];
+  if (latest.source === "reviewer") {
+    return reviewerNotices(key, state, input.pullRequestState ?? null, latest);
+  }
   const scope = latest.scopeChange;
   if (scope) {
     if (scope.status === "pending") return [FEEDBACK_MESSAGES.statusScopePending];

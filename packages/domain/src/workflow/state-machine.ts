@@ -18,7 +18,20 @@ export interface TransitionRule {
   actors: readonly TransitionActorKind[];
 }
 
-/** As 25 transições do glossário, na ordem da tabela. */
+/**
+ * Estados, além de `in_code_review`, em que a tarefa pode ter um PR aberto: depois do checkpoint 2 e na volta
+ * das mudanças pedidas pelo revisor (inclusive escalada, ou em `needs_info` por mudança de escopo).
+ */
+export const MERGED_OUTSIDE_REVIEW_STATES: readonly IssueState[] = [
+  "pr_draft",
+  "implementing",
+  "quality_check",
+  "impl_review",
+  "escalated",
+  "needs_info",
+];
+
+/** As 31 transições do glossário, na ordem da tabela. */
 export const TRANSITIONS: readonly TransitionRule[] = [
   // A DoR passa (sistema) ou a mudança de escopo é decidida no console (feature 012).
   { from: "needs_info", to: "ready", actors: ["system", "scope_approver"] },
@@ -44,11 +57,18 @@ export const TRANSITIONS: readonly TransitionRule[] = [
   { from: "impl_review", to: "pr_draft", actors: ["user"] },
   { from: "impl_review", to: "needs_info", actors: ["system"] },
   { from: "pr_draft", to: "in_code_review", actors: ["user"] },
-  { from: "in_code_review", to: "implementing", actors: ["webhook"] },
+  // O revisor pediu mudanças e o dev rodou o `/issue-pilot:dev` (o webhook só registra o pedido; 2026-12-19).
+  { from: "in_code_review", to: "implementing", actors: ["user"] },
   { from: "in_code_review", to: "escalated", actors: ["webhook"] },
   { from: "in_code_review", to: "done", actors: ["webhook"] },
   { from: "escalated", to: "implementing", actors: ["user"] },
   { from: "escalated", to: "spec_generating", actors: ["user"] },
+  // PR mergeado com a tarefa fora da revisão (feature 014, P4): o código já entrou no branch padrão.
+  ...MERGED_OUTSIDE_REVIEW_STATES.map((from): TransitionRule => ({
+    from,
+    to: "done",
+    actors: ["webhook"],
+  })),
 ];
 
 const RULES = new Map(TRANSITIONS.map((rule) => [`${rule.from}→${rule.to}`, rule]));
@@ -123,7 +143,7 @@ export const IMPLEMENTATION_STATES: readonly IssueState[] = [
 
 /** Texto da spec 013 para quem pede `implementing` a partir de outro estado. */
 export const IMPLEMENTATION_WRONG_STATE_MESSAGE =
-  "A implementação só pode rodar nos estados spec_approved, implementing ou escalated.";
+  "A implementação só pode rodar nos estados spec_approved, implementing ou escalated, ou em in_code_review com mudanças pedidas pelo revisor.";
 
 /**
  * Texto do 409 `INVALID_TRANSITION` (spec 009), com os nomes técnicos dos estados. Para `spec_generating`
@@ -142,15 +162,16 @@ export function invalidTransitionMessage(from: IssueState, to: IssueState): stri
 /**
  * Transições que só acontecem pela rota própria: salvar a spec (`save_spec`) e aprovar o plano (`approve`),
  * desde a feature 011, o delta do feedback do checkpoint 2, que o `save_spec` grava junto com
- * `impl_review → implementing` (feature 012, ADR-0015), e a aprovação do checkpoint 2 (a rota chega com a
- * feature 014; até lá ninguém faz `impl_review → pr_draft`). A rota genérica de transições as recusa, com ou sem
- * o header do agente.
+ * `impl_review → implementing` (feature 012, ADR-0015), a abertura do PR depois da aprovação do checkpoint 2
+ * (`impl_review → pr_draft`) e o checkpoint 3 (`pr_draft → in_code_review`), desde a feature 014 (ADR-0018). A
+ * rota genérica de transições as recusa, com ou sem o header do agente.
  */
 const DEDICATED_ROUTE_TRANSITIONS: ReadonlyArray<readonly [IssueState, IssueState]> = [
   ["spec_generating", "spec_review"],
   ["spec_review", "spec_approved"],
   ["impl_review", "implementing"],
   ["impl_review", "pr_draft"],
+  ["pr_draft", "in_code_review"],
 ];
 
 export function hasDedicatedRoute(from: IssueState, to: IssueState): boolean {

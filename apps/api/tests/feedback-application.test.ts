@@ -374,6 +374,8 @@ describe("GET /issues/{issueKey}/context — pendingFeedback", () => {
       {
         id: feedback.id,
         checkpoint: "plan",
+        source: "developer",
+        reviewerLogin: null,
         body: `usar fila com o token ${SECRET_PLACEHOLDER}`,
         origin: "accepted",
         warningJustification: null,

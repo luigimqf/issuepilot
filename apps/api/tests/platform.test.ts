@@ -103,19 +103,30 @@ describe("Platform Admin cria tenant", () => {
     );
     expect(first.data?.length).toBeLessThanOrEqual(2);
     expect(first.meta).toMatchObject({ page: 1, pageSize: 2 });
-    // Percorre as páginas até achar o Globex (o banco de teste guarda execuções anteriores).
-    const pages = Math.ceil(first.meta!.total / 100);
-    const ids: string[] = [];
-    for (let page = 1; page <= pages; page++) {
-      const res = await asPlatform("GET", `/platform/tenants?page=${page}&pageSize=100`);
-      ids.push(...(tenantListSchema.parse(res.body).data ?? []).map((x) => x.id));
+    // A lista vem do mais antigo para o mais novo, e o banco local guarda os tenants de todas as execuções
+    // (dezenas de milhares): o Globex, criado agora, está nas últimas páginas. Procurar de trás para a frente
+    // acha-o em poucas chamadas; ler todas as páginas passava do prazo com os outros arquivos em paralelo.
+    const pageOf = async (page: number) =>
+      (
+        tenantListSchema.parse(
+          (await asPlatform("GET", `/platform/tenants?page=${page}&pageSize=100`)).body,
+        ).data ?? []
+      ).map((x) => x.id);
+    // Outros arquivos de teste criam tenants em paralelo: o total pode ter crescido desde a primeira leitura.
+    let page = Math.ceil(first.meta!.total / 100) + 1;
+    const seen: string[][] = [];
+    let found = false;
+    while (page >= 1 && !found) {
+      const ids = await pageOf(page);
+      seen.push(ids);
+      found = ids.includes(globex.id);
+      page -= 1;
     }
-    expect(ids).toContain(globex.id);
-    // Outros arquivos de teste criam tenants em paralelo: o total só pode crescer durante a leitura.
-    expect(new Set(ids).size).toBeGreaterThanOrEqual(first.meta!.total);
-    // O banco local guarda os tenants de todas as execuções (dezenas de milhares): percorrer as páginas junto
-    // com os outros arquivos passa dos 15 s padrão. No CI o banco nasce vazio e o teste é rápido.
-  }, 60_000);
+    expect(found).toBe(true);
+    // Páginas vizinhas não repetem tenant.
+    const all = seen.flat();
+    expect(new Set(all).size).toBe(all.length);
+  });
 });
 
 describe("Slug em uso", () => {

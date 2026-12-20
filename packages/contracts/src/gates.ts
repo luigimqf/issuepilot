@@ -158,7 +158,7 @@ export const GATE_MESSAGES = {
   taskNotChangeable: (code: string, status: string) =>
     `A tarefa ${code} não pode ser marcada agora: ela está ${status}.`,
   wrongState:
-    "A implementação só pode rodar nos estados spec_approved, implementing ou escalated.",
+    "A implementação só pode rodar nos estados spec_approved, implementing ou escalated, ou em in_code_review com mudanças pedidas pelo revisor.",
   otherRepository: (version: number, key: string, repository: string) =>
     `A spec v${version} de ${key} foi escrita para o repositório ${repository}. Rode /issue-pilot:dev nele.`,
   dirtyOnStart: (files: readonly string[]) =>
@@ -222,8 +222,6 @@ export const GATE_MESSAGES = {
     `${name} ${version}: ${id} (${severity})`,
   preexistingVulnerability: (name: string, version: string, id: string) =>
     `Já existia no branch padrão: ${name} ${version} (${id}).`,
-  checkpoint2Unavailable:
-    "A aprovação do checkpoint 2 ainda não está disponível nesta versão do plugin.",
   missingEvidence: (criterion: string) => `${criterion} sem evidência`,
   // Hook
   pushBlocked: (iteration: number) =>

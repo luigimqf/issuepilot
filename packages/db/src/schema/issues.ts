@@ -64,6 +64,11 @@ export const issues = pgTable(
     gateIteration: integer("gate_iteration").notNull().default(0),
     /** Sobe a cada zeragem de `gate_iteration` (feature 013): separa as execuções de cada contagem. */
     gateCycle: integer("gate_cycle").notNull().default(0),
+    /**
+     * Ciclo de gates em que o checkpoint 2 foi aprovado (feature 014): a aprovação vale enquanto for igual a
+     * `gateCycle`.
+     */
+    implApprovedGateCycle: integer("impl_approved_gate_cycle"),
     /** `synced` / `pending` / `failed`. */
     externalSyncStatus: text("external_sync_status").notNull().default("pending"),
     /** Código da última falha de sincronização; nulo em `synced` e `pending`. */

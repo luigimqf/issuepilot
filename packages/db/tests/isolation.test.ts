@@ -48,6 +48,7 @@ type Fixture = {
   overrideId: string;
   scopeChangeId: string;
   gateRunId: string;
+  pullRequestId: string;
   eventId: string;
 };
 
@@ -95,6 +96,7 @@ async function seedTenant(label: string): Promise<Fixture> {
     overrideId: randomUUID(),
     scopeChangeId: randomUUID(),
     gateRunId: randomUUID(),
+    pullRequestId: randomUUID(),
     eventId: "",
   };
   await app.begin(async (tx) => {
@@ -203,6 +205,11 @@ async function seedTenant(label: string): Promise<Fixture> {
         blocking, summary, findings, commit_sha, started_at, finished_at)
       values (${f.gateRunId}, ${f.tenantId}, ${f.issueId}, 1, 1, 1, 'test_runner', 'passed', true,
         'Tudo certo.', '[]', 'abc1234', now(), now())`;
+    await tx`
+      insert into pull_requests (id, tenant_id, issue_id, repository_id, external_id, number, url,
+        head_branch, base_branch, state)
+      values (${f.pullRequestId}, ${f.tenantId}, ${f.issueId}, ${f.repositoryId}, '9001', 7,
+        'https://github.com/acme/payments/pull/7', 'feat/PAG-42-pix', 'main', 'draft')`;
     const [event] = await tx`
       insert into domain_events (tenant_id, actor_type, actor_id, event_type, payload)
       values (${f.tenantId}, 'user', ${f.userId}, 'role.assigned', ${tx.json({ roleKey: "tenant_admin" })})
@@ -246,6 +253,7 @@ const BUSINESS_TABLES = [
   ["overrides", "overrideId"],
   ["scope_changes", "scopeChangeId"],
   ["gate_runs", "gateRunId"],
+  ["pull_requests", "pullRequestId"],
   ["domain_events", "eventId"],
 ] as const;
 
@@ -267,6 +275,7 @@ const NO_DELETE_TABLES: readonly string[] = [
   "feedbacks",
   "overrides",
   "scope_changes",
+  "pull_requests",
 ];
 
 describe("RLS em todas as tabelas de negócio", () => {
@@ -671,5 +680,90 @@ describe("feedbacks, overrides e scope_changes (feature 012)", () => {
     await expect(insert(51, randomUUID())).rejects.toThrow(/spec_versions_feedback_fk/);
     await insert(52, acme.feedbackId);
     await expect(insert(53, acme.feedbackId)).rejects.toThrow(/spec_versions_feedback_key/);
+  });
+});
+
+describe("pull_requests e a revisão no feedback (feature 014)", () => {
+  it("um PR por tarefa e um número por repositório", async () => {
+    const insert = (issueId: string, number: number) =>
+      asTenant(
+        app,
+        acme.tenantId,
+        (
+          tx,
+        ) => tx`insert into pull_requests (id, tenant_id, issue_id, repository_id, external_id, number,
+            url, head_branch, base_branch, state)
+          values (${randomUUID()}, ${acme.tenantId}, ${issueId}, ${acme.repositoryId}, 'x', ${number},
+            'https://github.com/acme/payments/pull/8', 'feat/PAG-42-pix', 'main', 'draft')`,
+      );
+    await expect(insert(acme.issueId, 8)).rejects.toThrow(/pull_requests_issue_key/);
+    // Outra tarefa do tenant não pode ficar com o número de um PR já gravado no mesmo repositório (o 7 do seed).
+    const otherIssueId = randomUUID();
+    await asTenant(
+      app,
+      acme.tenantId,
+      (
+        tx,
+      ) => tx`insert into issues (id, tenant_id, project_id, external_provider, external_id, external_key,
+          external_url, title, issue_type, state, state_changed_at)
+        values (${otherIssueId}, ${acme.tenantId}, ${acme.projectId}, 'jira', ${otherIssueId}, 'PAG-2',
+          'https://acme.atlassian.net/browse/PAG-2', 'Outra tarefa', 'feature', 'ready', now())`,
+    );
+    await expect(insert(otherIssueId, 7)).rejects.toThrow(/pull_requests_repository_number_key/);
+  });
+
+  it("o app_user atualiza o PR, mas não o apaga", async () => {
+    const updated = await asTenant(
+      app,
+      acme.tenantId,
+      (tx) =>
+        tx`update pull_requests set state = 'ready_for_review' where id = ${acme.pullRequestId}`,
+    );
+    expect(updated.count).toBe(1);
+    await expect(
+      asTenant(
+        app,
+        acme.tenantId,
+        (tx) => tx`delete from pull_requests where id = ${acme.pullRequestId}`,
+      ),
+    ).rejects.toThrow(/permission denied/);
+  });
+
+  it("a revisão pendente tem login e link juntos", async () => {
+    await expect(
+      asTenant(
+        app,
+        acme.tenantId,
+        (tx) =>
+          tx`update pull_requests set pending_review_login = 'rita' where id = ${acme.pullRequestId}`,
+      ),
+    ).rejects.toThrow(/pull_requests_pending_review_check/);
+  });
+
+  it("a mesma revisão não vira dois feedbacks da tarefa", async () => {
+    const insert = () =>
+      asTenant(
+        app,
+        acme.tenantId,
+        (
+          tx,
+        ) => tx`insert into feedbacks (id, tenant_id, issue_id, repository_id, checkpoint, source,
+            reviewer_login, body, outcome, external_review_id, external_review_url)
+          values (${randomUUID()}, ${acme.tenantId}, ${acme.issueId}, ${acme.repositoryId}, 'pull_request',
+            'reviewer', 'rita', 'Trocar o cron por fila.', 'accepted', '555',
+            'https://github.com/acme/payments/pull/7#pullrequestreview-555')`,
+      );
+    await insert();
+    await expect(insert()).rejects.toThrow(/feedbacks_review_key/);
+  });
+
+  it("a aprovação do checkpoint 2 guarda o ciclo de gates", async () => {
+    const rows = await asTenant(
+      app,
+      acme.tenantId,
+      (tx) => tx`update issues set impl_approved_gate_cycle = gate_cycle where id = ${acme.issueId}
+        returning impl_approved_gate_cycle`,
+    );
+    expect(rows[0]!.impl_approved_gate_cycle).toBe(0);
   });
 });

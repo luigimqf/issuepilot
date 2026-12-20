@@ -75,7 +75,8 @@ describe("POST /issues/{issueKey}/transitions", () => {
   it.each([
     ["needs_info", "spec_approved"],
     ["spec_review", "pr_draft"],
-    ["quality_check", "done"],
+    // Desde a 014, `quality_check → done` existe (webhook, PR mergeado fora da revisão): o exemplo mudou.
+    ["spec_review", "done"],
   ] as const)("transição inválida %s → %s: 409 com a mensagem da spec", async (from, to) => {
     const acme = await newTenant();
     const issue = await seedIssue(t.db, acme, "Pagamentos", from);

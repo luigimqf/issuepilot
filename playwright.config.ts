@@ -79,7 +79,14 @@ export default defineConfig({
   },
   projects: [
     { name: "e2e", testDir: "./tests/e2e", use: { ...devices["Desktop Chrome"] } },
-    { name: "aceite", testDir: acceptanceDir, use: { ...devices["Desktop Chrome"] } },
+    // Os cenários que rodam três iterações de quality gates (Git e MCP server de verdade) levam de 26 a 31 s
+    // com os outros em paralelo: o limite padrão de 30 s falhava de forma intermitente.
+    {
+      name: "aceite",
+      testDir: acceptanceDir,
+      timeout: 60_000,
+      use: { ...devices["Desktop Chrome"] },
+    },
   ],
   webServer: usingExternalServers
     ? undefined

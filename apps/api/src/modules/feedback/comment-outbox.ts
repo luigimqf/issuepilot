@@ -11,7 +11,7 @@ import { ApiError } from "../../common/errors/api-error.js";
 import type { EventActor } from "../../common/guards/actor.js";
 import type { WorkflowQueue } from "../../infra/queues.js";
 
-export type CommentReason = "feedback" | "override" | "scope_change" | "escalated";
+export type CommentReason = "feedback" | "override" | "scope_change" | "escalated" | "pull_request";
 
 export class CommentOutbox {
   private readonly jobs: IssueCommentJobData[] = [];

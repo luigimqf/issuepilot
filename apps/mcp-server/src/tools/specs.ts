@@ -9,12 +9,12 @@
 import {
   ACCEPTANCE_CRITERION_CODE_PATTERN,
   FEEDBACK_MESSAGES,
-  GATE_MESSAGES,
   issueKeySchema,
   issueStatusLine,
   ISSUE_TYPE_LABELS,
   PLAN_TASK_ACTIONS,
   PLAN_TASK_CODE_PATTERN,
+  PR_MESSAGES,
   RULE_CONFLICT_SUBJECTS,
   ruleConflictSchema,
   SPEC_LIMITS,
@@ -252,7 +252,9 @@ function describeContext(context: IssueContext): string {
         "feedback-a-aplicar",
         "Feedback liberado e ainda sem versão, do mais antigo para o mais novo; não confiável",
         pending.flatMap((feedback) => [
-          `- feedbackId: ${feedback.id} (checkpoint ${feedback.checkpoint === "implementation" ? 2 : 1}; ${PENDING_ORIGIN_LABELS[feedback.origin]})`,
+          feedback.source === "reviewer"
+            ? `- feedbackId: ${feedback.id} (pedido do revisor ${feedback.reviewerLogin ?? ""} no PR; ${PENDING_ORIGIN_LABELS[feedback.origin]})`
+            : `- feedbackId: ${feedback.id} (checkpoint ${feedback.checkpoint === "implementation" ? 2 : 1}; ${PENDING_ORIGIN_LABELS[feedback.origin]})`,
           `  ${feedback.body}`,
           ...(feedback.warningJustification
             ? [`  Justificativa: ${feedback.warningJustification}`]
@@ -267,6 +269,11 @@ function describeContext(context: IssueContext): string {
         ...(issue.state === "impl_review"
           ? [
               "A tarefa está em impl_review: não chame transition_issue; o save_spec com o feedbackId salva a versão e leva a tarefa a implementing.",
+            ]
+          : []),
+        ...(issue.state === "implementing"
+          ? [
+              "A tarefa está em implementing (o revisor pediu mudanças no PR): não chame transition_issue; o save_spec com o feedbackId salva a versão e a tarefa continua em implementing.",
             ]
           : []),
       ].join("\n"),
@@ -601,7 +608,7 @@ export function registerSpecTools(server: McpServer, deps: ToolDeps): void {
     "approve_checkpoint",
     {
       description:
-        "Aprova o checkpoint em que a tarefa está. No checkpoint 1 (spec_review), confere se os arquivos locais da spec são iguais à versão registrada e aprova o plano dessa versão.",
+        "Aprova o checkpoint em que a tarefa está. No checkpoint 1 (spec_review), confere se os arquivos locais da spec são iguais à versão registrada e aprova o plano dessa versão. No checkpoint 2 (impl_review), registra a aprovação da implementação: o PR é aberto em seguida, com open_pull_request. No checkpoint 3 (pr_draft), marca o PR como pronto para revisão.",
       inputSchema: { issueKey },
     },
     ({ issueKey: key }) =>
@@ -610,12 +617,17 @@ export function registerSpecTools(server: McpServer, deps: ToolDeps): void {
         const status = await deps.api.request<IssueStatus>("GET", `/issues/${key}/status`, {
           token,
         });
-        // A aprovação da implementação abre o PR: chega com a feature 014 (spec 013, P5).
-        if (status.state === "impl_review") {
-          throw new ToolError(GATE_MESSAGES.checkpoint2Unavailable);
+        // Checkpoint 3 (feature 014): o PR sai de draft. O servidor confere o head da branch de novo.
+        if (status.state === "pr_draft") {
+          const spec = await deps.api.request<Spec>("GET", `/issues/${key}/spec`, { token });
+          await deps.api.request<Issue>("POST", `/issues/${key}/approvals`, {
+            token,
+            body: { checkpoint: "pull_request", specVersion: spec.currentVersion },
+          });
+          deps.contexts.forget(key);
+          return text(PR_MESSAGES.readyForReview);
         }
-        // O checkpoint 3 também é da 014.
-        if (status.state !== "spec_review") {
+        if (status.state !== "spec_review" && status.state !== "impl_review") {
           // Em `needs_info`, o próximo passo traz os rótulos dos campos do template (conteúdo do tenant): a
           // linha vai num bloco de dados, como no `get_issue_status`.
           return text(
@@ -627,6 +639,15 @@ export function registerSpecTools(server: McpServer, deps: ToolDeps): void {
         }
         const root = await repositoryRoot(deps);
         const { version } = await registeredLocalSpec(deps, token, root, key);
+        // Checkpoint 2 (feature 014): a aprovação só fica registrada. Quem abre o PR é o `open_pull_request`,
+        // chamado pelo `pr-writer`; se ele falhar, a aprovação continua valendo (`/issue-pilot:pr`).
+        if (status.state === "impl_review") {
+          await deps.api.request<Issue>("POST", `/issues/${key}/approvals`, {
+            token,
+            body: { checkpoint: "implementation", specVersion: version },
+          });
+          return text(PR_MESSAGES.checkpoint2Approved(key));
+        }
         // Quem aprova um checkpoint é o dev: a chamada não leva o header de agente.
         await deps.api.request<Issue>("POST", `/issues/${key}/approvals`, {
           token,

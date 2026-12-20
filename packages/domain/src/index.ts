@@ -30,6 +30,7 @@ export * from "./secrets.js";
 export * from "./feedback/decision.js";
 export * from "./gates/decision.js";
 export * from "./specs/approval.js";
+export * from "./pull-requests/decision.js";
 export * from "./specs/jobs.js";
 export * from "./specs/plan-progress.js";
 export * from "./specs/validation.js";

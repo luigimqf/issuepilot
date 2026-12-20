@@ -7,6 +7,8 @@ import type { DorResult } from "../workflow/intake.js";
 
 /** Checkpoints em que o dev envia feedback (o `pull_request` é do revisor, feature 014). */
 export type FeedbackCheckpoint = "plan" | "implementation";
+/** Checkpoint de qualquer feedback: os do dev e o do revisor terceiro. */
+export type AnyFeedbackCheckpoint = FeedbackCheckpoint | "pull_request";
 
 export const FEEDBACK_CHECKPOINT_STATES: Readonly<Record<FeedbackCheckpoint, IssueState>> = {
   plan: "spec_review",
@@ -265,10 +267,14 @@ export function feedbackRelease(input: {
   return null;
 }
 
-/** Estados em que um feedback liberado ainda pode virar versão. */
-const APPLICABLE_STATES: Readonly<Record<FeedbackCheckpoint, readonly IssueState[]>> = {
+/**
+ * Estados em que um feedback liberado ainda pode virar versão. O do revisor espera em `in_code_review` até o
+ * dev rodar o `/issue-pilot:dev`, que leva a tarefa a `implementing` e salva o delta (feature 014, P1).
+ */
+const APPLICABLE_STATES: Readonly<Record<AnyFeedbackCheckpoint, readonly IssueState[]>> = {
   plan: ["spec_review", "spec_generating"],
   implementation: ["impl_review"],
+  pull_request: ["in_code_review", "implementing"],
 };
 /** A mudança de escopo aprovada volta por `ready` e é aplicada pelo próximo `/issue-pilot:spec`. */
 const SCOPE_APPLICABLE_STATES: readonly IssueState[] = ["ready", "spec_generating"];
@@ -279,7 +285,7 @@ const SCOPE_APPLICABLE_STATES: readonly IssueState[] = ["ready", "spec_generatin
  */
 export function isFeedbackPendingApplication(input: {
   release: FeedbackRelease | null;
-  checkpoint: FeedbackCheckpoint;
+  checkpoint: AnyFeedbackCheckpoint;
   resultingSpecVersion: number | null;
   createdAt: Date;
   /** Data da versão atual da spec; nula se a tarefa não tem spec. */
@@ -300,25 +306,31 @@ export type SpecSavePlan =
       ok: true;
       transition:
         | { from: "spec_generating"; to: "spec_review"; actor: "spec-writer" }
-        | { from: "impl_review"; to: "implementing"; actor: "user" };
+        | { from: "impl_review"; to: "implementing"; actor: "user" }
+        /** O delta do pedido do revisor: a tarefa já está em `implementing` e fica nele. */
+        | null;
     }
   | { ok: false; error: "invalid_state" | "feedback_not_applicable" };
 
 /**
  * O que o `save_spec` aceita. Sem feedback, só em `spec_generating` (feature 011). Com feedback, ele precisa
  * estar pendente de aplicação; o do checkpoint 2 é salvo com a tarefa em `impl_review`, que vai a
- * `implementing` na mesma transação (spec 012, P4).
+ * `implementing` na mesma transação (spec 012, P4); o do revisor, com a tarefa em `implementing`, sem
+ * transição (spec 014, P1).
  */
 export function planSpecSave(input: {
   issueState: IssueState;
   feedback: {
     pending: boolean;
     release: FeedbackRelease | null;
-    checkpoint: FeedbackCheckpoint;
+    checkpoint: AnyFeedbackCheckpoint;
   } | null;
 }): SpecSavePlan {
   const { feedback } = input;
   if (feedback && !feedback.pending) return { ok: false, error: "feedback_not_applicable" };
+  if (input.issueState === "implementing" && feedback?.checkpoint === "pull_request") {
+    return { ok: true, transition: null };
+  }
   if (input.issueState === "spec_generating") {
     return {
       ok: true,
@@ -333,4 +345,55 @@ export function planSpecSave(input: {
     return { ok: true, transition: { from: "impl_review", to: "implementing", actor: "user" } };
   }
   return { ok: false, error: "invalid_state" };
+}
+
+// ── Feedback do revisor terceiro (feature 014; D10, ADR-0018) ──
+
+/** Tamanho máximo do texto de um feedback (o mesmo de `FEEDBACK_LIMITS.body`, em contracts). */
+export const REVIEW_FEEDBACK_LIMIT = 10_000;
+export const REVIEW_FEEDBACK_CUT_MARK = "\n[…] (cortado)";
+
+/**
+ * Texto do feedback a partir de uma revisão com mudanças pedidas: o corpo da revisão e cada comentário com a
+ * referência (`arquivo:linha`). Nunca o trecho de código do diff. Vazio se a revisão não diz nada.
+ */
+export function reviewFeedbackBody(input: {
+  body: string | null;
+  comments: ReadonlyArray<{ path: string | null; line: number | null; body: string }>;
+}): string {
+  const parts = [
+    input.body?.trim() ?? "",
+    ...input.comments.map((comment) => {
+      const text = comment.body.trim();
+      if (!text) return "";
+      const place = comment.path ? `${comment.path}${comment.line ? `:${comment.line}` : ""} ` : "";
+      return `${place}${text}`;
+    }),
+  ].filter((part) => part !== "");
+  const text = parts.join("\n\n");
+  if (text.length <= REVIEW_FEEDBACK_LIMIT) return text;
+  return (
+    text.slice(0, REVIEW_FEEDBACK_LIMIT - REVIEW_FEEDBACK_CUT_MARK.length) +
+    REVIEW_FEEDBACK_CUT_MARK
+  );
+}
+
+export type ReviewerFeedbackDecision =
+  | { outcome: "accepted" }
+  | { outcome: "scope_change"; scope: ScopeVerdict }
+  | { outcome: "rejected_conflict"; blocking: FeedbackConflictRecord[] };
+
+/**
+ * Resultado do pedido do revisor. Conflito com regra `blocker` ou com trecho da base barra; regra `warning`
+ * não (o revisor não tem como justificar, P3). Mudança de escopo fica só registrada no feedback: não há
+ * `ScopeChange` nem ida a `needs_info` (P2). Não há override: quem responde ao revisor é o dev, no PR.
+ */
+export function decideReviewerFeedback(input: {
+  conflicts: readonly FeedbackConflictRecord[];
+  scopeChange: ScopeChangeFinding;
+}): ReviewerFeedbackDecision {
+  const blocking = input.conflicts.filter((conflict) => conflict.severity === "blocker");
+  if (blocking.length > 0) return { outcome: "rejected_conflict", blocking };
+  const scope = scopeOf(input.scopeChange);
+  return scope ? { outcome: "scope_change", scope } : { outcome: "accepted" };
 }

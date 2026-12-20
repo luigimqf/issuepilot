@@ -8,6 +8,7 @@ import type {
   GitProviderFactory,
   GitRepository,
   PullRequest,
+  PullRequestReview,
   ReviewComment,
   ReviewStatus,
 } from "../git/git-provider.js";
@@ -43,10 +44,17 @@ function repoPath(repo: string): string {
 }
 
 function toPullRequest(pr: PullResponse): PullRequest {
-  if (typeof pr.number !== "number" || !pr.html_url || !pr.head?.ref || !pr.base?.ref) {
+  if (
+    typeof pr.number !== "number" ||
+    !pr.html_url ||
+    !pr.node_id ||
+    !pr.head?.ref ||
+    !pr.base?.ref
+  ) {
     throw new IntegrationError("invalid_response", "GitHub devolveu um PR incompleto.");
   }
   return {
+    id: pr.node_id,
     number: pr.number,
     url: pr.html_url,
     draft: pr.draft ?? false,
@@ -159,20 +167,112 @@ export class GithubGitProvider implements GitProvider {
     return toPullRequest(await this.call<PullResponse>("POST", `${repoPath(repo)}/pulls`, input));
   }
 
+  async findOpenPullRequest(repo: string, head: string): Promise<PullRequest | null> {
+    const owner = repo.split("/")[0]!;
+    const query = `state=open&head=${encodeURIComponent(`${owner}:${head}`)}&per_page=1`;
+    const pulls = await this.call<PullResponse[]>("GET", `${repoPath(repo)}/pulls?${query}`);
+    return pulls?.[0] ? toPullRequest(pulls[0]) : null;
+  }
+
+  async getPullRequest(repo: string, number: number): Promise<PullRequest> {
+    return toPullRequest(await this.call<PullResponse>("GET", `${repoPath(repo)}/pulls/${number}`));
+  }
+
+  async updatePullRequest(
+    repo: string,
+    number: number,
+    input: { title: string; body: string },
+  ): Promise<void> {
+    await this.call("PATCH", `${repoPath(repo)}/pulls/${number}`, {
+      title: input.title,
+      body: input.body,
+    });
+  }
+
   async markReadyForReview(repo: string, number: number): Promise<void> {
+    await this.setDraft(repo, number, false);
+  }
+
+  async convertToDraft(repo: string, number: number): Promise<void> {
+    await this.setDraft(repo, number, true);
+  }
+
+  /** A REST não muda o rascunho de um PR: só a GraphQL, pelo `node_id`. */
+  private async setDraft(repo: string, number: number, draft: boolean): Promise<void> {
     const pr = await this.call<PullResponse>("GET", `${repoPath(repo)}/pulls/${number}`);
     if (!pr?.node_id)
       throw new IntegrationError("invalid_response", "GitHub não devolveu o id do PR.");
-    if (pr.draft === false) return;
+    if ((pr.draft ?? false) === draft) return;
+    const mutation = draft ? "convertPullRequestToDraft" : "markPullRequestReadyForReview";
     const result = await this.call<{ errors?: unknown[] }>("POST", `${GITHUB_API_URL}/graphql`, {
-      query:
-        "mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } } }",
+      query: `mutation($id: ID!) { ${mutation}(input: { pullRequestId: $id }) { pullRequest { isDraft } } }`,
       variables: { id: pr.node_id },
     });
     // A GraphQL responde 200 mesmo com erro.
     if (result?.errors?.length) {
-      throw new IntegrationError("invalid_response", "GitHub recusou marcar o PR como pronto.");
+      throw new IntegrationError(
+        "invalid_response",
+        draft
+          ? "GitHub recusou voltar o PR a rascunho."
+          : "GitHub recusou marcar o PR como pronto.",
+      );
     }
+  }
+
+  async getReview(repo: string, number: number, reviewId: string): Promise<PullRequestReview> {
+    if (!/^[0-9]+$/.test(reviewId)) throw new IntegrationError("not_found", "Revisão inválida.");
+    const path = `${repoPath(repo)}/pulls/${number}/reviews/${reviewId}`;
+    const review = await this.call<{
+      id?: number;
+      state?: string;
+      body?: string | null;
+      html_url?: string;
+      submitted_at?: string | null;
+      user?: { login?: string } | null;
+    }>("GET", path);
+    const state = review?.state?.toLowerCase();
+    if (
+      typeof review?.id !== "number" ||
+      !review.html_url ||
+      (state !== "approved" &&
+        state !== "changes_requested" &&
+        state !== "commented" &&
+        state !== "dismissed")
+    ) {
+      throw new IntegrationError("invalid_response", "GitHub devolveu uma revisão incompleta.");
+    }
+    // Do comentário saem o texto e a referência; o trecho do diff (`diff_hunk`) fica no GitHub.
+    const comments = await this.paginate<{
+      id?: number;
+      user?: { login?: string } | null;
+      body?: string;
+      path?: string | null;
+      line?: number | null;
+      original_line?: number | null;
+      created_at?: string;
+    }>(`${path}/comments`);
+    return {
+      id: String(review.id),
+      state,
+      author: review.user?.login ?? "",
+      body: review.body ?? "",
+      url: review.html_url,
+      submittedAt: review.submitted_at ? new Date(review.submitted_at) : null,
+      comments: comments.flatMap((c) =>
+        typeof c.id === "number"
+          ? [
+              {
+                id: String(c.id),
+                author: c.user?.login ?? "",
+                body: c.body ?? "",
+                path: c.path ?? null,
+                line: c.line ?? c.original_line ?? null,
+                createdAt: new Date(c.created_at ?? 0),
+              },
+            ]
+          : [],
+      ),
+    };
   }
 
   async getReviewStatus(repo: string, number: number): Promise<ReviewStatus> {

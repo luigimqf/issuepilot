@@ -4,13 +4,16 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createLocalEnvironment,
   executableOf,
   findExecutable,
   LOCAL_CLAUDE_MD_MAX_BYTES,
 } from "../src/local-checks.js";
+
+// Git de verdade: com a máquina ocupada (`pnpm test` roda os pacotes em paralelo), 5 s não bastam.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const dirs: string[] = [];
 const tempDir = () => {

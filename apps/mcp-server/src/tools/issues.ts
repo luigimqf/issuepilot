@@ -7,6 +7,7 @@ import {
   executedTaskLines,
   gateReportLines,
   ISSUE_INTAKE_MESSAGES,
+  PR_MESSAGES,
   ISSUE_STATES,
   ISSUE_TYPES,
   issueKeySchema,
@@ -133,8 +134,9 @@ export function registerIssueTools(server: McpServer, deps: ToolDeps): void {
             ...(missing.length > 0 ? [`Campos faltando: ${missing.join(", ")}`] : []),
             ...specLines(issue.spec),
             ...feedbackLines(issue.feedback),
-            // O PR chega com a feature 014.
-            "Pull request: ainda não aberto.",
+            issue.pullRequest
+              ? PR_MESSAGES.showLine(issue.pullRequest.url, issue.pullRequest.state)
+              : PR_MESSAGES.showNone,
           ]),
         );
       }),

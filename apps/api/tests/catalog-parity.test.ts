@@ -215,3 +215,24 @@ describe("catálogo da spec: domínio = contrato (feature 011)", () => {
     }
   });
 });
+
+describe("PR e revisão: domínio = contrato (feature 014)", () => {
+  it("estados do PR, na mesma ordem, e o tamanho do texto de um feedback", () => {
+    expect([...domain.PULL_REQUEST_STATES]).toEqual([...contracts.PULL_REQUEST_STATES]);
+    expect(domain.REVIEW_FEEDBACK_LIMIT).toBe(contracts.FEEDBACK_LIMITS.body);
+  });
+
+  it("o texto de um feedback do revisor cabe no schema do feedback, mesmo cortado", () => {
+    const text = domain.reviewFeedbackBody({ body: "x".repeat(50_000), comments: [] });
+    expect(text.length).toBeLessThanOrEqual(contracts.FEEDBACK_LIMITS.body);
+  });
+
+  it("os checkpoints de feedback do domínio são os do contrato", () => {
+    const states: Record<string, string> = {
+      ...domain.FEEDBACK_CHECKPOINT_STATES,
+      pull_request: "pr_draft",
+    };
+    for (const checkpoint of contracts.CHECKPOINTS)
+      expect(states[checkpoint], checkpoint).toBeDefined();
+  });
+});

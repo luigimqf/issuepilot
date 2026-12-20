@@ -47,7 +47,7 @@ Funcionalidade: Implementação incremental
   Cenário: Estado errado
     Dado "PAG-42" em "spec_review"
     Quando rodo o dev da tarefa sem rodar os gates
-    Então vejo "A implementação só pode rodar nos estados spec_approved, implementing ou escalated."
+    Então vejo "A implementação só pode rodar nos estados spec_approved, implementing ou escalated, ou em in_code_review com mudanças pedidas pelo revisor."
 
   Cenário: Outro repositório do mesmo projeto
     Dado "PAG-42" em "spec_approved" com T-1, T-2 e T-3 "pending"

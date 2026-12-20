@@ -17,7 +17,7 @@ import { registerImplementationTools } from "./tools/implementation.js";
 import { registerIssueTools } from "./tools/issues.js";
 import { registerKnowledgeTool } from "./tools/knowledge.js";
 import { registerLoginTools } from "./tools/login.js";
-import { registerPendingTools } from "./tools/pending.js";
+import { registerPullRequestTools } from "./tools/pull-requests.js";
 import { registerRulesTool } from "./tools/rules.js";
 import { registerSpecTools } from "./tools/specs.js";
 import { registerWorkflowTools } from "./tools/workflow.js";
@@ -83,7 +83,7 @@ export function createServer(overrides: Partial<ServerDeps> = {}): McpServer {
   registerFeedbackTools(server, deps);
   registerImplementationTools(server, deps);
   registerGateTools(server, deps);
-  registerPendingTools(server, deps);
+  registerPullRequestTools(server, deps);
   return server;
 }
 

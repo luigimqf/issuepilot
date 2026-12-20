@@ -178,6 +178,7 @@ describe("registro das ferramentas", () => {
       "get_issue",
       "get_issue_context",
       "get_issue_status",
+      "get_pull_request_context",
       "get_rules",
       "list_issues",
       "login_start",
@@ -355,8 +356,12 @@ describe("transition_issue e add_issue_comment (feature 009)", () => {
 describe("verificação comum a toda ferramenta", () => {
   it("sem token: pede o login e não chama a API", async () => {
     const h = await harness({ token: null });
-    for (const tool of ["list_issues", "open_pull_request", "get_rules"]) {
-      expect(await h.call(tool)).toEqual({ text: TEXT.notLoggedIn, isError: true });
+    for (const [tool, args] of [
+      ["list_issues", {}],
+      ["get_pull_request_context", { issueKey: "PAG-42" }],
+      ["get_rules", {}],
+    ] as const) {
+      expect(await h.call(tool, args)).toEqual({ text: TEXT.notLoggedIn, isError: true });
     }
     expect(h.calls).toHaveLength(0);
   });
@@ -376,7 +381,7 @@ describe("verificação comum a toda ferramenta", () => {
 
   it("Auditor numa ferramenta de pipeline: o papel não permite", async () => {
     const h = await harness({ routes: [session(AUDITOR)] });
-    expect(await h.call("open_pull_request", { issueKey: "PAG-42" })).toEqual({
+    expect(await h.call("get_pull_request_context", { issueKey: "PAG-42" })).toEqual({
       text: TEXT.noPipeline,
       isError: true,
     });
@@ -385,7 +390,7 @@ describe("verificação comum a toda ferramenta", () => {
   it("Developer de outro projeto numa ferramenta de pipeline: o papel não permite neste projeto", async () => {
     const other = me([{ permission: "pipeline.execute", projectId: OTHER_PROJECT }]);
     const h = await harness({ routes: [session(other)] });
-    expect(await h.call("open_pull_request", { issueKey: "PAG-42" })).toEqual({
+    expect(await h.call("get_pull_request_context", { issueKey: "PAG-42" })).toEqual({
       text: TEXT.noPipeline,
       isError: true,
     });
@@ -393,16 +398,8 @@ describe("verificação comum a toda ferramenta", () => {
 
   it("Developer com a permissão, em repositório não vinculado: pede o vínculo", async () => {
     const h = await harness({ routes: [session(DEVELOPER, false)] });
-    expect(await h.call("open_pull_request", { issueKey: "PAG-42" })).toEqual({
+    expect(await h.call("get_pull_request_context", { issueKey: "PAG-42" })).toEqual({
       text: TEXT.notLinked,
-      isError: true,
-    });
-  });
-
-  it("passada a verificação, as ferramentas das próximas features dizem que ainda não existem", async () => {
-    const h = await harness({ routes: [session()] });
-    expect(await h.call("open_pull_request", { issueKey: "PAG-42" })).toEqual({
-      text: TEXT.unavailable,
       isError: true,
     });
   });
@@ -465,8 +462,8 @@ describe("verificação comum a toda ferramenta", () => {
 
   it("a sessão é conferida uma vez e reaproveitada nas chamadas seguintes", async () => {
     const h = await harness({ routes: [session()] });
-    await h.call("open_pull_request");
-    await h.call("open_pull_request");
+    await h.call("get_pull_request_context", { issueKey: "PAG-42" });
+    await h.call("get_pull_request_context", { issueKey: "PAG-42" });
     expect(h.calls.filter((c) => c.path === "/me")).toHaveLength(1);
   });
 });
@@ -510,7 +507,7 @@ describe("login por device flow", () => {
     expect(h.calls[0]).toMatchObject({
       method: "POST",
       path: "/cli/device-authorizations",
-      body: { clientLabel: "notebook-ana", pluginVersion: "0.7.0" },
+      body: { clientLabel: "notebook-ana", pluginVersion: "0.8.0" },
     });
     expect(h.calls[0]!.headers).not.toHaveProperty("authorization");
   });
@@ -686,7 +683,7 @@ describe("login por device flow", () => {
     const h = await harness({
       routes: [start, exchange(0, () => json(201, { ...issued, token: "ipcli_novo" })), session()],
     });
-    await h.call("open_pull_request");
+    await h.call("get_pull_request_context", { issueKey: "PAG-42" });
     await h.call("login_start");
     await h.call("login_wait");
     await h.call("get_rules");
@@ -930,7 +927,7 @@ describe("vínculo do repositório", () => {
       remote: "https://ana:ghp_segredo@github.com/acme/payments.git",
       routes: [session()],
     });
-    await h.call("open_pull_request", { issueKey: "PAG-42" });
+    await h.call("get_pull_request_context", { issueKey: "PAG-42" });
     const resolve = h.calls.find((c) => c.path === "/repositories/resolve")!;
     expect(resolve.query.get("remoteUrl")).toBe("https://github.com/acme/payments.git");
     expect(JSON.stringify(h.calls)).not.toContain("ghp_segredo");

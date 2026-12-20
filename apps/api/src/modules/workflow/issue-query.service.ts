@@ -8,6 +8,7 @@ import {
   feedbackStatusNotices,
   ISSUE_INTAKE_MESSAGES,
   issueNextStep,
+  pullRequestStatusNotices,
   type Issue,
   type IssueDetail,
   type IssueList,
@@ -19,6 +20,7 @@ import {
   gateRunsRepo,
   identityRepo,
   issuesRepo,
+  pullRequestsRepo,
   specsRepo,
   type DbClient,
   type IssueRow,
@@ -31,6 +33,7 @@ import { DB_CLIENT, WORKFLOW_QUEUE } from "../../infra/tokens.js";
 import { ConfigHealthService } from "../config-health/config-health.service.js";
 import { presentFeedbacks } from "../feedback/presenter.js";
 import { toUser } from "../identity/mappers.js";
+import { toPullRequest } from "../pull-requests/mappers.js";
 import { toSpec } from "../specs/mappers.js";
 import { findVisibleIssue, presentIssue, visibleProjectIds } from "./issue-access.js";
 import { editedSinceSpec, toGateRun, toIssue } from "./mappers.js";
@@ -92,19 +95,19 @@ export class IssueQueryService {
       const issue = await findVisibleIssue(tx, auth, issueKey);
       const spec = await specsRepo.findSpecByIssue(tx, issue.id);
       const feedback = await feedbacksRepo.listFeedbackByIssue(tx, issue.id);
-      // O PR chega com a feature 014.
+      const pullRequest = await pullRequestsRepo.findByIssue(tx, issue.id);
       return {
         ...(await presentIssue(tx, issue)),
         spec: spec ? toSpec(issue.externalKey, spec) : null,
         feedback: await presentFeedbacks(tx, issue, feedback),
-        pullRequest: null,
+        pullRequest: pullRequest ? toPullRequest(pullRequest) : null,
       };
     });
   }
 
   /** GET /issues/{issueKey}/status (getIssueStatus; `/issue-pilot:status`). */
   async status(auth: UserAuth, issueKey: string): Promise<IssueStatus> {
-    const { issue, spec, latestFeedback, gateRuns } = await this.db.withTenant(
+    const { issue, spec, latestFeedback, gateRuns, pullRequest } = await this.db.withTenant(
       auth.tenantId,
       async (tx) => {
         const found = await findVisibleIssue(tx, auth, issueKey);
@@ -117,6 +120,7 @@ export class IssueQueryService {
           spec: current.get(found.id) ?? null,
           latestFeedback: presented ?? null,
           gateRuns: await gateRunsRepo.listGateRuns(tx, found.id, { cycle: found.gateCycle }),
+          pullRequest: await pullRequestsRepo.findByIssue(tx, found.id),
         };
       },
     );
@@ -131,6 +135,12 @@ export class IssueQueryService {
         key: issue.externalKey,
         state: issue.state,
         latest: latestFeedback,
+        pullRequestState: pullRequest?.state ?? null,
+      }),
+      // Revisão que não virou feedback e PR fechado fora da revisão (feature 014).
+      ...pullRequestStatusNotices({
+        state: issue.state,
+        pullRequest: pullRequest ? toPullRequest(pullRequest) : null,
       }),
     );
     // Só informa: quem recusa rodar com pendência bloqueante é o `spec` (011) e o `dev` (013). É a saúde do
@@ -149,13 +159,20 @@ export class IssueQueryService {
           ? pendingGates(gateRuns, { cycle: issue.gateCycle, iteration: issue.gateIteration })
           : [],
       lastGateRuns: gateRuns.map(toGateRun),
-      nextStep: issueNextStep({
-        key: issue.externalKey,
-        state: issue.state,
-        type: issue.issueType,
-        dorResult: issue.dorResult,
-        dorMissingFields: issue.dorMissingFields,
-      }),
+      nextStep: issueNextStep(
+        {
+          key: issue.externalKey,
+          state: issue.state,
+          type: issue.issueType,
+          dorResult: issue.dorResult,
+          dorMissingFields: issue.dorMissingFields,
+        },
+        {
+          pullRequestUrl: pullRequest?.url ?? null,
+          pullRequestClosed: pullRequest?.state === "closed",
+          pullRequestChangesRequested: pullRequest?.state === "changes_requested",
+        },
+      ),
       notices,
       blockingHealthChecks: blocking,
     };

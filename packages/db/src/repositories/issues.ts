@@ -89,6 +89,20 @@ export async function findByExternalId(
   return row ?? null;
 }
 
+/**
+ * Aprovação do checkpoint 2 (feature 014): guarda o ciclo de gates atual. Vale enquanto `gate_cycle` não
+ * mudar; toda volta a `implementing` vinda de checkpoint abre um ciclo novo. `null` = a tarefa saiu de
+ * `impl_review`.
+ */
+export async function approveImplementation(tx: Tx, issue: IssueRow): Promise<IssueRow | null> {
+  const [row] = await tx
+    .update(issues)
+    .set({ implApprovedGateCycle: sql`${issues.gateCycle}`, updatedAt: sql`now()` })
+    .where(and(eq(issues.id, issue.id), eq(issues.state, "impl_review")))
+    .returning();
+  return row ?? null;
+}
+
 export interface TransitionEffectsValues {
   /** Chave ausente = não muda. */
   previousState?: IssueStateValue | null;

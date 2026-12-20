@@ -1,14 +1,11 @@
 import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from "@nestjs/common";
 import {
-  approvalInputSchema,
   issueContextQuerySchema,
   issueKeySchema,
   PLAN_TASK_CODE_PATTERN,
   planTaskChangeSchema,
   ruleConflictCheckInputSchema,
   specVersionInputSchema,
-  type ApprovalInput,
-  type Issue,
   type IssueContext,
   type IssueContextQuery,
   type PlanTask,
@@ -96,17 +93,8 @@ export class SpecsController {
     return this.planTasks.change(auth, issueKey, code, input);
   }
 
-  /** POST /issues/{issueKey}/approvals (approveCheckpoint; `/issue-pilot:approve`). */
-  @Post("approvals")
-  @HttpCode(200)
-  @RequirePermission("pipeline.execute", { anyScope: true })
-  approve(
-    @CurrentAuth() auth: UserAuth,
-    @Param("issueKey", issueKeyParam) issueKey: string,
-    @Body(new ZodPipe(approvalInputSchema)) input: ApprovalInput,
-  ): Promise<Issue> {
-    return this.specs.approve(auth, issueKey, input);
-  }
+  // `POST /issues/{issueKey}/approvals` fica no módulo `pull-requests` desde a 014: a mesma rota aprova os três
+  // checkpoints, e o do plano continua em `SpecsService.approve`.
 }
 
 @Controller("rule-conflict-checks")

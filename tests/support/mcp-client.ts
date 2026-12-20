@@ -39,6 +39,11 @@ export interface CliSessionOptions {
   files?: Record<string, string>;
   /** Faz o commit dos arquivos (feature 011: o `save_spec` grava o último commit do `CLAUDE.md`). */
   commit?: boolean;
+  /**
+   * Cria uma cópia `--bare` local e a usa como destino do `git push` de `origin` (feature 014): o endereço de
+   * leitura continua sendo `remote`, que é por onde o MCP server acha o repositório vinculado.
+   */
+  pushRemote?: boolean;
 }
 
 /** Pasta do executável do `git`: o mínimo que o MCP server precisa no `PATH` (lê o remote `origin`). */
@@ -79,6 +84,8 @@ export class CliSession {
     private readonly root: string,
     readonly projectDir: string,
     private readonly env: Record<string, string>,
+    /** Pasta da cópia `--bare` que recebe o `git push` (com `pushRemote`); nula sem ela. */
+    readonly pushRemoteDir: string | null,
   ) {}
 
   static async start(options: CliSessionOptions = {}): Promise<CliSession> {
@@ -92,6 +99,17 @@ export class CliSession {
         execFileSync("git", args, { cwd: projectDir, stdio: "ignore" });
       git("init", "--quiet", "--initial-branch=main");
       git("remote", "add", "origin", options.remote);
+    }
+    let pushRemoteDir: string | null = null;
+    if (options.remote && options.pushRemote) {
+      pushRemoteDir = join(root, "origin.git");
+      execFileSync("git", ["init", "--quiet", "--bare", "--initial-branch=main", pushRemoteDir], {
+        stdio: "ignore",
+      });
+      execFileSync("git", ["remote", "set-url", "--push", "origin", pushRemoteDir], {
+        cwd: projectDir,
+        stdio: "ignore",
+      });
     }
     for (const [name, content] of Object.entries(options.files ?? {})) {
       writeFileSync(join(projectDir, name), content);
@@ -137,7 +155,7 @@ export class CliSession {
     });
     const client = new Client({ name: "issue-pilot-tests", version: "0.0.0" });
     await client.connect(transport);
-    return new CliSession(client, root, projectDir, serverEnv);
+    return new CliSession(client, root, projectDir, serverEnv, pushRemoteDir);
   }
 
   /** Token que o MCP server guardou no cofre em arquivo (depois do login). */

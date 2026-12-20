@@ -12,7 +12,8 @@ Fatias verticais em ordem de implementação. Todas as decisões foram fechadas 
 - **012:** implementada em 2026-12-14, com o roteiro manual (Claude Code, Claude API e Jira reais) feito no mesmo dia.
 - **016:** implementada em 2026-12-15 (nasceu do roteiro manual da 012; feita antes da 013); roteiro manual com o Jira real aprovado em 2026-12-16.
 - **013:** implementada em 2026-12-17; roteiro manual aprovado no mesmo dia (achou o bug da mudança de escopo recusada, corrigido na Fase G).
-- **014–015:** spec pronta para aprovação; `plan.md` e `tasks.md` são escritos (P4b/P4c) quando chegar a vez, já com o código real das anteriores.
+- **014:** implementada em 2026-12-18; roteiro manual com o GitHub, o Jira e o Claude Code reais concluído e aprovado por Luigi em 2026-12-20 (T39).
+- **015:** spec pronta para aprovação; `plan.md` e `tasks.md` são escritos (P4b/P4c) quando chegar a vez, já com o código real das anteriores.
 
 | # | Feature | Requisitos | Depende de | Entrega |
 |---|---|---|---|---|
@@ -29,7 +30,7 @@ Fatias verticais em ordem de implementação. Todas as decisões foram fechadas 
 | 011 | [Spec e checkpoint 1](011-spec-checkpoint1/spec.md) | RF-017 | 005, 006, 008, 010 | contexto da spec e validação de conflito pelo worker (ADR-0014), `specs`/`spec_versions`/`plan_tasks`, `get_issue_context`/`check_rule_conflict`/`save_spec`/`approve_checkpoint`/`restore_spec`, `spec-writer`, `rule-guardian`, `spec` e `approve` (CP1) |
 | 012 | [Feedback, conflito e override](012-feedback-conflito/spec.md) | RF-018, RF-019, RF-020 | 011 | julgamento do feedback pelo worker (regras, base de conhecimento e critérios de aceite), `feedbacks`/`overrides`/`scope_changes`, `submit_feedback`/`request_override`, `save_spec` com `feedbackId` (ADR-0015), `feedback` (com `--justify`, `--request-override` e `--apply`), tela Aprovações pendentes |
 | 013 | [Implementação e quality gates](013-implementacao-gates/spec.md) | RF-021, RF-022 | 011, 012 | `dev`, agentes de gate, loop e escalada, CP2 |
-| 014 | [PR, checkpoint 3 e merge](014-pr-revisao/spec.md) | RF-023, RF-024 | 013 | PR draft, `pr`, CP3, webhooks de review/merge |
+| 014 | [PR, checkpoint 3 e merge](014-pr-revisao/spec.md) | RF-023, RF-024 | 013 | aprovação do CP2 e PR draft em dois passos (ADR-0018), `pull_requests`, `get_pull_request_context`/`open_pull_request`, `pr-writer`, `pr`, CP3, eventos de PR no worker, feedback do revisor aplicado pelo `dev` |
 | 015 | [Auditoria](015-console-auditoria/spec.md) | RF-025 | 001 (eventos de todas) | tela de auditoria com filtros |
 | 016 | [Contas vinculadas e primeiros passos](016-conta-jira-primeiros-passos/spec.md) | RF-029, RF-030 | 001, 002, 007, 008, 010 | tela Minha conta, vínculo da conta do Jira pelo próprio usuário (login na Atlassian), fim do campo do Admin, primeiros passos por permissão no Início. **Ordem:** depois da 012 e antes da 013 |
 

@@ -4,7 +4,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { CLAUDE_MD_REQUIRED_SECTIONS, SPEC_SECTION_TITLES } from "@issue-pilot/contracts";
+import {
+  CLAUDE_MD_REQUIRED_SECTIONS,
+  PR_BODY_SECTIONS,
+  SPEC_SECTION_TITLES,
+} from "@issue-pilot/contracts";
 import { beforeAll, describe, expect, it } from "vitest";
 import { bundle, BUNDLE_FILE, HOOK_FILE } from "../scripts/bundle.js";
 import { PLUGIN_VERSION } from "../src/version.js";
@@ -129,8 +133,9 @@ describe("manifesto e configuração do plugin", () => {
     const { field, body } = parts("commands/approve.md");
     expect(field("description")).toBeTruthy();
     expect(field("argument-hint")).toContain("--id");
+    // Desde a 014 o comando também inicia o `pr-writer` (Task/Agent), depois do checkpoint 2.
     expect(field("allowed-tools").split(", ").sort()).toEqual(
-      [tool("approve_checkpoint"), tool("restore_spec")].sort(),
+      [tool("approve_checkpoint"), tool("restore_spec"), "Task", "Agent"].sort(),
     );
     expect(body).toContain("$ARGUMENTS");
     expect(body).toContain("approve_checkpoint");
@@ -442,8 +447,7 @@ describe("manifesto e configuração do plugin", () => {
     expect(config.mcpServers["issue-pilot"]!.env.MCP_API_URL).toBe(`\${MCP_API_URL:-${fallback}}`);
   });
 
-  it("commands/approve.md não promete o checkpoint 2, e o status mostra o relatório dos gates", () => {
-    expect(parts("commands/approve.md").body).toContain("checkpoint 2");
+  it("o status mostra o relatório dos gates", () => {
     expect(parts("commands/status.md").body).toMatch(/relatório dos quality gates/);
   });
 
@@ -457,8 +461,99 @@ describe("manifesto e configuração do plugin", () => {
     expect(readme).not.toContain("Sem uma das obrigatórias");
   });
 
-  it("a versão do plugin é a 0.7.0 (implementação e quality gates)", () => {
-    expect(PLUGIN_VERSION).toBe("0.7.0");
+  // ── Feature 014: PR draft, checkpoint 3 e revisão ──
+
+  it("commands/approve.md: no checkpoint 2 aprova e delega a abertura do PR ao pr-writer; não abre o PR sozinho", () => {
+    const { field, body } = parts("commands/approve.md");
+    const allowed = field("allowed-tools");
+    // O comando não envia a branch nem abre o PR: quem chama a ferramenta é o agente.
+    expect(allowed).not.toMatch(/Bash|Write|Edit|open_pull_request|get_pull_request_context/);
+    const order = ["approve_checkpoint", "Abra o PR com o pr-writer", "`pr-writer`"].map((word) =>
+      body.indexOf(word),
+    );
+    expect(order.every((at) => at > -1)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    for (const text of ["checkpoint 2", "checkpoint 3", "/issue-pilot:pr", "pr_draft"]) {
+      expect(body, text).toContain(text);
+    }
+    expect(body).toMatch(/exatamente como veio/);
+    expect(body).toMatch(/git push/);
+  });
+
+  it("commands/pr.md: a nova tentativa só delega ao pr-writer e mostra o resultado", () => {
+    const { field, body } = parts("commands/pr.md");
+    expect(field("description")).toBeTruthy();
+    expect(field("argument-hint")).toContain("--id");
+    expect(field("allowed-tools").split(", ").sort()).toEqual(["Agent", "Task"]);
+    expect(body).toContain("$ARGUMENTS");
+    expect(body).toContain("`pr-writer`");
+    expect(body).toMatch(/exatamente como veio/);
+    expect(body).toMatch(/não aprove/i);
+    expect(body).toMatch(/git push/);
+    expect(body).toMatch(/dado/);
+  });
+
+  it("agents/pr-writer.md: lê o contexto, escreve título e resumo e abre o PR pela ferramenta; sem shell", () => {
+    const { field, body } = parts("agents/pr-writer.md");
+    expect(field("name")).toBe("pr-writer");
+    expect(field("description")).toBeTruthy();
+    const tools = field("tools");
+    for (const name of ["get_pull_request_context", "open_pull_request"]) {
+      expect(tools, name).toContain(tool(name));
+      expect(body, name).toContain(name);
+    }
+    // Lê a spec e o código para resumir; não roda comando, não edita e não muda o estado da tarefa.
+    expect(tools).not.toMatch(
+      /Bash|Write|Edit|approve_checkpoint|transition_issue|save_spec|record_gate_result/,
+    );
+    const order = ["get_pull_request_context", "open_pull_request"].map((word) =>
+      body.indexOf(word),
+    );
+    expect(order[0]).toBeLessThan(order[1]!);
+    expect(body).toContain('agent: "pr-writer"');
+    expect(body).toMatch(/exatamente como veio/);
+    expect(body).toMatch(/dado/);
+    // O que a ferramenta monta sozinha não é para o agente escrever.
+    expect(body).toMatch(/critérios de aceite/i);
+    expect(body).toMatch(/sem trecho de código/);
+    expect(body).toContain("${CLAUDE_PLUGIN_ROOT}/templates/pr.md.template");
+  });
+
+  it("templates/pr.md.template tem as seções da descrição que a ferramenta monta, na ordem", () => {
+    const template = readFileSync(resolve(plugin, "templates/pr.md.template"), "utf8");
+    const titles = [...template.matchAll(/^## (.+)$/gm)].map((match) => match[1]);
+    expect(titles).toEqual([...PR_BODY_SECTIONS]);
+  });
+
+  it("commands/dev.md: com o pedido do revisor pendente, o spec-writer salva o delta antes do implementer", () => {
+    const { body } = parts("commands/dev.md");
+    expect(body).toContain("pedido do revisor");
+    const at = body.indexOf("pedido do revisor");
+    const line = body.slice(at, body.indexOf("\n", at));
+    expect(line).toContain("`spec-writer`");
+    expect(line).toContain("start_implementation");
+    // A conferência da spec pelo comando continua valendo: quem inicia subagente é o comando.
+    expect(parts("agents/spec-writer.md").body).toContain("implementing");
+  });
+
+  it("o README descreve o pr, os checkpoints 2 e 3 e a revisão de terceiro", () => {
+    const readme = readFileSync(resolve(plugin, "README.md"), "utf8");
+    for (const text of [
+      "/issue-pilot:pr",
+      "pr-writer",
+      "get_pull_request_context",
+      "open_pull_request",
+      "checkpoint 3",
+      "Pull request review",
+    ]) {
+      expect(readme, text).toContain(text);
+    }
+    expect(readme).not.toContain("chega com a feature 014");
+    expect(readme).not.toContain("só é implementada na feature 014");
+  });
+
+  it("a versão do plugin é a 0.8.0 (PR, checkpoint 3 e revisão)", () => {
+    expect(PLUGIN_VERSION).toBe("0.8.0");
     const pkg = JSON.parse(
       readFileSync(resolve(plugin, "../apps/mcp-server/package.json"), "utf8"),
     ) as { version: string };
@@ -477,7 +572,7 @@ describe("bundle do MCP server", () => {
     await bundle();
   }, 60_000);
 
-  it("um arquivo único em plugin/server que sobe por stdio e lista as 24 ferramentas", async () => {
+  it("um arquivo único em plugin/server que sobe por stdio e lista as 25 ferramentas", async () => {
     expect(BUNDLE_FILE.replaceAll("\\", "/")).toMatch(/\/plugin\/server\/main\.js$/);
     const transport = new StdioClientTransport({
       command: process.execPath,
@@ -494,7 +589,7 @@ describe("bundle do MCP server", () => {
         name: "issue-pilot",
         version: PLUGIN_VERSION,
       });
-      expect((await client.listTools()).tools).toHaveLength(24);
+      expect((await client.listTools()).tools).toHaveLength(25);
     } finally {
       await client.close();
     }

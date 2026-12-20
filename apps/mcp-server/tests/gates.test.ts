@@ -228,11 +228,5 @@ describe("get_issue_status e approve_checkpoint com gates", () => {
     expect(status.text).toContain("T-1 concluída (aaaaaaa). Implementar T-1");
   });
 
-  it("aprovar o checkpoint 2 ainda não está disponível (P5)", async () => {
-    const { h } = await implemented({ state: "impl_review" });
-    expect(await h.call("approve_checkpoint")).toEqual(
-      refusal(GATE_MESSAGES.checkpoint2Unavailable),
-    );
-    expect(h.sent("POST", "/approvals")).toEqual([]);
-  });
+  // A aprovação do checkpoint 2 (feature 014) está em pull-requests.test.ts.
 });

@@ -6,6 +6,7 @@ import {
   branchHasIssueKey,
   GATE_MESSAGES,
   isValidBranchName,
+  PR_MESSAGES,
   WORKFLOW_MESSAGES,
   type Issue,
   type IssueCommentInput,
@@ -14,6 +15,7 @@ import {
 import {
   appendEvent,
   issuesRepo,
+  pullRequestsRepo,
   repositoriesRepo,
   specsRepo,
   type DbClient,
@@ -25,6 +27,7 @@ import {
   hasDedicatedRoute,
   invalidTransitionMessage,
   pendingDelta,
+  reviewAllowsImplementation,
   TRANSITION_ACTOR_NOT_ALLOWED_MESSAGE,
   type TransitionActor,
   type TransitionEffects,
@@ -36,6 +39,7 @@ import type { UserAuth } from "../../common/guards/auth.types.js";
 import type { WorkflowQueue } from "../../infra/queues.js";
 import { DB_CLIENT, WORKFLOW_QUEUE } from "../../infra/tokens.js";
 import { ConfigHealthService } from "../config-health/config-health.service.js";
+import { pendingFeedbackApplications } from "../feedback/presenter.js";
 import { findIssueRepository } from "../specs/spec-context.service.js";
 import { findExecutableIssue, presentIssue } from "./issue-access.js";
 
@@ -154,6 +158,22 @@ async function assertImplementable(
   input: IssueTransitionInput,
 ): Promise<void> {
   const key = issue.externalKey;
+  // Da revisão, só depois de o revisor pedir mudanças (feature 014, 2026-12-19): o webhook registra o pedido
+  // e é o dev quem volta a implementar.
+  if (issue.state === "in_code_review") {
+    const pullRequest = await pullRequestsRepo.findByIssue(tx, issue.id);
+    const pending = (await pendingFeedbackApplications(tx, issue)).some(
+      (item) => item.feedback.source === "reviewer",
+    );
+    if (
+      !reviewAllowsImplementation({
+        pullRequestState: pullRequest?.state ?? null,
+        reviewerFeedbackPending: pending,
+      })
+    ) {
+      throw ApiError.conflict(PR_MESSAGES.noChangesRequested(key));
+    }
+  }
   // Os dois são obrigatórios para este destino (schema do corpo).
   const branchName = input.branchName!;
   if (!isValidBranchName(branchName) || !branchHasIssueKey(branchName, key)) {
@@ -188,6 +208,16 @@ async function assertPlanExecuted(tx: Tx, issue: IssueRow): Promise<void> {
   const pending = pendingDelta(spec?.tasks ?? []);
   if (pending.length > 0) {
     throw ApiError.conflict(GATE_MESSAGES.pendingDelta(pending.map((task) => task.code)));
+  }
+  // O pedido aceito do revisor ainda não virou versão da spec (feature 014, P1): sem o delta, os gates
+  // aprovariam o mesmo código que ele pediu para mudar.
+  const review = (await pendingFeedbackApplications(tx, issue)).find(
+    (item) => item.feedback.source === "reviewer",
+  );
+  if (review) {
+    throw ApiError.conflict(
+      PR_MESSAGES.reviewerDeltaPending(review.feedback.reviewerLogin ?? "", issue.externalKey),
+    );
   }
 }
 

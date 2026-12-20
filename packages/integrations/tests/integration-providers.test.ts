@@ -1,10 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
 import {
   createIntegrationProviders,
   FAKE_GITHUB_COMMITS,
   FAKE_GITHUB_REPOSITORIES,
   FAKE_JIRA_SECOND_SITE,
   FAKE_JIRA_SITE,
+  FakeGithubSharedStore,
   FakeIntegrations,
   GITHUB_REQUIRED_PERMISSIONS,
   isIntegrationError,
@@ -138,7 +142,12 @@ function describeIssueTrackerContract(
 /** Contrato de GitProvider (mesma regra: no CI, fake ou `fetch` falso). */
 function describeGitProviderContract(
   name: string,
-  setup: () => { provider: GitProvider; repo: string },
+  setup: () => {
+    provider: GitProvider;
+    repo: string;
+    /** O revisor envia uma revisão com mudanças pedidas e um comentário; devolve o id dela. */
+    seedReview: (number: number) => string;
+  },
 ) {
   describe(`contrato GitProvider: ${name}`, () => {
     it("lista repositórios da instalação", async () => {
@@ -172,6 +181,67 @@ function describeGitProviderContract(
       expect(await provider.getReviewStatus(repo, pr.number)).toBe("pending");
       expect(await provider.listReviewComments(repo, pr.number)).toEqual([]);
     });
+
+    it("PR da tarefa: acha pela branch, lê, atualiza a descrição e volta a draft (feature 014)", async () => {
+      const { provider, repo } = setup();
+      expect(await provider.findOpenPullRequest(repo, "ip/PAG-2")).toBeNull();
+      const opened = await provider.openPullRequest(repo, {
+        title: "PAG-2: Pix",
+        body: "v1",
+        head: "ip/PAG-2",
+        base: "main",
+        draft: true,
+      });
+      expect(opened.id).toMatch(/\S/);
+      expect(await provider.findOpenPullRequest(repo, "ip/PAG-2")).toMatchObject({
+        id: opened.id,
+        number: opened.number,
+      });
+      await provider.markReadyForReview(repo, opened.number);
+      expect(await provider.getPullRequest(repo, opened.number)).toMatchObject({
+        draft: false,
+        state: "open",
+      });
+      await provider.updatePullRequest(repo, opened.number, { title: "PAG-2: Pix v2", body: "v2" });
+      await provider.convertToDraft(repo, opened.number);
+      // Converter de novo um PR que já é draft não é erro.
+      await provider.convertToDraft(repo, opened.number);
+      expect(await provider.getPullRequest(repo, opened.number)).toMatchObject({
+        id: opened.id,
+        draft: true,
+        state: "open",
+        head: "ip/PAG-2",
+      });
+      await rejectsWith(provider.getPullRequest(repo, 9999), "not_found");
+    });
+
+    it("lê uma revisão com o corpo e os comentários dela (feature 014)", async () => {
+      const { provider, repo, seedReview } = setup();
+      const pr = await provider.openPullRequest(repo, {
+        title: "PAG-3",
+        body: "Spec",
+        head: "ip/PAG-3",
+        base: "main",
+        draft: false,
+      });
+      const reviewId = seedReview(pr.number);
+      const review = await provider.getReview(repo, pr.number, reviewId);
+      expect(review).toMatchObject({
+        id: reviewId,
+        state: "changes_requested",
+        author: "rita",
+        body: "Trocar o cron por fila.",
+      });
+      expect(review.url).toContain(String(pr.number));
+      expect(review.comments).toEqual([
+        expect.objectContaining({
+          body: "Pode disparar duas vezes.",
+          path: "src/pix.ts",
+          line: 12,
+        }),
+      ]);
+      await rejectsWith(provider.getReview(repo, pr.number, "404404"), "not_found");
+    });
   });
 }
 
@@ -193,7 +263,32 @@ describeGitProviderContract("fake", () => {
     { id: "1", fullName: "acme/pagamentos", defaultBranch: "main", private: true },
   ]);
   fake.state.branchHeads.set("acme/pagamentos@main", "d".repeat(40));
-  return { provider: fake.git.create({ installationId: "123" }), repo: "acme/pagamentos" };
+  return {
+    provider: fake.git.create({ installationId: "123" }),
+    repo: "acme/pagamentos",
+    seedReview: (number) => {
+      const id = String(7000 + number);
+      fake.state.addReview("acme/pagamentos", number, {
+        id,
+        state: "changes_requested",
+        author: "rita",
+        body: "Trocar o cron por fila.",
+        url: `https://github.com/acme/pagamentos/pull/${number}#pullrequestreview-${id}`,
+        submittedAt: "2026-12-18T12:00:00.000Z",
+        comments: [
+          {
+            id: `${id}1`,
+            author: "rita",
+            body: "Pode disparar duas vezes.",
+            path: "src/pix.ts",
+            line: 12,
+            createdAt: "2026-12-18T12:00:00.000Z",
+          },
+        ],
+      });
+      return id;
+    },
+  };
 });
 
 /** Seções obrigatórias do CLAUDE.md (D11); a regra em si é testada no domínio. */
@@ -623,5 +718,61 @@ describe("fake do Jira em outro processo (worker do e2e, feature 009)", () => {
   it('o fake tem o status "Aprovado" dos cenários de RF-014', async () => {
     const statuses = await fakeWith(false).issueTracker.create(connection).listStatuses("PAG");
     expect(statuses.map((s) => s.name)).toContain("Aprovado");
+  });
+});
+
+describe("fake do GitHub: PRs numa pasta compartilhada (e2e, feature 014)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "issue-pilot-fake-github-"));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const REPO = "acme/payments";
+  const options = {
+    jiraRedirectUri: JIRA_CALLBACK,
+    githubRedirectUri: GITHUB_CALLBACK,
+    remoteInstallations: true,
+    sharedDir: dir,
+  };
+  const pr = { title: "PAG-1: Pix", body: "v1", head: "feat/PAG-1-pix", base: "main", draft: true };
+
+  it("o PR aberto num processo é visto pelo outro, e cada instalação tem os seus", async () => {
+    const api = new FakeIntegrations(options).git.create({ installationId: "501" });
+    const worker = new FakeIntegrations(options).git.create({ installationId: "501" });
+    const opened = await api.openPullRequest(REPO, pr);
+    expect(await worker.getPullRequest(REPO, opened.number)).toMatchObject({ draft: true });
+    await worker.markReadyForReview(REPO, opened.number);
+    expect((await api.getPullRequest(REPO, opened.number)).draft).toBe(false);
+    const other = new FakeIntegrations(options).git.create({ installationId: "502" });
+    expect(await other.findOpenPullRequest(REPO, pr.head)).toBeNull();
+    expect((await other.openPullRequest(REPO, pr)).number).toBe(1);
+  });
+
+  it("o teste prepara a revisão, a recusa e o head da branch", async () => {
+    const store = new FakeGithubSharedStore(dir, "503", REPO);
+    const git = new FakeIntegrations(options).git.create({ installationId: "503" });
+    store.setFailure("open_pull_request");
+    await rejectsWith(git.openPullRequest(REPO, pr), "invalid_response");
+    store.setFailure(null);
+    const opened = await git.openPullRequest(REPO, pr);
+    expect(store.pullRequests()).toEqual([
+      expect.objectContaining({ number: opened.number, title: pr.title, body: "v1", draft: true }),
+    ]);
+    store.setBranchHead(pr.head, "c".repeat(40));
+    expect(await git.getBranchHead(REPO, pr.head)).toBe("c".repeat(40));
+    // O head lido de uma cópia --bare local: é o que o `git push` do cenário atualiza.
+    const bare = join(dir, "origin.git");
+    mkdirSync(join(bare, "refs", "heads", "feat"), { recursive: true });
+    writeFileSync(join(bare, "refs", "heads", "feat", "PAG-9-pix"), `${"e".repeat(40)}\n`);
+    store.setRemote(bare);
+    expect(await git.getBranchHead(REPO, "feat/PAG-9-pix")).toBe("e".repeat(40));
+    await rejectsWith(git.getBranchHead(REPO, "feat/nao-existe"), "not_found");
+  });
+
+  it("PR fechado não é mais achado pela branch", async () => {
+    const store = new FakeGithubSharedStore(dir, "504", REPO);
+    const git = new FakeIntegrations(options).git.create({ installationId: "504" });
+    const opened = await git.openPullRequest(REPO, pr);
+    store.savePullRequests(store.pullRequests().map((item) => ({ ...item, state: "closed" })));
+    expect(await git.findOpenPullRequest(REPO, pr.head)).toBeNull();
+    expect((await git.getPullRequest(REPO, opened.number)).state).toBe("closed");
+    expect((await git.openPullRequest(REPO, pr)).number).toBe(opened.number + 1);
   });
 });

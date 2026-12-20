@@ -91,10 +91,6 @@ const targetIds = (rows: readonly FeedbackRow[], overrides: readonly OverrideRow
   ],
 });
 
-/** Só `plan` e `implementation` são do dev; o feedback do revisor (feature 014) não tem checkpoint aplicável. */
-const devCheckpoint = (checkpoint: FeedbackRow["checkpoint"]) =>
-  checkpoint === "pull_request" ? null : checkpoint;
-
 function toOverride(
   row: OverrideRow,
   feedback: FeedbackRow,
@@ -173,26 +169,22 @@ export async function feedbackApplications(
   const scopeByFeedback = new Map(scopeRows.map((row) => [row.feedbackId, row]));
   const spec = (await specsRepo.currentVersionsByIssue(tx, [issue.id])).get(issue.id) ?? null;
   return rows.map((feedback) => {
-    const checkpoint = devCheckpoint(feedback.checkpoint);
-    const release = checkpoint
-      ? feedbackRelease({
-          outcome: feedback.outcome,
-          scopeChangeStatus: scopeByFeedback.get(feedback.id)?.status ?? null,
-        })
-      : null;
+    // O do revisor (feature 014) só é liberado quando aceito: não tem override nem `ScopeChange`.
+    const release = feedbackRelease({
+      outcome: feedback.outcome,
+      scopeChangeStatus: scopeByFeedback.get(feedback.id)?.status ?? null,
+    });
     return {
       feedback,
       release,
-      pending:
-        checkpoint !== null &&
-        isFeedbackPendingApplication({
-          release,
-          checkpoint,
-          resultingSpecVersion: feedback.resultingSpecVersion,
-          createdAt: feedback.createdAt,
-          currentSpecVersionCreatedAt: spec?.createdAt ?? null,
-          issueState: issue.state,
-        }),
+      pending: isFeedbackPendingApplication({
+        release,
+        checkpoint: feedback.checkpoint,
+        resultingSpecVersion: feedback.resultingSpecVersion,
+        createdAt: feedback.createdAt,
+        currentSpecVersionCreatedAt: spec?.createdAt ?? null,
+        issueState: issue.state,
+      }),
     };
   });
 }
@@ -231,11 +223,16 @@ export async function presentFeedbacks(
       source: row.source,
       author: row.authorUserId ? (users.get(row.authorUserId) ?? null) : null,
       reviewerLogin: row.reviewerLogin,
+      reviewUrl: row.externalReviewUrl,
       body: row.body,
       outcome: row.outcome,
       conflicts: row.conflicts.map((conflict) => toConflict(conflict, targets)),
       warningJustification: row.warningJustification,
       scopeChange: scope ? toScopeChange(scope, row, issue, users) : null,
+      // Pedido do revisor que muda o escopo (feature 014, P2): os critérios ficam no feedback, sem `ScopeChange`.
+      ...(row.source === "reviewer" && row.outcome === "scope_change"
+        ? { affectedAcceptanceCriteria: row.scopeVerdict?.affectedAcceptanceCriteria ?? [] }
+        : {}),
       overrides: overrides
         .filter((item) => item.feedbackId === row.id)
         .map((item) => toOverride(item, row, issue, users, targets)),
