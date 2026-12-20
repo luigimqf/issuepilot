@@ -348,6 +348,25 @@ describe("POST /issues/{issueKey}/pull-request — PR novo", () => {
     expect((await findIssue(t.db, f.tenant.id, issue.id))!.state).toBe("pr_draft");
   });
 
+  it("feedback aceito depois da aprovação e antes da abertura → 409 com o texto de P7, e nada é aberto", async () => {
+    const issue = await approvedForPullRequest(t, f);
+    const key = issue.externalKey;
+    const feedback = await ok(send(t, f, key, "usar fila em vez de cron"), 201);
+    expect(feedback).toMatchObject({ outcome: "accepted", pendingApplication: true });
+    const res = await openPullRequest(t, f, key);
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({
+      code: "CONFLICT",
+      message: PR_MESSAGES.feedbackNotApplied(key),
+    });
+    expect((await findIssue(t.db, f.tenant.id, issue.id))!.state).toBe("impl_review");
+    expect(await rowOf(issue.id)).toBeNull();
+    // A recusa vem antes de qualquer chamada ao GitHub.
+    expect([...github().pullRequests.values()].filter((pr) => pr.head === branchOf(key))).toEqual(
+      [],
+    );
+  });
+
   it("fila do comentário fora → 503 e nada gravado; a nova tentativa adota o PR já aberto no GitHub", async () => {
     const issue = await approvedForPullRequest(t, f);
     const key = issue.externalKey;

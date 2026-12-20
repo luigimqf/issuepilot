@@ -237,6 +237,11 @@ Funcionalidade: PR e revisão
   - O tempo em `in_code_review` passa a incluir a espera pelo dev; o que separa "esperando o revisor" de "esperando o dev" é o estado do PR e o evento `pull_request.review_submitted`.
   - **Textos novos, confirmados por Luigi em 2026-12-19:** as duas últimas linhas da tabela "Textos da interface".
 
+- 2026-12-20 — **Correções da revisão independente:**
+  - P7 também vale na abertura do PR: com um feedback liberado depois da aprovação do checkpoint 2 e ainda sem versão (a abertura anterior falhou e o dev enviou um feedback), `POST /issues/{issueKey}/pull-request` responde 409 com o mesmo texto de P7 ("Há um feedback aceito que ainda não foi aplicado. …"), antes de qualquer chamada ao GitHub. Sem isso, o PR era aberto e o feedback perdia a vez sem aviso. **Texto reaproveitado, confirmado por Luigi em 2026-12-20:** a frase termina em "antes de aprovar" e não segue o formato "Não foi possível abrir o PR: {motivo}."
+  - O login do revisor só entra no evento se tiver o formato de um login do GitHub (letras, números, hífen, `_` e o sufixo `[bot]`, até 100 caracteres); revisão com outro login fica `ignored`.
+  - Contrato: saiu do modelo de dados o `trigger` `review` do `issue.transitioned` (não existe desde 2026-12-19), e `getPullRequestContext` passou a dizer que a convenção de PR é a do perfil do projeto.
+
 ## Perguntas em aberto
 
 <!-- O agente NÃO deve implementar nada que dependa de um item desta lista. -->

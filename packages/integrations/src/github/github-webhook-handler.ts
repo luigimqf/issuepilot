@@ -82,6 +82,9 @@ const REVIEW_EVENTS: Record<string, string> = {
   changes_requested: "pull_request.changes_requested",
 };
 
+/** Login do GitHub: letras, números e hífen; `_` nas contas gerenciadas e `[bot]` nos apps. */
+export const REVIEWER_LOGIN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}(\[bot\])?$/;
+
 function reviewEvents(payload: Record<string, unknown>): WebhookEvent[] {
   const target = pullRequestOf(payload);
   const { review } = payload;
@@ -92,7 +95,8 @@ function reviewEvents(payload: Record<string, unknown>): WebhookEvent[] {
   const login = isRecord(review.user) ? review.user.login : undefined;
   const url = review.html_url;
   if (!type || (typeof id !== "number" && typeof id !== "string")) return [];
-  if (typeof login !== "string" || login === "") return [];
+  // O login aparece nos avisos do status e nos eventos: só o formato de um login do GitHub entra.
+  if (typeof login !== "string" || !REVIEWER_LOGIN.test(login)) return [];
   // O link vai para o aviso do status: só um endereço https entra.
   if (typeof url !== "string" || !/^https:\/\/\S+$/.test(url)) return [];
   return [

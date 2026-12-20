@@ -96,7 +96,7 @@ function parseEvent(raw: unknown): ParsedEvent | null {
     typeof reviewId !== "string" ||
     !/^[0-9]+$/.test(reviewId) ||
     typeof reviewerLogin !== "string" ||
-    reviewerLogin === "" ||
+    !/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}(\[bot\])?$/.test(reviewerLogin) ||
     typeof reviewUrl !== "string" ||
     !/^https:\/\/\S+$/.test(reviewUrl)
   ) {

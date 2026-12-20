@@ -2623,6 +2623,9 @@ paths:
         tem um PR: {url}." se ela já tem um PR aberto, ou "O PR só pode ser aberto no checkpoint 2
         (impl_review).") e o checkpoint 2 aprovado no ciclo de gates atual (`approveCheckpoint` com
         `implementation`; senão 409 CONFLICT, "Aprove a implementação antes: /issue-pilot:approve --id {key}.").
+        Com um feedback liberado depois da aprovação e ainda sem versão → 409 CONFLICT, com o mesmo texto da
+        aprovação ("Há um feedback aceito que ainda não foi aplicado. Rode /issue-pilot:feedback --id {key}
+        --apply antes de aprovar."), antes de qualquer chamada ao GitHub e de novo na gravação.
         As demais recusas trazem a mensagem "Não foi possível abrir o PR: {motivo}. Tente de novo com
         /issue-pilot:pr --id {key}.": o título precisa citar a chave da tarefa (400); `headBranch` precisa ser a
         branch da tarefa (409 CONFLICT); o head da branch no GitHub precisa ser o commit avaliado pelos gates da
@@ -2671,8 +2674,8 @@ paths:
       description: |
         Exige `pipeline.execute` no projeto da tarefa (tarefa que o usuário não enxerga → 404). Não lê o issue
         tracker nem chama a IA. Traz a aprovação do checkpoint 2 no ciclo atual, o commit aprovado pelos gates
-        (nulo sem rodada aprovada), a branch, o repositório da spec, o padrão de PR da empresa e a convenção do
-        perfil efetivo do repositório, os critérios de aceite da versão atual, os resultados dos gates da última
+        (nulo sem rodada aprovada), a branch, o repositório da spec, o padrão de PR da empresa e a convenção de
+        PR do perfil do projeto, os critérios de aceite da versão atual, os resultados dos gates da última
         rodada e o PR da tarefa, se houver. Os textos do tenant passam pela varredura de segredos. Tarefa sem
         spec → 409 CONFLICT.
       operationId: getPullRequestContext

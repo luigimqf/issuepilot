@@ -697,6 +697,19 @@ describe("pull_requests e a revisão no feedback (feature 014)", () => {
             'https://github.com/acme/payments/pull/8', 'feat/PAG-42-pix', 'main', 'draft')`,
       );
     await expect(insert(acme.issueId, 8)).rejects.toThrow(/pull_requests_issue_key/);
+    // Outra tarefa do tenant não pode ficar com o número de um PR já gravado no mesmo repositório (o 7 do seed).
+    const otherIssueId = randomUUID();
+    await asTenant(
+      app,
+      acme.tenantId,
+      (
+        tx,
+      ) => tx`insert into issues (id, tenant_id, project_id, external_provider, external_id, external_key,
+          external_url, title, issue_type, state, state_changed_at)
+        values (${otherIssueId}, ${acme.tenantId}, ${acme.projectId}, 'jira', ${otherIssueId}, 'PAG-2',
+          'https://acme.atlassian.net/browse/PAG-2', 'Outra tarefa', 'feature', 'ready', now())`,
+    );
+    await expect(insert(otherIssueId, 7)).rejects.toThrow(/pull_requests_repository_number_key/);
   });
 
   it("o app_user atualiza o PR, mas não o apaga", async () => {

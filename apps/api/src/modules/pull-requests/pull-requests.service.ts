@@ -205,6 +205,11 @@ export class PullRequestsService {
         );
       }
       if (!isApproved(issue)) throw ApiError.conflict(PR_MESSAGES.approveFirst(key));
+      // Feedback liberado depois da aprovação (a abertura anterior falhou e o dev enviou um): abrir o PR o
+      // faria perder a vez sem aviso, como na aprovação (P7).
+      if ((await pendingFeedbackApplications(tx, issue)).length > 0) {
+        throw ApiError.conflict(PR_MESSAGES.feedbackNotApplied(key));
+      }
       if (!titleHasIssueKey(input.title, key)) {
         const message = PR_MESSAGES.openFailed(PR_MESSAGES.reasons.titleWithoutKey(key), key);
         throw ApiError.validation(message, [{ field: "title", message }]);
@@ -275,6 +280,10 @@ export class PullRequestsService {
         const locked = await issuesRepo.findById(tx, issue.id, { lock: "update" });
         if (!locked || locked.state !== "impl_review" || !isApproved(locked)) {
           throw invalidTransition(locked?.state ?? issue.state, "pr_draft");
+        }
+        // Conferido de novo com a linha travada: o feedback pode ter chegado durante as chamadas ao GitHub.
+        if ((await pendingFeedbackApplications(tx, locked)).length > 0) {
+          throw ApiError.conflict(PR_MESSAGES.feedbackNotApplied(key));
         }
         const decision = decideTransition({
           from: locked.state,

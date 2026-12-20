@@ -60,7 +60,7 @@ export const PR_MESSAGES = {
   /** 409 do checkpoint 3 (P6). */
   unevaluatedCommits:
     "O PR tem commits que não passaram pelos quality gates. Rode /issue-pilot:feedback ou desfaça os commits.",
-  /** 409 do checkpoint 2 (P7). */
+  /** 409 do checkpoint 2 e da abertura do PR com um feedback liberado depois da aprovação (P7). */
   feedbackNotApplied: (key: string) =>
     `Há um feedback aceito que ainda não foi aplicado. Rode /issue-pilot:feedback --id ${key} --apply antes de aprovar.`,
   /** Motivos de `openFailed` e de `readyFailed`: entram no meio da frase, sem maiúscula nem ponto. */
@@ -94,8 +94,6 @@ export const PR_MESSAGES = {
   /** Próximo passo de `escalated` quando o PR foi fechado sem merge. */
   escalatedClosed: (key: string) =>
     `PR fechado sem merge. Rode /issue-pilot:dev --id ${key} para retomar; a aprovação abre um PR novo.`,
-  /** Motivo gravado no evento da escalada. */
-  closedUnmergedReason: "PR fechado sem merge",
   showLine: (url: string, state: PullRequestState) => `Pull request: ${url} (${state}).`,
   showNone: "Pull request: ainda não aberto.",
 } as const;
