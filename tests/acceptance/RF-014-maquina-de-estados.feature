@@ -29,11 +29,11 @@ Funcionalidade: Máquina de estados e sincronização
 
     Exemplos:
       | de            | para          | mensagem                                                                            |
-      | ready         | implementing  | A implementação só pode rodar nos estados spec_approved, implementing ou escalated. |
+      | ready         | implementing  | A implementação só pode rodar nos estados spec_approved, implementing ou escalated, ou em in_code_review com mudanças pedidas pelo revisor. |
       | needs_info    | spec_approved | Não é possível passar de needs_info para spec_approved.                             |
       | spec_review   | pr_draft      | Não é possível passar de spec_review para pr_draft.                                 |
-      | done          | implementing  | A implementação só pode rodar nos estados spec_approved, implementing ou escalated. |
-      | quality_check | done          | Não é possível passar de quality_check para done.                                   |
+      | done          | implementing  | A implementação só pode rodar nos estados spec_approved, implementing ou escalated, ou em in_code_review com mudanças pedidas pelo revisor. |
+      | spec_review   | done          | Não é possível passar de spec_review para done.                                     |
 
   Cenário: Transição de outro ator
     Dado a tarefa em "in_code_review"

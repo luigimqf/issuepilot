@@ -1864,7 +1864,7 @@ paths:
         Qualquer usuário autenticado com algum papel no projeto da tarefa (ou no tenant inteiro); fora disso,
         404 "Tarefa não encontrada.". `spec` traz a spec atual com o plano (nulo enquanto não há spec; feature
         011). `feedback` traz o histórico de feedback da tarefa, do mais novo para o mais antigo (feature 012).
-        `pullRequest` sai `null` até a feature 014.
+        `pullRequest` traz o PR da tarefa (feature 014); nulo enquanto nenhum foi aberto.
       operationId: getIssue
       x-feature: 010-listagem-dor
       parameters:
@@ -1992,14 +1992,20 @@ paths:
         `branchName`, zera a iteração de gates e abre um ciclo novo.
 
         `implementing → quality_check` exige que não haja tarefa do plano a executar (409 CONFLICT, "Ainda há
-        tarefas do plano a executar: {códigos}.") e abre a próxima iteração de gates.
+        tarefas do plano a executar: {códigos}.") e abre a próxima iteração de gates. Com um feedback do revisor
+        aceito e ainda sem versão da spec (feature 014), também 409 CONFLICT ("O pedido do revisor {login} ainda
+        não virou versão da spec. Rode /issue-pilot:dev --id {key}.").
+
+        `in_code_review → implementing` é do dev, depois de o revisor pedir mudanças (feature 014, 2026-12-19): só
+        com o PR da tarefa em `changes_requested` ou com um pedido do revisor pendente de aplicação; senão, 409
+        CONFLICT ("{key} está em revisão e o revisor não pediu mudanças. Aguarde a revisão do PR.").
 
         Algumas transições só acontecem pelas rotas próprias
         e aqui respondem 403 FORBIDDEN ("Você não pode fazer esta transição."), com ou sem o header:
         `spec_generating → spec_review` (`saveSpecVersion`), `spec_review → spec_approved`
         (`approveCheckpoint`), desde a feature 012, `impl_review → implementing` (`saveSpecVersion` com o
-        feedback do checkpoint 2) e, desde a 013, `impl_review → pr_draft` (aprovação do checkpoint 2, na feature
-        014). Com destino `spec_generating` e origem fora de `ready`, `spec_review` e
+        feedback do checkpoint 2), desde a 013, `impl_review → pr_draft` (`openPullRequest`, depois da aprovação
+        do checkpoint 2) e, desde a 014, `pr_draft → in_code_review` (`approveCheckpoint`). Com destino `spec_generating` e origem fora de `ready`, `spec_review` e
         `escalated`, o 409 INVALID_TRANSITION traz "A spec só pode ser gerada nos estados ready, spec_review ou
         escalated.". Transições de sistema
         (entre elas `needs_info → ready` e `ready → needs_info`, da validação da Definition of Ready, e
@@ -2132,6 +2138,8 @@ paths:
         aceita em `impl_review`, e a transição é `impl_review → implementing` (em nome do dev;
         `approvedVersion` não muda). Na validação de conflito, as versões de regra com override aprovado para
         esse feedback não contam (ficam em `overriddenRuleVersionIds` no evento).
+        Feedback do revisor (checkpoint `pull_request`, feature 014): aceito com a tarefa em `implementing`; a
+        versão é gravada sem transição (o evento `spec.version_created` leva o `feedbackId`).
       operationId: saveSpecVersion
       x-permission: pipeline.execute
       x-feature: 011-spec-checkpoint1
@@ -2219,13 +2227,23 @@ paths:
       tags: [specs]
       summary: Aprovar o checkpoint atual (/issue-pilot:approve)
       description: |
-        spec_review → spec_approved (CP1); impl_review → pr_draft (CP2, abre o PR draft);
-        pr_draft → in_code_review (CP3, marca pronto para revisão).
-        Feature 011: só `checkpoint: plan`; `implementation` e `pull_request` respondem 400 até a feature 014.
-        Exige `pipeline.execute` no projeto da tarefa. Tarefa fora de `spec_review` → 409
-        INVALID_TRANSITION; `specVersion` diferente da versão atual → 409 STALE_SPEC_VERSION ("Existe uma versão
-        mais nova da spec (v{n}). Revise-a antes de aprovar."). Na mesma transação: `specs.approved_version`, a
-        transição e o evento `checkpoint.approved` (checkpoint, versão da spec e o aprovador).
+        Exige `pipeline.execute` no projeto da tarefa. O `checkpoint` precisa ser o do estado da tarefa
+        (`plan` em `spec_review`, `implementation` em `impl_review`, `pull_request` em `pr_draft`); senão 409
+        INVALID_TRANSITION. `specVersion` diferente da versão atual → 409 STALE_SPEC_VERSION ("Existe uma versão
+        mais nova da spec (v{n}). Revise-a antes de aprovar."). Quem aprova é sempre o usuário (o header de
+        agente é ignorado). Todo caso grava o evento `checkpoint.approved` (checkpoint, versão da spec e o
+        aprovador) na transação da aprovação.
+        `plan` (CP1, feature 011): `spec_review → spec_approved` e `specs.approved_version`.
+        `implementation` (CP2, feature 014): registra a aprovação da implementação (`issues.impl_approved_gate_cycle`
+        = ciclo de gates atual; o evento leva o commit aprovado) **sem transição**: quem leva a tarefa a
+        `pr_draft` é `openPullRequest`. Com um feedback liberado e ainda sem versão → 409 CONFLICT ("Há um
+        feedback aceito que ainda não foi aplicado. Rode /issue-pilot:feedback --id {key} --apply antes de
+        aprovar."). Repetir a aprovação no mesmo ciclo devolve 200 sem novo evento.
+        `pull_request` (CP3, feature 014): exige o PR da tarefa aberto e o head da branch no GitHub igual ao
+        commit aprovado pelos gates (senão 409 CONFLICT, "O PR tem commits que não passaram pelos quality gates.
+        Rode /issue-pilot:feedback ou desfaça os commits."); marca o PR como pronto para revisão no GitHub
+        (recusa ou GitHub fora do ar → 424, "Não foi possível marcar o PR como pronto: {motivo}. Tente de novo
+        com /issue-pilot:approve --id {key}.", e a tarefa continua em `pr_draft`) e faz `pr_draft → in_code_review`.
       operationId: approveCheckpoint
       x-permission: pipeline.execute
       x-feature: 011-spec-checkpoint1
@@ -2584,6 +2602,7 @@ paths:
     get:
       tags: [pull-requests]
       summary: Ver PR da tarefa
+      description: Mesma regra de acesso de `getIssue`. Tarefa sem PR → 404.
       operationId: getPullRequest
       x-feature: 014-pr-revisao
       parameters:
@@ -2600,8 +2619,23 @@ paths:
       tags: [pull-requests]
       summary: Abrir PR draft (MCP open_pull_request; /issue-pilot:pr para nova tentativa)
       description: |
-        Exige impl_review com CP2 aprovado. O head da branch precisa ser o commit avaliado pelos gates da última iteração.
-        Se a tarefa já tem PR (volta após mudanças pedidas), reaproveita-o e o converte para draft. Sempre draft no MVP. Leva a tarefa a pr_draft.
+        Exige `pipeline.execute`, a tarefa em `impl_review` (senão 409 INVALID_TRANSITION, com "Esta tarefa já
+        tem um PR: {url}." se ela já tem um PR aberto, ou "O PR só pode ser aberto no checkpoint 2
+        (impl_review).") e o checkpoint 2 aprovado no ciclo de gates atual (`approveCheckpoint` com
+        `implementation`; senão 409 CONFLICT, "Aprove a implementação antes: /issue-pilot:approve --id {key}.").
+        As demais recusas trazem a mensagem "Não foi possível abrir o PR: {motivo}. Tente de novo com
+        /issue-pilot:pr --id {key}.": o título precisa citar a chave da tarefa (400); `headBranch` precisa ser a
+        branch da tarefa (409 CONFLICT); o head da branch no GitHub precisa ser o commit avaliado pelos gates da
+        última iteração do ciclo (409 CONFLICT; branch que não existe no GitHub conta como diferente). Título e
+        corpo passam pela varredura de segredos e não são gravados. Sempre draft no MVP.
+        Sem PR, ou com o PR anterior fechado: abre um PR draft contra o branch padrão do repositório (201) e
+        pede o comentário "PR aberto para revisão: {url}" no issue tracker (fila fora → 503, nada gravado). Com
+        PR aberto (volta após mudanças pedidas): atualiza título e descrição e o converte para draft (200), sem
+        comentário. Se já existe no GitHub um PR aberto dessa branch (tentativa anterior interrompida), ele é
+        adotado. GitHub desconectado, fora do ar ou recusando → 424, com a mesma mensagem e o motivo "o GitHub
+        recusou a operação"; a tarefa continua em `impl_review`, com o checkpoint 2 aprovado.
+        Na mesma transação: a linha de `pull_requests`, o evento `pull_request.opened` ou `pull_request.reused` e
+        a transição `impl_review → pr_draft`.
       operationId: openPullRequest
       x-permission: pipeline.execute
       x-feature: 014-pr-revisao
@@ -2613,6 +2647,11 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/PullRequestInput" }
       responses:
+        "200":
+          description: PR reaproveitado (voltou a draft, com a descrição nova)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PullRequest" }
         "201":
           description: PR aberto
           content:
@@ -2624,6 +2663,33 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "424": { $ref: "#/components/responses/IntegrationUnavailable" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /issues/{issueKey}/pull-request/context:
+    get:
+      tags: [pull-requests]
+      summary: O que é preciso para escrever e abrir o PR (MCP get_pull_request_context)
+      description: |
+        Exige `pipeline.execute` no projeto da tarefa (tarefa que o usuário não enxerga → 404). Não lê o issue
+        tracker nem chama a IA. Traz a aprovação do checkpoint 2 no ciclo atual, o commit aprovado pelos gates
+        (nulo sem rodada aprovada), a branch, o repositório da spec, o padrão de PR da empresa e a convenção do
+        perfil efetivo do repositório, os critérios de aceite da versão atual, os resultados dos gates da última
+        rodada e o PR da tarefa, se houver. Os textos do tenant passam pela varredura de segredos. Tarefa sem
+        spec → 409 CONFLICT.
+      operationId: getPullRequestContext
+      x-permission: pipeline.execute
+      x-feature: 014-pr-revisao
+      parameters:
+        - $ref: "#/components/parameters/IssueKey"
+      responses:
+        "200":
+          description: Contexto do PR
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PullRequestContext" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
 
   # ───────────── audit ─────────────
   /audit-events:
@@ -2675,8 +2741,14 @@ paths:
         `installation` com a ação `deleted` (feature 009): a integração do GitHub do tenant é desconectada
         (evento `integration.disconnected`, ator `webhook`), antes da resposta (202).
         Os demais eventos de uma instalação com integração ativa (outras ações de `installation`,
-        `installation_repositories`, push em outro branch ou em repositório não vinculado, eventos de PR até a
-        feature 014): 200, com a entrega gravada como `ignored`.
+        `installation_repositories`, push em outro branch ou em repositório não vinculado, eventos de PR que a
+        pipeline não trata ou de PR que não é de uma tarefa): 200, com a entrega gravada como `ignored`.
+        Eventos de PR (feature 014), só de PR gravado em `pull_requests`: `pull_request` com as ações `closed`
+        (com ou sem merge) e `reopened`, e `pull_request_review` com a ação `submitted` e o estado `approved` ou
+        `changes_requested`. A API grava a entrega (`received`), enfileira `webhook.process` e responde 202; o
+        worker decide (transições do ator `webhook`; a revisão com mudanças pedidas é lida no GitHub e validada
+        no servidor). Fila fora: a entrega fica `failed` (código `queue`) e a resposta é 202. O texto da revisão
+        nunca vai para a fila nem para evento.
       operationId: receiveGithubWebhook
       security: []
       x-feature: 003-projetos-repositorios
@@ -3487,7 +3559,7 @@ components:
         branchName: { type: [string, "null"] }
         spec: { oneOf: [{ $ref: "#/components/schemas/Spec" }, { type: "null" }], description: nulo enquanto a tarefa não tem spec }
         feedback: { type: array, items: { $ref: "#/components/schemas/Feedback" }, description: do mais novo para o mais antigo }
-        pullRequest: { oneOf: [{ $ref: "#/components/schemas/PullRequest" }, { type: "null" }], description: nulo até a feature 014 }
+        pullRequest: { oneOf: [{ $ref: "#/components/schemas/PullRequest" }, { type: "null" }], description: nulo enquanto a tarefa não tem PR }
     IssueStatus:
       type: object
       required: [key, state, nextStep, notices]
@@ -3661,11 +3733,13 @@ components:
         source: { type: string, enum: [developer, reviewer] }
         author: { oneOf: [{ $ref: "#/components/schemas/User" }, { type: "null" }] }
         reviewerLogin: { type: [string, "null"], description: origem reviewer (GitHub) }
+        reviewUrl: { type: [string, "null"], format: uri, description: link da revisão no GitHub (origem reviewer) }
         body: { type: string }
         outcome: { $ref: "#/components/schemas/FeedbackOutcome" }
         conflicts: { type: array, items: { $ref: "#/components/schemas/RuleConflict" } }
         warningJustification: { type: [string, "null"] }
         scopeChange: { oneOf: [{ $ref: "#/components/schemas/ScopeChange" }, { type: "null" }] }
+        affectedAcceptanceCriteria: { type: array, items: { type: string }, description: "origem reviewer com `outcome: scope_change` (feature 014): os critérios de aceite que o pedido muda; não há `scopeChange`" }
         overrides: { type: array, items: { $ref: "#/components/schemas/Override" } }
         resultingSpecVersion: { type: [integer, "null"] }
         pendingApplication: { type: boolean, description: "liberado (aceito, com override aprovado ou com a mudança de escopo aprovada), ainda sem versão e com a tarefa num estado em que ele pode ser aplicado" }
@@ -3673,10 +3747,12 @@ components:
     PendingFeedback:
       type: object
       description: Feedback liberado que ainda não virou versão (o `spec-writer` o aplica e manda o `id` em `feedbackId`). O texto é dado do tenant.
-      required: [id, checkpoint, body, origin, warningJustification, overriddenRules, createdAt]
+      required: [id, checkpoint, source, reviewerLogin, body, origin, warningJustification, overriddenRules, createdAt]
       properties:
         id: { type: string, format: uuid }
         checkpoint: { $ref: "#/components/schemas/Checkpoint" }
+        source: { type: string, enum: [developer, reviewer] }
+        reviewerLogin: { type: [string, "null"], description: "origem reviewer: login no GitHub; o texto é de alguém de fora do tenant" }
         body: { type: string }
         origin: { type: string, enum: [accepted, overridden, scope_change_approved] }
         warningJustification: { type: [string, "null"] }
@@ -3790,19 +3866,57 @@ components:
       type: object
       required: [title, body, headBranch]
       properties:
-        title: { type: string, maxLength: 256 }
-        body: { type: string, maxLength: 65000, description: gerado da spec; inclui ACs, resultado dos gates e link da tarefa }
-        headBranch: { type: string }
+        title: { type: string, minLength: 1, maxLength: 256, description: precisa citar a chave da tarefa }
+        body: { type: string, minLength: 1, maxLength: 65000, description: gerado da spec; inclui ACs, resultado dos gates e link da tarefa }
+        headBranch: { type: string, minLength: 1, maxLength: 255 }
     PullRequest:
       type: object
-      required: [id, number, url, state, headBranch, baseBranch]
+      required: [id, repositoryId, number, url, state, headBranch, baseBranch, pendingReview, createdAt, updatedAt]
       properties:
         id: { type: string, format: uuid }
+        repositoryId: { type: string, format: uuid }
         number: { type: integer }
         url: { type: string, format: uri }
         state: { type: string, enum: [draft, ready_for_review, changes_requested, approved, merged, closed] }
         headBranch: { type: string }
         baseBranch: { type: string }
+        pendingReview:
+          type: [object, "null"]
+          description: "revisão com mudanças pedidas que não virou feedback (chegou com a tarefa fora de `in_code_review` ou com outro pedido do revisor ainda pendente de aplicação, ou a validação não pôde rodar); some quando a tarefa volta a `pr_draft`"
+          required: [login, url]
+          properties:
+            login: { type: string }
+            url: { type: string, format: uri }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    PullRequestContext:
+      type: object
+      required: [issue, approved, approvedCommitSha, branchName, baseBranch, repository, prStandard, prConvention, specVersion, acceptanceCriteria, gateRuns, pullRequest]
+      properties:
+        issue: { $ref: "#/components/schemas/Issue" }
+        approved: { type: boolean, description: checkpoint 2 aprovado no ciclo de gates atual }
+        approvedCommitSha: { type: [string, "null"], description: "commit dos quatro gates aprovados da última iteração do ciclo; nulo sem rodada aprovada" }
+        branchName: { type: [string, "null"] }
+        baseBranch: { type: string, description: branch padrão do repositório }
+        repository:
+          type: object
+          required: [id, fullName]
+          properties:
+            id: { type: string, format: uuid }
+            fullName: { type: string }
+        prStandard: { type: [string, "null"], description: padrão de PR do perfil da empresa }
+        prConvention: { type: [string, "null"], description: convenção de PR do perfil do projeto }
+        specVersion: { type: integer }
+        acceptanceCriteria:
+          type: array
+          items:
+            type: object
+            required: [code, text]
+            properties:
+              code: { type: string, pattern: "^AC-[1-9][0-9]*$" }
+              text: { type: string }
+        gateRuns: { type: array, items: { $ref: "#/components/schemas/GateRun" }, description: "resultados que contaram na última iteração do ciclo atual" }
+        pullRequest: { oneOf: [{ $ref: "#/components/schemas/PullRequest" }, { type: "null" }] }
 
     # ── audit ──
     DomainEvent:

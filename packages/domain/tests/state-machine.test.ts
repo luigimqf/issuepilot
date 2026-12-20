@@ -18,7 +18,7 @@ const WEBHOOK: TransitionActor = { type: "webhook" };
 const SCOPE_APPROVER: TransitionActor = { type: "scope_approver" };
 const agent = (name: string): TransitionActor => ({ type: "agent", agent: name });
 
-/** As 25 transições do glossário (specs/glossario.md › Estados e ciclos de vida) e quem pode cada uma. */
+/** As 31 transições do glossário (specs/glossario.md › Estados e ciclos de vida) e quem pode cada uma. */
 const GLOSSARY: Array<[IssueState, IssueState, string[]]> = [
   // Feature 012: quem decide a mudança de escopo no console (PO, ou Tech Lead se o tenant permitir).
   ["needs_info", "ready", ["system", "scope_approver"]],
@@ -43,11 +43,18 @@ const GLOSSARY: Array<[IssueState, IssueState, string[]]> = [
   ["impl_review", "pr_draft", ["user"]],
   ["impl_review", "needs_info", ["system"]],
   ["pr_draft", "in_code_review", ["user"]],
-  ["in_code_review", "implementing", ["webhook"]],
+  ["in_code_review", "implementing", ["user"]],
   ["in_code_review", "escalated", ["webhook"]],
   ["in_code_review", "done", ["webhook"]],
   ["escalated", "implementing", ["user"]],
   ["escalated", "spec_generating", ["user"]],
+  // Feature 014 (P4): o PR foi mergeado com a tarefa fora da revisão; o código já entrou.
+  ["pr_draft", "done", ["webhook"]],
+  ["implementing", "done", ["webhook"]],
+  ["quality_check", "done", ["webhook"]],
+  ["impl_review", "done", ["webhook"]],
+  ["escalated", "done", ["webhook"]],
+  ["needs_info", "done", ["webhook"]],
 ];
 
 const ACTORS: Array<[string, TransitionActor]> = [
@@ -61,13 +68,13 @@ const ACTORS: Array<[string, TransitionActor]> = [
 ];
 
 describe("máquina de estados", () => {
-  it("a tabela tem exatamente as 25 transições do glossário", () => {
+  it("a tabela tem exatamente as 31 transições do glossário", () => {
     expect(TRANSITIONS.map((t) => `${t.from}→${t.to}`).sort()).toEqual(
       GLOSSARY.map(([from, to]) => `${from}→${to}`).sort(),
     );
   });
 
-  it("das 144 combinações de estados, só as 25 do glossário são válidas para algum ator", () => {
+  it("das 144 combinações de estados, só as 31 do glossário são válidas para algum ator", () => {
     const valid = new Set(GLOSSARY.map(([from, to]) => `${from}→${to}`));
     let invalid = 0;
     for (const from of ISSUE_STATES) {
@@ -86,7 +93,7 @@ describe("máquina de estados", () => {
         }
       }
     }
-    expect(invalid).toBe(144 - 25);
+    expect(invalid).toBe(144 - 31);
   });
 
   it.each(GLOSSARY)("%s → %s: só os atores do glossário", (from, to, allowed) => {
@@ -100,7 +107,7 @@ describe("máquina de estados", () => {
   it.each([
     ["needs_info", "spec_approved"],
     ["spec_review", "pr_draft"],
-    ["quality_check", "done"],
+    ["spec_review", "done"],
   ] as Array<[IssueState, IssueState]>)("exemplo da spec: %s → %s é inválida", (from, to) => {
     expect(decideTransition({ from, to, actor: USER })).toEqual({ ok: false, error: "invalid" });
     expect(invalidTransitionMessage(from, to)).toBe(`Não é possível passar de ${from} para ${to}.`);
@@ -113,7 +120,7 @@ describe("máquina de estados", () => {
         error: "invalid",
       });
       expect(invalidTransitionMessage(from, "implementing")).toBe(
-        "A implementação só pode rodar nos estados spec_approved, implementing ou escalated.",
+        "A implementação só pode rodar nos estados spec_approved, implementing ou escalated, ou em in_code_review com mudanças pedidas pelo revisor.",
       );
     }
     expect(IMPLEMENTATION_WRONG_STATE_MESSAGE).toBe(
@@ -167,8 +174,10 @@ describe("máquina de estados", () => {
         "spec_review→spec_approved",
         // Feature 012: o delta do feedback do checkpoint 2 é salvo pelo `save_spec`.
         "impl_review→implementing",
-        // Feature 013: a aprovação do checkpoint 2 chega com a 014, em rota própria.
+        // Feature 013: a aprovação do checkpoint 2 abre o PR em rota própria (014).
         "impl_review→pr_draft",
+        // Feature 014: o checkpoint 3 marca o PR como pronto na rota de aprovações.
+        "pr_draft→in_code_review",
       ].sort(),
     );
   });
@@ -196,7 +205,14 @@ describe("máquina de estados", () => {
     };
     expect(reset("spec_approved", USER)).toBe(true);
     expect(reset("impl_review", USER)).toBe(true);
-    expect(reset("in_code_review", WEBHOOK)).toBe(true);
+    expect(reset("in_code_review", USER)).toBe(true);
+    // O webhook só registra o pedido do revisor: quem volta a implementar é o dev (2026-12-19).
+    expect(
+      decideTransition({ from: "in_code_review", to: "implementing", actor: WEBHOOK }),
+    ).toEqual({
+      ok: false,
+      error: "actor_not_allowed",
+    });
     expect(reset("quality_check", SYSTEM)).toBe(false);
     expect(reset("escalated", USER)).toBe(true);
   });
@@ -213,6 +229,27 @@ describe("máquina de estados", () => {
       expect(decideTransition({ from: "spec_generating", to: target, actor: SYSTEM }).ok).toBe(
         true,
       );
+    }
+  });
+});
+
+describe("máquina de estados — merge fora da revisão (feature 014, P4)", () => {
+  const WITH_PR: IssueState[] = [
+    "pr_draft",
+    "in_code_review",
+    "implementing",
+    "quality_check",
+    "impl_review",
+    "escalated",
+    "needs_info",
+  ];
+
+  it("só o webhook conclui a tarefa, e só de um estado em que o PR pode existir", () => {
+    for (const from of ISSUE_STATES) {
+      const outcome = decideTransition({ from, to: "done", actor: WEBHOOK });
+      expect(outcome.ok, from).toBe(WITH_PR.includes(from));
+      if (outcome.ok) expect(outcome.effects).toEqual({});
+      expect(decideTransition({ from, to: "done", actor: USER }).ok, from).toBe(false);
     }
   });
 });

@@ -79,7 +79,7 @@ Funcionalidade: Implementação e quality gates
   Cenário: Estado errado
     Dado "PAG-42" em "spec_review"
     Quando rodo "/issue-pilot:dev --id PAG-42"
-    Então vejo "A implementação só pode rodar nos estados spec_approved, implementing ou escalated."
+    Então vejo "A implementação só pode rodar nos estados spec_approved, implementing ou escalated, ou em in_code_review com mudanças pedidas pelo revisor."
 
   Cenário: Hook bloqueia push sem gates
     Dado "PAG-42" em "implementing" na iteração 2
@@ -137,7 +137,7 @@ Funcionalidade: Implementação e quality gates
 | Pronto para CP2 | Implementação pronta para revisão (checkpoint 2). Aprove com /issue-pilot:approve --id {key} ou envie feedback. |
 | Gate falhou | {gate} falhou: {resumo}. Corrigindo (iteração {i} de {limite}). |
 | Escalada | Os quality gates falharam {limite} vezes. A tarefa foi escalada para você. Veja o relatório com /issue-pilot:status --id {key}. |
-| Estado errado | A implementação só pode rodar nos estados spec_approved, implementing ou escalated. |
+| Estado errado | A implementação só pode rodar nos estados spec_approved, implementing ou escalated, ou em in_code_review com mudanças pedidas pelo revisor. |
 | Push bloqueado | Push bloqueado: os quality gates da iteração {i} ainda não passaram. |
 | Segredo (P10) | Segredo no commit {commit} ({tipo}). |
 | Possível segredo (P10) | Possível segredo no commit {commit} ({tipo}): confira. |
@@ -147,7 +147,7 @@ Funcionalidade: Implementação e quality gates
 | Base de vulnerabilidades fora (P10) | Não foi possível consultar o osv.dev para verificar as dependências. |
 | Outro repositório (P7) | A spec v{n} de {key} foi escrita para o repositório {repositório}. Rode /issue-pilot:dev nele. |
 | Escalada por erro (P3) | O gate {gate} não pôde rodar: {resumo}. A tarefa foi escalada para você. Resolva e rode /issue-pilot:dev --id {key}. |
-| `approve` em `impl_review` (P5) | A aprovação do checkpoint 2 ainda não está disponível nesta versão do plugin. |
+| `approve` em `impl_review` (P5) | (texto retirado na feature 014, que implementa a aprovação do checkpoint 2) |
 | Retomada (P4) | Retomando os quality gates (iteração {i} de {limite}). |
 | Mudanças sem commit no início | Há mudanças sem commit neste repositório: {arquivos}. Faça o commit ou guarde-as e rode /issue-pilot:dev de novo. |
 | Mudanças sem commit nos gates | Há mudanças sem commit: {arquivos}. Faça o commit antes dos quality gates. |
@@ -254,6 +254,7 @@ Funcionalidade: Implementação e quality gates
   3. O comentário `gitleaks:allow` na linha vale também para a verificação própria. O `security-auditor` já confere se a branch criou exceções.
   4. Reprova a vulnerabilidade classificada como `HIGH` ou `CRITICAL` no osv.dev. Sem classificação em nenhum dos registros equivalentes, continua contando como alta, menos o aviso de pacote sem manutenção, que é `info`.
   5. Se o osv.dev não responde depois de três tentativas, o gate termina em `error` e a tarefa escala (P3): passar sem verificar esconderia o problema.
+- 2026-12-19 — **Texto de "Estado errado" ampliado, aprovado por Luigi:** desde a mudança da 014 (o dev volta de `in_code_review` a `implementing` quando o revisor pede mudanças), o texto passa a ser "A implementação só pode rodar nos estados spec_approved, implementing ou escalated, ou em in_code_review com mudanças pedidas pelo revisor.", aqui e nos exemplos de RF-014 (spec 009).
 
 ## Perguntas em aberto
 

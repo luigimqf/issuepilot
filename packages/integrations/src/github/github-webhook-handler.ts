@@ -29,14 +29,77 @@ export class GithubWebhookHandler implements WebhookHandler {
   }
 
   /**
-   * Feature 009: `installation` com a ação `deleted` (o app foi desinstalado). Os eventos de PR chegam na 014;
-   * o push é tratado direto pela API (feature 003).
+   * Feature 009: `installation` com a ação `deleted` (o app foi desinstalado). Feature 014: o PR fechado (com
+   * ou sem merge) ou reaberto e a revisão enviada (aprovação ou mudanças pedidas), só com ids, o login do
+   * revisor e o link: nunca o título, a descrição nem o texto da revisão. O push é tratado direto pela API
+   * (feature 003).
    */
   toDomainEvents(payload: unknown, eventType?: string): WebhookEvent[] {
-    if (eventType !== "installation" || typeof payload !== "object" || payload === null) return [];
+    if (typeof payload !== "object" || payload === null) return [];
+    if (eventType === "pull_request") return pullRequestEvents(payload as Record<string, unknown>);
+    if (eventType === "pull_request_review")
+      return reviewEvents(payload as Record<string, unknown>);
+    if (eventType !== "installation") return [];
     const { action, installation } = payload as { action?: unknown; installation?: unknown };
     const id = (installation as { id?: unknown } | null | undefined)?.id;
     if (action !== "deleted" || (typeof id !== "number" && typeof id !== "string")) return [];
     return [{ type: "installation.deleted", externalId: String(id), data: {} }];
   }
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null;
+
+/** Repositório e número do PR de uma entrega; nulo fora do formato. */
+function pullRequestOf(
+  payload: Record<string, unknown>,
+): { repository: string; number: number } | null {
+  const { repository, pull_request: pr } = payload;
+  if (!isRecord(repository) || !isRecord(pr)) return null;
+  const id = repository.id;
+  if (typeof id !== "number" && typeof id !== "string") return null;
+  if (typeof pr.number !== "number" || !Number.isInteger(pr.number) || pr.number < 1) return null;
+  return { repository: String(id), number: pr.number };
+}
+
+function pullRequestEvents(payload: Record<string, unknown>): WebhookEvent[] {
+  const target = pullRequestOf(payload);
+  if (!target) return [];
+  const pr = payload.pull_request as Record<string, unknown>;
+  const event = (type: string, data: Record<string, unknown> = {}): WebhookEvent[] => [
+    { type, externalId: target.repository, data: { number: target.number, ...data } },
+  ];
+  if (payload.action === "closed") {
+    return event(pr.merged === true ? "pull_request.merged" : "pull_request.closed");
+  }
+  if (payload.action === "reopened")
+    return event("pull_request.reopened", { draft: pr.draft === true });
+  return [];
+}
+
+const REVIEW_EVENTS: Record<string, string> = {
+  approved: "pull_request.review_approved",
+  changes_requested: "pull_request.changes_requested",
+};
+
+function reviewEvents(payload: Record<string, unknown>): WebhookEvent[] {
+  const target = pullRequestOf(payload);
+  const { review } = payload;
+  if (!target || payload.action !== "submitted" || !isRecord(review)) return [];
+  const type =
+    typeof review.state === "string" ? REVIEW_EVENTS[review.state.toLowerCase()] : undefined;
+  const id = review.id;
+  const login = isRecord(review.user) ? review.user.login : undefined;
+  const url = review.html_url;
+  if (!type || (typeof id !== "number" && typeof id !== "string")) return [];
+  if (typeof login !== "string" || login === "") return [];
+  // O link vai para o aviso do status: só um endereço https entra.
+  if (typeof url !== "string" || !/^https:\/\/\S+$/.test(url)) return [];
+  return [
+    {
+      type,
+      externalId: target.repository,
+      data: { number: target.number, reviewId: String(id), reviewerLogin: login, reviewUrl: url },
+    },
+  ];
 }

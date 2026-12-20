@@ -1,0 +1,25 @@
+<!--
+  Descrição do pull request aberto pelo Issue-Pilot (RF-023).
+  O agente pr-writer escreve só o texto de "Resumo". As outras três seções são montadas pela ferramenta
+  open_pull_request, a partir do que o servidor registrou: não as escreva à mão.
+-->
+
+## Resumo
+
+<!-- O que a entrega faz e por quê, em poucas frases, para quem vai revisar. Sem trecho de código. -->
+
+## Critérios de aceite
+
+<!-- Um item por critério da spec, com a evidência que o acceptance-verifier registrou:
+- [x] AC-1: <critério> Evidência: <nome do teste ou arquivo:linha>
+- [ ] AC-2: <critério> Sem evidência registrada.
+-->
+
+## Quality gates
+
+<!-- O commit avaliado e uma linha por gate da última iteração (test-runner, code-reviewer, security-auditor,
+acceptance-verifier), com os achados. Só referências (arquivo:linha), nunca código. -->
+
+## Tarefa
+
+<!-- Link da tarefa no issue tracker e a versão da spec em .issue-pilot/specs/<chave>/. -->

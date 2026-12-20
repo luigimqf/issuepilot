@@ -41,8 +41,8 @@ import type {
   IntegrationProviders,
   RedisLockClient,
 } from "@issue-pilot/integrations";
-import type { DocumentStorage, Embedder } from "@issue-pilot/knowledge";
-import type { RuleConflictCache } from "@issue-pilot/rules";
+import { searchKnowledge, type DocumentStorage, type Embedder } from "@issue-pilot/knowledge";
+import { checkFeedbackConflict, type RuleConflictCache } from "@issue-pilot/rules";
 import { reconcileJiraWebhooks } from "./integrations/jira-webhooks-reconcile.js";
 import { refreshDueJiraWebhooks } from "./integrations/jira-webhooks-refresh.js";
 import {
@@ -66,6 +66,7 @@ import {
 import { processIssueSync, requeueIfPendingAfterSync } from "./workflow/issue-sync.js";
 import { timeOutSpecGenerating } from "./workflow/spec-timeout.js";
 import { sweepPendingIssueSync } from "./workflow/sync-sweep.js";
+import { processPullRequestEvents } from "./workflow/pull-request-events.js";
 import { processWebhookEvents } from "./workflow/webhook-events.js";
 import type { IssueSyncEnqueueOptions } from "./workflow/enqueue.js";
 
@@ -139,6 +140,12 @@ export const JIRA_WEBHOOKS_RECONCILE_JOB = "jira.webhooks.reconcile";
 
 /** Nunca a mensagem: erros do banco trazem parâmetros da consulta. */
 const errorName = (error: unknown) => (error instanceof Error ? error.name : "erro");
+
+/** A entrega do webhook veio do GitHub (os dados do job vêm do Redis). */
+const isGithubDelivery = (data: unknown): boolean =>
+  typeof data === "object" &&
+  data !== null &&
+  (data as { provider?: unknown }).provider === "github";
 
 /**
  * Filas atendidas por este worker. A fila `workflow` (feature 009) sincroniza as tarefas com o issue tracker,
@@ -315,6 +322,46 @@ export function createQueues(deps: WorkerDeps): QueueDefinition[] {
         }
         if (job.name === ISSUE_COMMENT_JOB) {
           return processIssueComment(deps, job.data, { lastAttempt });
+        }
+        // Entrega do GitHub sobre o PR de uma tarefa (feature 014): merge, fechamento e revisão.
+        if (job.name === WEBHOOK_EVENTS_JOB && isGithubDelivery(job.data)) {
+          return processPullRequestEvents(
+            {
+              db: deps.db,
+              providers: deps.providers,
+              enqueueIssueSync: deps.enqueueIssueSync,
+              // O mesmo motor do `rule_conflict.check` com `subject: feedback` (regras, base e critérios).
+              judgeFeedback: (data) =>
+                checkFeedbackConflict(
+                  {
+                    db: deps.db,
+                    feedbackJudge: deps.feedbackConflict,
+                    cache: deps.ruleConflictCache,
+                    cacheTtlSeconds: deps.ruleConflictCacheTtlSeconds,
+                    onCacheError: (error) =>
+                      log("warn", "cache do veredito indisponível", { error: errorName(error) }),
+                    searchChunks: ({ tenantId, query, scopes, limit }) =>
+                      searchKnowledge(
+                        { db: deps.db, embedder: deps.embedder },
+                        { tenantId, query, scopes, limit },
+                      ),
+                  },
+                  data,
+                ),
+              onEnqueueError: (issueId, error) =>
+                log("error", "falha ao enfileirar a sincronização da tarefa", {
+                  issueId,
+                  error: errorName(error),
+                }),
+              onProcessingError: (error) =>
+                log("error", "revisão do PR não processada; entrega marcada como failed", {
+                  deliveryRowId: (job.data as { deliveryRowId?: unknown })?.deliveryRowId,
+                  error: errorName(error),
+                }),
+            },
+            job.data,
+            { lastAttempt },
+          );
         }
         if (job.name === WEBHOOK_EVENTS_JOB) {
           return processWebhookEvents(

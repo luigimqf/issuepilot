@@ -13,9 +13,11 @@ import {
   FAKE_JIRA_CLIENT_ID,
   FAKE_JIRA_SITE,
   FAKE_WEBHOOK_SECRETS,
+  FakeGithubSharedStore,
   FakeJiraSharedStore,
   fakeOrganizationId,
   type FakeJiraComment,
+  type FakeReview,
   type TrackerIssue,
 } from "@issue-pilot/integrations";
 import { Queue } from "bullmq";
@@ -115,6 +117,17 @@ export interface IssueRow {
   previous_state: string | null;
   external_sync_status: string;
   external_sync_error: string | null;
+}
+
+/** PR da tarefa como os testes o leem do banco (feature 014). */
+export interface PullRequestRow {
+  id: string;
+  number: number;
+  url: string;
+  state: string;
+  head_branch: string;
+  base_branch: string;
+  pending_review_login: string | null;
 }
 
 /** Evento de domínio de uma tarefa (só o que os testes leem). */
@@ -993,6 +1006,104 @@ export class World {
       failOnStatusCode: false,
     });
     return { status: response.status(), deliveryId };
+  }
+
+  // ── Feature 014: o GitHub (fake) do tenant e o PR da tarefa ──
+
+  /** PRs, revisões e heads de um repositório do tenant na pasta compartilhada do fake do GitHub. */
+  async githubStore(tenant: TenantFixture, fullName: string): Promise<FakeGithubSharedStore> {
+    return new FakeGithubSharedStore(
+      E2E_FAKE_JIRA_DIR,
+      await this.githubInstallationId(tenant),
+      fullName,
+    );
+  }
+
+  /** O revisor envia uma revisão no PR (fake) e o GitHub entrega o `pull_request_review`. */
+  async githubReview(
+    tenant: TenantFixture,
+    fullName: string,
+    number: number,
+    review: Pick<FakeReview, "state" | "author" | "body"> & {
+      comments?: Array<{ body: string; path?: string; line?: number }>;
+    },
+  ): Promise<{ status: number; deliveryId: string; review: FakeReview }> {
+    const store = await this.githubStore(tenant, fullName);
+    const id = String(Date.now()) + String(Math.floor(Math.random() * 1000));
+    const submittedAt = new Date().toISOString();
+    const saved: FakeReview = {
+      id,
+      state: review.state,
+      author: review.author,
+      body: review.body,
+      url: `https://github.com/${fullName}/pull/${number}#pullrequestreview-${id}`,
+      submittedAt,
+      comments: (review.comments ?? []).map((comment, index) => ({
+        id: `${id}${index}`,
+        author: review.author,
+        body: comment.body,
+        path: comment.path ?? null,
+        line: comment.line ?? null,
+        createdAt: submittedAt,
+      })),
+    };
+    store.addReview(number, saved);
+    const sent = await this.sendGithubWebhook("pull_request_review", {
+      action: "submitted",
+      installation: { id: Number(await this.githubInstallationId(tenant)) },
+      repository: await this.githubRepositoryPayload(tenant, fullName),
+      pull_request: { number },
+      review: {
+        id: Number(id),
+        state: review.state,
+        html_url: saved.url,
+        submitted_at: submittedAt,
+        user: { login: review.author },
+      },
+    });
+    return { ...sent, review: saved };
+  }
+
+  /** O PR é fechado (com ou sem merge) ou reaberto no GitHub (fake), e o `pull_request` é entregue. */
+  async githubPullRequestEvent(
+    tenant: TenantFixture,
+    fullName: string,
+    number: number,
+    action: "merged" | "closed" | "reopened",
+  ): Promise<{ status: number; deliveryId: string }> {
+    const store = await this.githubStore(tenant, fullName);
+    const pulls = store.pullRequests();
+    const pull = pulls.find((item) => item.number === number);
+    if (!pull) throw new Error(`O PR ${number} de ${fullName} não existe no fake.`);
+    pull.state = action === "merged" ? "merged" : action === "closed" ? "closed" : "open";
+    store.savePullRequests(pulls);
+    return this.sendGithubWebhook("pull_request", {
+      action: action === "reopened" ? "reopened" : "closed",
+      installation: { id: Number(await this.githubInstallationId(tenant)) },
+      repository: await this.githubRepositoryPayload(tenant, fullName),
+      pull_request: { number, merged: action === "merged", draft: pull.draft },
+    });
+  }
+
+  private async githubRepositoryPayload(tenant: TenantFixture, fullName: string) {
+    const rows = await this.asTenant(
+      tenant.id,
+      (tx) => tx<Array<{ external_id: string }>>`select external_id from repositories
+        where full_name = ${fullName}`,
+    );
+    if (!rows[0]) throw new Error(`${fullName} não está vinculado.`);
+    return { id: Number(rows[0].external_id), full_name: fullName, default_branch: "main" };
+  }
+
+  async pullRequestOf(tenant: TenantFixture, issueId: string): Promise<PullRequestRow | null> {
+    const rows = await this.asTenant(
+      tenant.id,
+      (tx) => tx<
+        PullRequestRow[]
+      >`select id, number, url, state, head_branch, base_branch, pending_review_login
+        from pull_requests where issue_id = ${issueId}`,
+    );
+    return rows[0] ?? null;
   }
 
   /**

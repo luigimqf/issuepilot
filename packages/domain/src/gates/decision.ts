@@ -65,6 +65,21 @@ export function pendingGates(runs: readonly GateRunRecord[], round: GateRound): 
   return GATE_AGENTS.filter((agent) => !recorded.has(agent));
 }
 
+/**
+ * Commit aprovado numa rodada: o dos quatro gates, todos `passed`. Nulo com gate faltando ou que não passou. É
+ * com ele que o head da branch precisa bater na abertura do PR e no checkpoint 3 (feature 014).
+ */
+export function approvedGateCommit(
+  runs: readonly GateRunRecord[],
+  round: GateRound,
+): string | null {
+  const counted = gateRunsOfRound(runs, round);
+  const passed = GATE_AGENTS.every((agent) =>
+    counted.some((run) => run.agent === agent && run.result === "passed"),
+  );
+  return passed ? counted[0]!.commitSha : null;
+}
+
 export type GateRoundReason = "passed" | "failed" | "limit_reached" | "gate_error";
 
 export type GateRoundDecision =

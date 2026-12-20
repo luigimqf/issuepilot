@@ -238,19 +238,22 @@ export class SpecsService {
       // fica travada em `share` até o commit: um desvínculo concorrente espera, e a versão não aponta para um
       // repositório apagado (`spec_versions.repository_id` não tem FK).
       await findIssueRepository(tx, auth, locked, input.repositoryId, { lock: "share" });
-      // O delta do feedback do checkpoint 2 leva a tarefa a `implementing` em nome do dev (spec 012, P4); nos
-      // outros casos é o "salvar" do `spec-writer`, que volta a `spec_review`.
+      // O delta do feedback do checkpoint 2 leva a tarefa a `implementing` em nome do dev (spec 012, P4); o do
+      // pedido do revisor é salvo com a tarefa já em `implementing`, sem transição (spec 014, P1); nos outros
+      // casos é o "salvar" do `spec-writer`, que volta a `spec_review`.
       const transitionActor: EventActor =
-        transition.actor === "user" ? { actorType: "user", actorId: auth.userId } : actor;
-      const decision = decideTransition({
-        from: locked.state,
-        to: transition.to,
-        actor:
-          transition.actor === "user"
-            ? { type: "user" }
-            : { type: "agent", agent: "spec-writer" },
-      });
-      if (!decision.ok) throw invalidTransition(locked.state, transition.to);
+        transition?.actor === "user" ? { actorType: "user", actorId: auth.userId } : actor;
+      const decision = transition
+        ? decideTransition({
+            from: locked.state,
+            to: transition.to,
+            actor:
+              transition.actor === "user"
+                ? { type: "user" }
+                : { type: "agent", agent: "spec-writer" },
+          })
+        : null;
+      if (transition && !decision?.ok) throw invalidTransition(locked.state, transition.to);
       const inserted = await specsRepo.insertSpecVersion(tx, {
         specId: uuidv7(),
         versionId: uuidv7(),
@@ -313,23 +316,28 @@ export class SpecsService {
             : {}),
         },
       });
-      const row = await issuesRepo.applyTransition(tx, {
-        issue: locked,
-        to: transition.to,
-        effects: decision.effects,
-        actor: transitionActor,
-        payload: {
-          trigger: transition.actor === "user" ? "feedback" : "spec_saved",
-          specVersion: version,
-          ...(input.feedbackId ? { feedbackId: input.feedbackId } : {}),
-        },
-      });
-      if (!row) throw invalidTransition(locked.state, transition.to);
-      return toSpec(issue.externalKey, (await specsRepo.findSpecByIssue(tx, issue.id))!);
+      if (transition && decision?.ok) {
+        const row = await issuesRepo.applyTransition(tx, {
+          issue: locked,
+          to: transition.to,
+          effects: decision.effects,
+          actor: transitionActor,
+          payload: {
+            trigger: transition.actor === "user" ? "feedback" : "spec_saved",
+            specVersion: version,
+            ...(input.feedbackId ? { feedbackId: input.feedbackId } : {}),
+          },
+        });
+        if (!row) throw invalidTransition(locked.state, transition.to);
+      }
+      return {
+        spec: toSpec(issue.externalKey, (await specsRepo.findSpecByIssue(tx, issue.id))!),
+        moved: transition !== null,
+      };
     });
     // Depois do commit: o status e as labels do Jira seguem o mapeamento do tenant (worker).
-    await this.queue.enqueueSync({ tenantId: auth.tenantId, issueId: issue.id });
-    return saved;
+    if (saved.moved) await this.queue.enqueueSync({ tenantId: auth.tenantId, issueId: issue.id });
+    return saved.spec;
   }
 
   /**
@@ -350,9 +358,7 @@ export class SpecsService {
         feedbackId,
         options.lock ? { lock: "update" } : {},
       );
-      if (!row || row.issueId !== issue.id || row.checkpoint === "pull_request") {
-        throw feedbackNotApplicable();
-      }
+      if (!row || row.issueId !== issue.id) throw feedbackNotApplicable();
       const [application] = await feedbackApplications(tx, issue, [row]);
       feedback = {
         pending: application!.pending,
@@ -366,7 +372,10 @@ export class SpecsService {
     throw feedbackNotApplicable();
   }
 
-  /** POST /issues/{issueKey}/approvals (approveCheckpoint; `/issue-pilot:approve`). Só o checkpoint do plano. */
+  /**
+   * POST /issues/{issueKey}/approvals com `plan` (checkpoint 1). A rota fica no módulo `pull-requests`, que
+   * trata os outros dois checkpoints (feature 014).
+   */
   async approve(auth: UserAuth, issueKey: string, input: ApprovalInput): Promise<Issue> {
     const approved = await this.db.withTenant(auth.tenantId, async (tx) => {
       const found = await findExecutableIssue(tx, auth, issueKey);

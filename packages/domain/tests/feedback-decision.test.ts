@@ -3,12 +3,17 @@ import {
   canRequestOverride,
   decideFeedbackOutcome,
   decideOverride,
+  decideReviewerFeedback,
   decideScopeChange,
   feedbackCheckpointOf,
   feedbackRelease,
   isFeedbackPendingApplication,
   planSpecSave,
+  REVIEW_FEEDBACK_CUT_MARK,
+  REVIEW_FEEDBACK_LIMIT,
+  reviewFeedbackBody,
   type FeedbackConflictRecord,
+  type IssueState,
 } from "../src/index.js";
 
 const blocker: FeedbackConflictRecord = {
@@ -480,5 +485,152 @@ describe("planSpecSave", () => {
         feedback: { pending: true, release: "scope_change_approved", checkpoint: "implementation" },
       }),
     ).toEqual({ ok: false, error: "invalid_state" });
+  });
+});
+
+describe("feedback do revisor (feature 014)", () => {
+  const rule = (severity: "blocker" | "warning" | "info") => ({
+    source: "rule" as const,
+    ruleVersionId: "018f4e7a-0000-7000-8000-000000000001",
+    severity,
+    explanation: "x",
+  });
+  const chunk = {
+    source: "document" as const,
+    documentId: "018f4e7a-0000-7000-8000-000000000002",
+    documentVersionId: "018f4e7a-0000-7000-8000-000000000003",
+    severity: "blocker" as const,
+    explanation: "y",
+  };
+  const noScope = { detected: false, affectedAcceptanceCriteria: [], explanation: null };
+  const scope = {
+    detected: true,
+    affectedAcceptanceCriteria: ["AC-2"],
+    explanation: "Muda o AC-2.",
+  };
+
+  it("regra blocker ou trecho da base: recusado, sem override", () => {
+    expect(decideReviewerFeedback({ conflicts: [rule("blocker")], scopeChange: scope })).toEqual({
+      outcome: "rejected_conflict",
+      blocking: [rule("blocker")],
+    });
+    expect(decideReviewerFeedback({ conflicts: [chunk], scopeChange: noScope })).toEqual({
+      outcome: "rejected_conflict",
+      blocking: [chunk],
+    });
+  });
+
+  it("regra warning não barra o revisor (P3)", () => {
+    expect(decideReviewerFeedback({ conflicts: [rule("warning")], scopeChange: noScope })).toEqual({
+      outcome: "accepted",
+    });
+  });
+
+  it("mudança de escopo: guardada no feedback, sem ScopeChange (P2)", () => {
+    expect(
+      decideReviewerFeedback({ conflicts: [rule("warning"), rule("info")], scopeChange: scope }),
+    ).toEqual({
+      outcome: "scope_change",
+      scope: { affectedAcceptanceCriteria: ["AC-2"], explanation: "Muda o AC-2." },
+    });
+  });
+
+  it("o texto: o corpo da revisão e cada comentário com arquivo:linha", () => {
+    expect(
+      reviewFeedbackBody({
+        body: "  Trocar o cron por fila.\n",
+        comments: [
+          { path: "src/pix.ts", line: 12, body: "Pode disparar duas vezes." },
+          { path: "src/fila.ts", line: null, body: "Falta o teste." },
+          { path: null, line: null, body: "  " },
+        ],
+      }),
+    ).toBe(
+      "Trocar o cron por fila.\n\nsrc/pix.ts:12 Pode disparar duas vezes.\n\nsrc/fila.ts Falta o teste.",
+    );
+    expect(reviewFeedbackBody({ body: " ", comments: [] })).toBe("");
+  });
+
+  it("o texto é cortado no limite do feedback, com a marca", () => {
+    const text = reviewFeedbackBody({ body: "x".repeat(20_000), comments: [] });
+    expect(text).toHaveLength(REVIEW_FEEDBACK_LIMIT);
+    expect(text.endsWith(REVIEW_FEEDBACK_CUT_MARK)).toBe(true);
+  });
+
+  it("aceito, fica pendente de aplicação em in_code_review (até o dev agir) e em implementing", () => {
+    const pending = (issueState: IssueState, over: object = {}) =>
+      isFeedbackPendingApplication({
+        release: "accepted",
+        checkpoint: "pull_request",
+        resultingSpecVersion: null,
+        createdAt: new Date("2026-12-18T12:00:00Z"),
+        currentSpecVersionCreatedAt: new Date("2026-12-18T10:00:00Z"),
+        issueState,
+        ...over,
+      });
+    expect(pending("implementing")).toBe(true);
+    expect(pending("in_code_review")).toBe(true);
+    for (const state of ["quality_check", "impl_review", "pr_draft", "done"] as const) {
+      expect(pending(state), state).toBe(false);
+    }
+    expect(pending("implementing", { resultingSpecVersion: 3 })).toBe(false);
+    expect(pending("implementing", { release: null })).toBe(false);
+    // Uma versão salva depois dele (o dev mandou outro feedback e o aplicou): perdeu a vez.
+    expect(
+      pending("implementing", { currentSpecVersionCreatedAt: new Date("2026-12-18T13:00:00Z") }),
+    ).toBe(false);
+  });
+
+  it("o save_spec do delta do revisor: em implementing, sem transição (P1)", () => {
+    const feedback = {
+      pending: true,
+      release: "accepted" as const,
+      checkpoint: "pull_request" as const,
+    };
+    expect(planSpecSave({ issueState: "implementing", feedback })).toEqual({
+      ok: true,
+      transition: null,
+    });
+    expect(planSpecSave({ issueState: "impl_review", feedback })).toEqual({
+      ok: false,
+      error: "invalid_state",
+    });
+    // Em revisão o delta ainda não é salvo: primeiro o dev leva a tarefa a implementing.
+    expect(planSpecSave({ issueState: "in_code_review", feedback })).toEqual({
+      ok: false,
+      error: "invalid_state",
+    });
+    expect(planSpecSave({ issueState: "implementing", feedback: null })).toEqual({
+      ok: false,
+      error: "invalid_state",
+    });
+    expect(
+      planSpecSave({ issueState: "implementing", feedback: { ...feedback, pending: false } }),
+    ).toEqual({ ok: false, error: "feedback_not_applicable" });
+    // Feedback do dev não é aplicado em implementing.
+    expect(
+      planSpecSave({
+        issueState: "implementing",
+        feedback: { ...feedback, checkpoint: "implementation" },
+      }),
+    ).toEqual({ ok: false, error: "invalid_state" });
+  });
+
+  it("só o autor pede override: o feedback do revisor não tem autor", () => {
+    expect(
+      canRequestOverride({
+        feedback: {
+          outcome: "rejected_conflict",
+          authorUserId: null,
+          checkpoint: "plan",
+          conflicts: [rule("blocker")],
+          createdAt: new Date(),
+        },
+        requesterId: "018f4e7a-0000-7000-8000-000000000009",
+        issueState: "spec_review",
+        existingRequests: 0,
+        currentSpecVersionCreatedAt: null,
+      }),
+    ).toEqual({ ok: false, error: "not_author" });
   });
 });

@@ -101,8 +101,10 @@ Retornos:
   quality_check  → implementing      (gate falhou, abaixo do limite)
   quality_check  → escalated         (gate falhou com o limite estourado, ou não pôde rodar)
   impl_review    → implementing      (feedback aceito no CP2)
-  in_code_review → implementing      (revisor pediu mudanças)
+  in_code_review → implementing      (revisor pediu mudanças e o dev rodou /issue-pilot:dev)
   in_code_review → escalated         (PR fechado sem merge)
+  pr_draft | implementing | quality_check | impl_review | escalated | needs_info → done
+                                     (PR mergeado fora da revisão)
   spec_review    → needs_info        (feedback muda escopo)
   impl_review    → needs_info        (feedback muda escopo)
   needs_info     → spec_review | impl_review   (mudança de escopo recusada: volta ao checkpoint)
@@ -131,9 +133,10 @@ Retornos:
 | `impl_review` | `pr_draft` | `/issue-pilot:approve` (abre o PR draft ou reaproveita o existente) | Developer, Tech Lead |
 | `impl_review` | `needs_info` | feedback classificado como mudança de escopo | sistema |
 | `pr_draft` | `in_code_review` | `/issue-pilot:approve` (marca pronto para revisão) | Developer, Tech Lead |
-| `in_code_review` | `implementing` | revisor pediu mudanças (webhook); comentários viram feedback de origem `reviewer` | webhook |
+| `in_code_review` | `implementing` | `/issue-pilot:dev` depois de o revisor pedir mudanças (PR em `changes_requested`); o webhook só grava os comentários como feedback de origem `reviewer`, e o delta nasce nesse `/issue-pilot:dev` | Developer, Tech Lead |
 | `in_code_review` | `escalated` | PR fechado sem merge (webhook) | webhook |
 | `in_code_review` | `done` | PR mergeado (webhook) | webhook |
+| `pr_draft`, `implementing`, `quality_check`, `impl_review`, `escalated` ou `needs_info` | `done` | PR da tarefa mergeado fora da revisão (webhook; feature 014, seis transições) | webhook |
 | `escalated` | `implementing` | `/issue-pilot:dev` | Developer, Tech Lead |
 | `escalated` | `spec_generating` | `/issue-pilot:spec` | Developer, Tech Lead |
 

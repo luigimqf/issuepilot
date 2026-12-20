@@ -80,6 +80,19 @@ export function gitRepository() {
   return { root, git, write, commit, base };
 }
 
+export const pullRequestOf = (number: number, state: string) => ({
+  id: "0190a000-0000-7000-8000-000000000020",
+  repositoryId: REPOSITORY,
+  number,
+  url: `https://github.com/acme/payments/pull/${number}`,
+  state,
+  headBranch: BRANCH,
+  baseBranch: "main",
+  pendingReview: null,
+  createdAt: "2026-12-18T12:00:00.000Z",
+  updatedAt: "2026-12-18T12:00:00.000Z",
+});
+
 export interface HarnessOptions {
   state?: IssueState;
   tasks?: PlanTask[];
@@ -93,6 +106,12 @@ export interface HarnessOptions {
   findExecutable?: (name: string) => Promise<boolean>;
   /** osv.dev simulado; sem ele, o endereço não responde. */
   osv?: typeof fetch;
+  /** Feature 014: o checkpoint 2 já foi aprovado neste ciclo. */
+  approved?: boolean;
+  /** Feature 014: a tarefa já tem PR. */
+  pullRequest?: { number: number; state: string } | null;
+  /** Feature 014: feedbacks liberados que o contexto entrega (o pedido do revisor). */
+  pendingFeedback?: unknown[];
   /** Resposta no lugar da API simulada (devolver `undefined` segue o normal). */
   intercept?: (seen: Seen) => Response | undefined | "network_error";
 }
@@ -107,6 +126,27 @@ export async function pipelineHarness(options: HarnessOptions = {}) {
     branchName: options.branchName ?? null,
     gateIteration: options.gateIteration ?? 0,
     runs: options.gateRuns ?? [],
+    approved: options.approved ?? false,
+    pullRequest: options.pullRequest
+      ? pullRequestOf(options.pullRequest.number, options.pullRequest.state)
+      : (null as ReturnType<typeof pullRequestOf> | null),
+  };
+  // O `origin` do repositório local é uma cópia `--bare`: é para onde o `git push` da 014 vai. O endereço
+  // que o MCP server usa para achar o repositório vinculado é o de `readOrigin`.
+  const origin = mkdtempSync(join(tmpdir(), "ip-pipeline-origin-"));
+  cleanup.push(() => rmSync(origin, { recursive: true, force: true, maxRetries: 3 }));
+  execFileSync("git", ["init", "--quiet", "--bare", "--initial-branch=main", origin]);
+  repo.git("remote", "add", "origin", origin);
+  const remoteHead = (branch: string): string | null => {
+    try {
+      return execFileSync("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], {
+        cwd: origin,
+        encoding: "utf8",
+        stdio: "pipe",
+      }).trim();
+    } catch {
+      return null;
+    }
   };
   const planJson = { issueKey: KEY, specVersion: 1, tasks: [] };
   const version = {
@@ -210,7 +250,7 @@ export async function pipelineHarness(options: HarnessOptions = {}) {
         repository: repository(REPOSITORY, "acme/payments"),
         currentSpec: spec(),
         pendingDelta: delta(),
-        pendingFeedback: [],
+        pendingFeedback: options.pendingFeedback ?? [],
       });
     }
     if (path === `/repositories/${REPOSITORY}/profile`) {
@@ -231,6 +271,48 @@ export async function pipelineHarness(options: HarnessOptions = {}) {
         nextStep: "…",
         notices: [],
       });
+    }
+    if (path === `/issues/${KEY}/approvals`) {
+      if (body!.checkpoint === "implementation") {
+        if (api.state !== "impl_review")
+          return apiError(409, "INVALID_TRANSITION", "Estado errado.");
+        api.approved = true;
+      } else if (body!.checkpoint === "pull_request") {
+        if (api.state !== "pr_draft") return apiError(409, "INVALID_TRANSITION", "Estado errado.");
+        api.state = "in_code_review";
+        api.pullRequest = { ...api.pullRequest!, state: "ready_for_review" };
+      } else {
+        api.state = "spec_approved";
+      }
+      return json(200, issue());
+    }
+    if (path === `/issues/${KEY}/pull-request/context`) {
+      const round = api.runs.filter((run) => run.iteration === api.gateIteration);
+      return json(200, {
+        issue: issue(),
+        approved: api.approved,
+        approvedCommitSha: round.at(-1)?.commitSha ?? null,
+        branchName: api.branchName,
+        baseBranch: "main",
+        repository: { id: REPOSITORY, fullName: "acme/payments" },
+        prStandard: "Título: tipo(CHAVE): resumo",
+        prConvention: "Título no imperativo",
+        specVersion: 1,
+        acceptanceCriteria: version.acceptanceCriteria,
+        gateRuns: round,
+        pullRequest: api.pullRequest,
+      });
+    }
+    if (path === `/issues/${KEY}/pull-request` && method === "GET") {
+      return api.pullRequest
+        ? json(200, api.pullRequest)
+        : apiError(404, "NOT_FOUND", "Esta tarefa ainda não tem PR.");
+    }
+    if (path === `/issues/${KEY}/pull-request` && method === "POST") {
+      const reused = api.pullRequest !== null;
+      api.pullRequest = pullRequestOf(api.pullRequest?.number ?? 7, "draft");
+      api.state = "pr_draft";
+      return json(reused ? 200 : 201, api.pullRequest);
     }
     if (path === `/issues/${KEY}/transitions`) {
       api.state = body!.to as IssueState;
@@ -347,6 +429,8 @@ export async function pipelineHarness(options: HarnessOptions = {}) {
     calls,
     osvCalls,
     writeSpec,
+    /** Commit da branch no `origin` local; nulo se ela não foi enviada. */
+    remoteHead,
     sent: (method: string, suffix: string) =>
       calls.filter((seen) => seen.method === method && seen.path.endsWith(suffix)),
     async call(name: string, args: Record<string, unknown> = {}) {

@@ -26,7 +26,7 @@ beforeEach(() => resetFeedbackQueue(t));
 
 const rowOf = async (f: SpecFixture, id: string) => (await findIssue(t.db, f.tenant.id, id))!;
 const WRONG_STATE =
-  "A implementação só pode rodar nos estados spec_approved, implementing ou escalated.";
+  "A implementação só pode rodar nos estados spec_approved, implementing ou escalated, ou em in_code_review com mudanças pedidas pelo revisor.";
 
 describe("→ implementing", () => {
   it("de spec_approved: grava a branch, zera a iteração e abre um ciclo", async () => {

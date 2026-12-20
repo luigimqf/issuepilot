@@ -56,6 +56,8 @@ export function useLocalRepository(world: World, fullName = SPEC_REPOSITORY): vo
   const claudeMd = FAKE_GITHUB_REPOSITORIES.find((repo) => repo.fullName === fullName)?.claudeMd;
   if (claudeMd) world.data.cliFiles ??= { "CLAUDE.md": claudeMd };
   world.data.cliCommit = true;
+  // Feature 014: o `git push` da branch vai para uma cópia `--bare` local, que faz as vezes do GitHub.
+  world.data.cliPushRemote ??= true;
 }
 
 export async function callTool(world: World, tool: string, args: Record<string, unknown> = {}) {

@@ -85,6 +85,19 @@ export async function setExternalCommentId(tx: Tx, id: string, commentId: string
   await tx.update(feedbacks).set({ externalCommentId: commentId }).where(eq(feedbacks.id, id));
 }
 
+/** Feedback que nasceu de uma revisão do fornecedor (feature 014): a mesma revisão não gera outro. */
+export async function findByReview(
+  tx: Tx,
+  issueId: string,
+  externalReviewId: string,
+): Promise<FeedbackRow | null> {
+  const [row] = await tx
+    .select()
+    .from(feedbacks)
+    .where(and(eq(feedbacks.issueId, issueId), eq(feedbacks.externalReviewId, externalReviewId)));
+  return row ?? null;
+}
+
 /**
  * Feedbacks da tarefa que ainda não viraram versão e podem estar liberados (aceitos, com override ou de
  * mudança de escopo), do mais antigo para o mais novo. Quem decide se cada um está pendente de aplicação é

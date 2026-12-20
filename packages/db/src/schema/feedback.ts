@@ -87,11 +87,18 @@ export const feedbacks = pgTable(
     /** Versão da spec que aplicou o feedback (gravada pelo `save_spec`). */
     resultingSpecVersion: integer("resulting_spec_version"),
     externalCommentId: text("external_comment_id"),
+    /** Origem `reviewer` (feature 014): a revisão do fornecedor de que o feedback nasceu. */
+    externalReviewId: text("external_review_id"),
+    externalReviewUrl: text("external_review_url"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     unique("feedbacks_tenant_id_id_key").on(t.tenantId, t.id),
     index("feedbacks_issue_idx").on(t.tenantId, t.issueId, t.createdAt),
+    // A mesma revisão nunca vira dois feedbacks (o job do webhook pode rodar de novo).
+    uniqueIndex("feedbacks_review_key")
+      .on(t.tenantId, t.issueId, t.externalReviewId)
+      .where(sql`${t.externalReviewId} is not null`),
     foreignKey({
       name: "feedbacks_issue_fk",
       columns: [t.tenantId, t.issueId],

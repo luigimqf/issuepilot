@@ -69,6 +69,7 @@ export type {
   GitProviderFactory,
   GitRepository,
   PullRequest,
+  PullRequestReview,
   ReviewComment,
   ReviewStatus,
 } from "./git/git-provider.js";
@@ -99,6 +100,13 @@ export {
   type FakeWebhook,
   fakeLinkAccountName,
 } from "./fake/fake-integrations.js";
+export {
+  FakeGithubSharedStore,
+  type FakeGithubFailure,
+  type FakePullRequest,
+  type FakeReview,
+  type FakeReviewComment,
+} from "./fake/fake-github-shared-store.js";
 export {
   FAKE_JIRA_DEFAULT_SPACE,
   FakeJiraSharedStore,

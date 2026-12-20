@@ -170,9 +170,9 @@ export type RuleConflictCheck = z.infer<typeof ruleConflictCheckSchema>;
 
 // ── Checkpoint 1 (POST /issues/{issueKey}/approvals) ──
 
-/** Só o checkpoint do plano; `implementation` e `pull_request` chegam com a feature 014. */
+/** O checkpoint precisa ser o do estado da tarefa (CP1 desde a 011; CP2 e CP3 desde a 014). */
 export const approvalInputSchema = z.object({
-  checkpoint: z.literal("plan"),
+  checkpoint: z.enum(CHECKPOINTS),
   specVersion: z.int().min(1),
 });
 export type ApprovalInput = z.infer<typeof approvalInputSchema>;

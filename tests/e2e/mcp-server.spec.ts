@@ -13,6 +13,7 @@ const TOOLS = [
   "get_issue",
   "get_issue_context",
   "get_issue_status",
+  "get_pull_request_context",
   "get_rules",
   "list_issues",
   "login_start",
@@ -30,7 +31,7 @@ const TOOLS = [
   "transition_issue",
 ];
 
-test("o MCP server responde por stdio e registra as 24 ferramentas", async () => {
+test("o MCP server responde por stdio e registra as 25 ferramentas", async () => {
   const cli = await CliSession.start();
   try {
     expect(cli.serverInfo()?.name).toBe("issue-pilot");

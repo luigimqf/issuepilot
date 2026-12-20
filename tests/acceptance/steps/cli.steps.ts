@@ -6,6 +6,7 @@ import { appUrl } from "../../e2e/urls.js";
 import { CliSession } from "../../support/mcp-client.js";
 import { Given, PLATFORM_TOKEN, Then, When, type Person, type World } from "./fixtures.js";
 import { parseFeedbackCommand, runFeedbackCommand } from "./feedback.shared.js";
+import { runApproveCommand, runPrCommand } from "./pr.shared.js";
 import { runSpecCommand } from "./spec.shared.js";
 
 const USER_CODE = /[A-Z0-9]{4}-[A-Z0-9]{4}/;
@@ -34,6 +35,7 @@ export async function cli(world: World): Promise<CliSession> {
     pathDirs: world.data.cliPathDirs as string[] | undefined,
     files: world.data.cliFiles as Record<string, string> | undefined,
     commit: world.data.cliCommit as boolean | undefined,
+    pushRemote: world.data.cliPushRemote as boolean | undefined,
   });
   world.cleanup.push(() => session.close());
   world.data.cli = session;
@@ -121,7 +123,10 @@ When(/^rodo "(\/issue-pilot:[^"]*)"$/, async ({ world }, command: string) => {
     // Feature 012: aqui só chega a forma sem aspas (`--apply`); as outras são de feedback.steps.ts.
     await runFeedbackCommand(world, parseFeedbackCommand(command));
   } else if (command.startsWith("/issue-pilot:approve")) {
-    await run(world, "approve_checkpoint", { issueKey: command.match(/--id (\S+)/)?.[1] });
+    // Feature 014: no checkpoint 2 o comando segue para o `pr-writer` (simulado), que abre o PR.
+    await runApproveCommand(world, command.match(/--id (\S+)/)?.[1]);
+  } else if (command.startsWith("/issue-pilot:pr")) {
+    await runPrCommand(world, command.match(/--id (\S+)/)?.[1] ?? "PAG-42");
   } else if (command.startsWith("/issue-pilot:dev")) {
     // Feature 013: até a primeira recusa (RF-012); o ciclo completo é de implementacao.steps.ts.
     if (!world.data.cliToken) await loggedInToken(world);

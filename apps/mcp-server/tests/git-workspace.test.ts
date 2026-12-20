@@ -249,3 +249,57 @@ describe("cópia temporária da base", () => {
     expect(readFileSync(join(repo.root, "README.md"), "utf8")).toBe("# nova\n");
   });
 });
+
+describe("push da branch (feature 014)", () => {
+  function withOrigin() {
+    const repo = repository();
+    const bare = mkdtempSync(join(tmpdir(), "ip-git-origin-"));
+    dirs.push(bare);
+    execFileSync("git", ["init", "--quiet", "--bare", "--initial-branch=main", bare]);
+    repo.git("remote", "add", "origin", bare);
+    const remoteHead = (branch: string) =>
+      execFileSync("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], {
+        cwd: bare,
+        encoding: "utf8",
+      }).trim();
+    return { ...repo, bare, remoteHead };
+  }
+
+  it("envia a branch ao origin, e de novo depois de mais commits", async () => {
+    const repo = withOrigin();
+    repo.git("switch", "--quiet", "-c", "feat/PAG-42-pix");
+    repo.write("src/pix.ts", "pix\n");
+    const first = repo.commit("feat: pix");
+    await workspace.push(repo.root, "feat/PAG-42-pix");
+    expect(repo.remoteHead("feat/PAG-42-pix")).toBe(first);
+    repo.write("src/pix.ts", "pix 2\n");
+    const second = repo.commit("fix: pix");
+    await workspace.push(repo.root, "feat/PAG-42-pix");
+    expect(repo.remoteHead("feat/PAG-42-pix")).toBe(second);
+    // Só a branch pedida: o branch padrão não vai junto.
+    expect(() => repo.remoteHead("main")).toThrow();
+  });
+
+  it("não força: com o remoto à frente por outro caminho, recusa e não muda o remoto", async () => {
+    const repo = withOrigin();
+    repo.git("switch", "--quiet", "-c", "feat/PAG-42-pix");
+    repo.write("src/pix.ts", "pix\n");
+    repo.commit("feat: pix");
+    await workspace.push(repo.root, "feat/PAG-42-pix");
+    const remote = repo.remoteHead("feat/PAG-42-pix");
+    // A história local é reescrita: o push simples seria recusado.
+    repo.git("commit", "--quiet", "--amend", "--message", "feat: pix reescrito");
+    await expect(workspace.push(repo.root, "feat/PAG-42-pix")).rejects.toThrow(
+      "O Git recusou a operação.",
+    );
+    expect(repo.remoteHead("feat/PAG-42-pix")).toBe(remote);
+  });
+
+  it("sem remoto, ou com nome que parece opção: recusa", async () => {
+    const repo = repository();
+    await expect(workspace.push(repo.root, "main")).rejects.toThrow();
+    const other = withOrigin();
+    await expect(workspace.push(other.root, "--mirror")).rejects.toThrow();
+    expect(() => other.remoteHead("main")).toThrow();
+  });
+});

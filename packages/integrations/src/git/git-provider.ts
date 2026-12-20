@@ -21,6 +21,8 @@ export interface GitFile {
 }
 
 export interface PullRequest {
+  /** Id do PR no fornecedor (no GitHub, o `node_id`). */
+  id: string;
   number: number;
   url: string;
   draft: boolean;
@@ -40,6 +42,18 @@ export interface ReviewComment {
   createdAt: Date;
 }
 
+/** Revisão de um PR com os comentários dela: só o texto e a referência (`arquivo:linha`), nunca o diff. */
+export interface PullRequestReview {
+  id: string;
+  state: "approved" | "changes_requested" | "commented" | "dismissed";
+  /** Login do revisor. */
+  author: string;
+  body: string;
+  url: string;
+  submittedAt: Date | null;
+  comments: ReviewComment[];
+}
+
 export interface GitProvider {
   /** Repositórios que a instalação alcança. */
   listRepositories(): Promise<GitRepository[]>;
@@ -52,7 +66,19 @@ export interface GitProvider {
     repo: string,
     input: { title: string; body: string; head: string; base: string; draft: boolean },
   ): Promise<PullRequest>;
+  /** PR aberto cuja branch de origem é `head`; `null` se não há. */
+  findOpenPullRequest(repo: string, head: string): Promise<PullRequest | null>;
+  getPullRequest(repo: string, number: number): Promise<PullRequest>;
+  updatePullRequest(
+    repo: string,
+    number: number,
+    input: { title: string; body: string },
+  ): Promise<void>;
   markReadyForReview(repo: string, number: number): Promise<void>;
+  /** Volta o PR a rascunho; PR que já é rascunho fica como está. */
+  convertToDraft(repo: string, number: number): Promise<void>;
+  /** Uma revisão do PR com os comentários feitos nela; inexistente → `not_found`. */
+  getReview(repo: string, number: number, reviewId: string): Promise<PullRequestReview>;
   /** Situação das revisões: a última de cada revisor decide (alguma pedindo mudança vence). */
   getReviewStatus(repo: string, number: number): Promise<ReviewStatus>;
   listReviewComments(repo: string, number: number): Promise<ReviewComment[]>;

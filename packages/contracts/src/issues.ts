@@ -8,7 +8,8 @@ import { ISSUE_STATES, issueStateSchema, type IssueState } from "./integrations.
 import { ISSUE_TYPE_LABELS, ISSUE_TYPES, issueTypeSchema } from "./issue-templates.js";
 import { feedbackSchema } from "./feedback.js";
 import { GATE_LIMITS, gateAgentSchema, gateRunSchema } from "./gates.js";
-import { CHECKPOINTS, specSchema } from "./specs.js";
+import { PR_MESSAGES, pullRequestSchema } from "./pull-requests.js";
+import { acceptanceCriterionSchema, CHECKPOINTS, specSchema } from "./specs.js";
 
 /** Chave da tarefa no tracker (parâmetro `IssueKey`), a mesma usada em `--id`. */
 export const ISSUE_KEY_PATTERN = "^[A-Z][A-Z0-9_]+-[0-9]+$";
@@ -118,15 +119,34 @@ export const listIssuesQuerySchema = pageQuerySchema.extend({
 export type ListIssuesQuery = z.infer<typeof listIssuesQuerySchema>;
 
 /**
- * `IssueDetail`: a tarefa mais a spec atual (feature 011), o histórico de feedback (feature 012) e o PR, que
- * chega com a feature 014; até lá a API só devolve `null`, e é isso que o schema aceita.
+ * `IssueDetail`: a tarefa mais a spec atual (feature 011), o histórico de feedback (feature 012) e o PR
+ * (feature 014; nulo enquanto nenhum foi aberto).
  */
 export const issueDetailSchema = issueSchema.extend({
   spec: specSchema.nullable(),
   feedback: z.array(feedbackSchema),
-  pullRequest: z.null(),
+  pullRequest: pullRequestSchema.nullable(),
 });
 export type IssueDetail = z.infer<typeof issueDetailSchema>;
+
+/** Resposta de GET /issues/{issueKey}/pull-request/context: o que o `pr-writer` e a ferramenta precisam. */
+export const pullRequestContextSchema = z.object({
+  issue: issueSchema,
+  /** Checkpoint 2 aprovado no ciclo de gates atual. */
+  approved: z.boolean(),
+  /** Commit dos quatro gates aprovados da última iteração do ciclo; nulo sem rodada aprovada. */
+  approvedCommitSha: z.string().nullable(),
+  branchName: z.string().nullable(),
+  baseBranch: z.string(),
+  repository: z.object({ id: z.uuid(), fullName: z.string() }),
+  prStandard: z.string().nullable(),
+  prConvention: z.string().nullable(),
+  specVersion: z.int(),
+  acceptanceCriteria: z.array(acceptanceCriterionSchema),
+  gateRuns: z.array(gateRunSchema),
+  pullRequest: pullRequestSchema.nullable(),
+});
+export type PullRequestContext = z.infer<typeof pullRequestContextSchema>;
 
 /** `IssueStatus`. */
 export const issueStatusSchema = z.object({
@@ -188,7 +208,13 @@ export function issueNextStep(
     dorResult?: DorResult | null;
     dorMissingFields?: readonly string[];
   },
-  options: { pullRequestUrl?: string | null } = {},
+  options: {
+    pullRequestUrl?: string | null;
+    /** O PR foi fechado sem merge (feature 014): em `escalated`, é o motivo da escalada. */
+    pullRequestClosed?: boolean;
+    /** O PR está em `changes_requested`: em `in_code_review`, a vez é do dev (2026-12-19). */
+    pullRequestChangesRequested?: boolean;
+  } = {},
 ): string {
   const { key } = issue;
   const pr = options.pullRequestUrl ? `o PR ${options.pullRequestUrl}` : "o PR";
@@ -219,10 +245,14 @@ export function issueNextStep(
     case "pr_draft":
       return `Confira ${pr} e rode /issue-pilot:approve --id ${key}.`;
     case "in_code_review":
+      if (options.pullRequestChangesRequested && options.pullRequestUrl) {
+        return PR_MESSAGES.changesRequestedNextStep(options.pullRequestUrl, key);
+      }
       return `Aguarde a revisão d${pr}.`;
     case "done":
       return "Tarefa concluída. Nada a fazer.";
     case "escalated":
+      if (options.pullRequestClosed) return PR_MESSAGES.escalatedClosed(key);
       return `Veja o relatório dos gates e rode /issue-pilot:dev --id ${key}.`;
   }
 }

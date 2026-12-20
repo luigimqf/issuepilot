@@ -882,8 +882,8 @@ Cenário: Revisor pede mudanças
   Dado a tarefa em "in_code_review"
   Quando o revisor pede mudanças no GitHub
   Então os comentários da revisão viram um feedback de origem "revisor", validado no servidor
-  E a tarefa volta para "implementing" com o delta na spec
-  E o próximo "/issue-pilot:dev" implementa só o delta, roda os gates e passa de novo pelo CP2 e pelo CP3, reaproveitando o mesmo PR
+  E, aceito, o feedback fica pendente de aplicação e a tarefa continua em "in_code_review"
+  E o próximo "/issue-pilot:dev" leva a tarefa a "implementing", salva o delta na spec, implementa só o delta, roda os gates e passa de novo pelo CP2 e pelo CP3, reaproveitando o mesmo PR
 
 Cenário: PR fechado sem merge
   Dado a tarefa em "in_code_review"

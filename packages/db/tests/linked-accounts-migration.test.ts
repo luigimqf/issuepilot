@@ -86,7 +86,9 @@ afterAll(async () => {
   await root?.end();
   await admin.unsafe(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
   await admin.end();
-});
+  // Apagar o banco espera o checkpoint do Postgres: com os outros arquivos gravando em paralelo, passa dos 10 s
+  // padrão do hook (o arquivo sozinho leva 1 s). O mesmo prazo do `beforeAll`.
+}, 120_000);
 
 const accounts = async () =>
   Object.fromEntries(

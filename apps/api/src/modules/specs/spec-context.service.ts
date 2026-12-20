@@ -170,6 +170,8 @@ async function pendingFeedbackOf(tx: Tx, issue: IssueRow): Promise<PendingFeedba
     id: feedback.id,
     // `pending` só é verdadeiro em feedback do dev (plano ou implementação).
     checkpoint: feedback.checkpoint,
+    source: feedback.source,
+    reviewerLogin: feedback.reviewerLogin,
     body: feedback.body,
     origin: release!,
     warningJustification: feedback.warningJustification,

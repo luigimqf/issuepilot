@@ -1,21 +1,33 @@
 // Recebimento do webhook do GitHub (features 003 e 009). O tenant vem da instalação
 // (`integration_by_github_installation`). `push` ao branch padrão de um repositório vinculado revalida o
 // CLAUDE.md no commit `after`, antes da resposta e sem fila (decisão da 003, mantida na 009). `installation`
-// com a ação `deleted` desconecta a integração. Os demais eventos de uma instalação conhecida ficam gravados
-// como `ignored` (os de PR chegam na 014). Idempotente por `X-GitHub-Delivery`; a reentrega de uma entrega
-// que falhou (ou ficou presa em `received`) processa de novo.
+// com a ação `deleted` desconecta a integração. Os eventos do PR de uma tarefa (feature 014: fechado, mergeado,
+// reaberto, aprovado, mudanças pedidas) são gravados e enfileirados: quem decide é o worker (ADR-0018), porque
+// a revisão precisa ser lida no GitHub e validada pela IA, e o GitHub espera a resposta em segundos. Os demais
+// eventos de uma instalação conhecida ficam gravados como `ignored`. Idempotente por `X-GitHub-Delivery`; a
+// reentrega de uma entrega que falhou (ou ficou presa em `received`) processa de novo.
 // O payload é dado, nunca instrução; só os campos abaixo são lidos.
 import { Inject, Injectable, Logger } from "@nestjs/common";
-import { repositoriesRepo, webhookDeliveriesRepo, type DbClient } from "@issue-pilot/db";
-import { isIntegrationError, type IntegrationProviders } from "@issue-pilot/integrations";
+import {
+  pullRequestsRepo,
+  repositoriesRepo,
+  webhookDeliveriesRepo,
+  type DbClient,
+} from "@issue-pilot/db";
+import {
+  isIntegrationError,
+  type IntegrationProviders,
+  type WebhookEvent,
+} from "@issue-pilot/integrations";
 import { uuidv7 } from "uuidv7";
 import { z } from "zod";
 import { describeForLog } from "../../common/errors/error.filter.js";
-import type { ClaudeMdConsistencyQueue } from "../../infra/queues.js";
+import type { ClaudeMdConsistencyQueue, WorkflowQueue } from "../../infra/queues.js";
 import {
   CLAUDE_MD_CONSISTENCY_QUEUE,
   DB_CLIENT,
   INTEGRATION_PROVIDERS,
+  WORKFLOW_QUEUE,
 } from "../../infra/tokens.js";
 import { IntegrationAdminService } from "../integrations/integration-admin.service.js";
 import { ClaudeMdCheckService } from "./claude-md-check.service.js";
@@ -51,6 +63,7 @@ export class GithubWebhooksService {
     @Inject(DB_CLIENT) private readonly db: DbClient,
     @Inject(INTEGRATION_PROVIDERS) private readonly providers: IntegrationProviders,
     @Inject(CLAUDE_MD_CONSISTENCY_QUEUE) private readonly claudeMdQueue: ClaudeMdConsistencyQueue,
+    @Inject(WORKFLOW_QUEUE) private readonly workflowQueue: WorkflowQueue,
     private readonly claudeMd: ClaudeMdCheckService,
     private readonly integrationAdmin: IntegrationAdminService,
   ) {}
@@ -74,6 +87,10 @@ export class GithubWebhooksService {
     );
     if (events.some((event) => event.type === "installation.deleted")) {
       return this.handleInstallationDeleted(owner, delivery);
+    }
+    const pullRequestEvents = events.filter((event) => event.type.startsWith("pull_request."));
+    if (pullRequestEvents.length > 0) {
+      return this.handlePullRequestEvents(tenantId, delivery, pullRequestEvents);
     }
 
     const parsed = delivery.eventType === "push" ? pushSchema.safeParse(delivery.payload) : null;
@@ -157,6 +174,73 @@ export class GithubWebhooksService {
         webhookDeliveriesRepo.finishDelivery(tx, accepted.deliveryRowId, {
           status: "failed",
           error: code,
+        }),
+      );
+      return "failed";
+    }
+  }
+
+  /**
+   * Evento do PR de uma tarefa (feature 014): a entrega fica `received` e o job `webhook.process` a fecha. PR
+   * que não é de uma tarefa (ou de repositório que não está vinculado) fica `ignored`. O payload normalizado
+   * só tem ids, o login do revisor e o link: o texto da revisão o worker lê no GitHub.
+   */
+  private async handlePullRequestEvents(
+    tenantId: string,
+    delivery: { deliveryId: string; eventType: string },
+    events: WebhookEvent[],
+  ): Promise<GithubWebhookOutcome> {
+    const base = {
+      tenantId,
+      provider: "github" as const,
+      deliveryId: delivery.deliveryId,
+      eventType: delivery.eventType,
+    };
+    const deliveryRowId = await this.db.withTenant(tenantId, async (tx) => {
+      let known = false;
+      for (const event of events) {
+        const number = event.data.number;
+        if (typeof number !== "number") continue;
+        if (
+          await pullRequestsRepo.findByExternalRepository(tx, "github", event.externalId, number)
+        ) {
+          known = true;
+        }
+      }
+      if (!known) {
+        await webhookDeliveriesRepo.insertDelivery(tx, {
+          id: uuidv7(),
+          ...base,
+          status: "ignored",
+        });
+        return null;
+      }
+      return (
+        (await webhookDeliveriesRepo.insertDelivery(tx, { id: uuidv7(), ...base })) ??
+        // Reentrega de uma entrega que não chegou à fila (`failed`) ou ficou presa.
+        (await webhookDeliveriesRepo.claimDeliveryForRetry(
+          tx,
+          "github",
+          delivery.deliveryId,
+          new Date(Date.now() - STUCK_DELIVERY_MS),
+        ))
+      );
+    });
+    if (!deliveryRowId) return "ignored";
+    try {
+      await this.workflowQueue.enqueueWebhookEvents({
+        tenantId,
+        deliveryRowId,
+        provider: "github",
+        events,
+      });
+      return "processed";
+    } catch {
+      // Sem fila, a entrega fica `failed`: a reentrega (manual, no painel do app) a retoma.
+      await this.db.withTenant(tenantId, (tx) =>
+        webhookDeliveriesRepo.finishDelivery(tx, deliveryRowId, {
+          status: "failed",
+          error: "queue",
         }),
       );
       return "failed";

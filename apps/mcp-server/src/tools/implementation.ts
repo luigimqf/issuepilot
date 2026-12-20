@@ -13,6 +13,7 @@ import {
   issueKeySchema,
   PLAN_TASK_CHANGES,
   PLAN_TASK_CODE_PATTERN,
+  PR_MESSAGES,
   SPEC_MESSAGES,
   type GateRun,
   type Issue,
@@ -20,10 +21,12 @@ import {
   type IssueStatus,
   type PlanTask,
   type ProjectProfile,
+  type PullRequest,
   type Repository,
 } from "@issue-pilot/contracts";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { ApiRequestError } from "../api-client.js";
 import { ToolError } from "../messages.js";
 import { specDirOf } from "../spec-files.js";
 import { agentParam, dataBlock, guarded, text, type ToolDeps } from "./shared.js";
@@ -128,12 +131,31 @@ async function assertSpecRepository(
   }
 }
 
+/** Em `in_code_review`: há um pedido do revisor esperando o delta, ou o PR está em `changes_requested`. */
+async function assertChangesRequested(
+  deps: ToolDeps,
+  token: string,
+  context: IssueContext,
+): Promise<void> {
+  const key = context.issue.key;
+  if ((context.pendingFeedback ?? []).some((item) => item.source === "reviewer")) return;
+  const pullRequest = await deps.api
+    .request<PullRequest>("GET", `/issues/${key}/pull-request`, { token })
+    .catch((error: unknown) => {
+      if (error instanceof ApiRequestError && error.status === 404) return null;
+      throw error;
+    });
+  if (pullRequest?.state !== "changes_requested") {
+    throw new ToolError(PR_MESSAGES.noChangesRequested(key));
+  }
+}
+
 export function registerImplementationTools(server: McpServer, deps: ToolDeps): void {
   server.registerTool(
     "start_implementation",
     {
       description:
-        "Prepara a implementação de uma tarefa: confere o estado, a spec local e as mudanças sem commit, cria ou abre a branch dedicada e leva a tarefa a implementing. Devolve as tarefas do plano a executar, os comandos do projeto e o que falhou na última iteração dos quality gates. Com os gates já abertos, só abre a branch e manda retomá-los.",
+        "Prepara a implementação de uma tarefa: confere o estado, a spec local e as mudanças sem commit, cria ou abre a branch dedicada e leva a tarefa a implementing (também da revisão do PR, quando o revisor pediu mudanças). Devolve as tarefas do plano a executar, os comandos do projeto e o que falhou na última iteração dos quality gates. Com os gates já abertos, só abre a branch e manda retomá-los.",
       inputSchema: {
         issueKey,
         branchName: z
@@ -158,7 +180,13 @@ export function registerImplementationTools(server: McpServer, deps: ToolDeps): 
         deps.contexts.set(token, repository!.repositoryId, key, context);
         const { issue } = context;
         const states = ["spec_approved", "implementing", "escalated", "quality_check"];
-        if (!states.includes(issue.state)) throw new ToolError(GATE_MESSAGES.wrongState);
+        if (issue.state === "in_code_review") {
+          // Da revisão, só depois de o revisor pedir mudanças (feature 014): conferido antes de mexer na
+          // branch. O servidor confere de novo na transição.
+          await assertChangesRequested(deps, token, context);
+        } else if (!states.includes(issue.state)) {
+          throw new ToolError(GATE_MESSAGES.wrongState);
+        }
         await assertSpecRepository(deps, token, context);
 
         // Os arquivos locais precisam ser a versão atual da spec (ADR-0003): é ela que será implementada.
@@ -196,6 +224,19 @@ export function registerImplementationTools(server: McpServer, deps: ToolDeps): 
           });
           deps.contexts.updateState(moved);
           gateIteration = moved.gateIteration ?? 0;
+        }
+
+        // O revisor pediu mudanças e o pedido aceito ainda não virou versão da spec (feature 014, P1): quem
+        // escreve o delta é o `spec-writer`, antes de qualquer código. O servidor não abre os gates sem ele.
+        const review = (context.pendingFeedback ?? []).find((item) => item.source === "reviewer");
+        if (review) {
+          return text(
+            [
+              PR_MESSAGES.reviewerDeltaPending(review.reviewerLogin ?? "", key),
+              `Branch: ${branch}`,
+              `Não implemente nada ainda: delegue ao spec-writer a nova versão da spec com o delta do feedback ${review.id} (ele aparece no get_issue_context) e chame start_implementation de novo.`,
+            ].join("\n\n"),
+          );
         }
 
         const limit = status.gateIterationLimit ?? 0;

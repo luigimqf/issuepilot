@@ -103,9 +103,3 @@ Funcionalidade: Quality gates com correção automática e escalada
     Quando rodo o dev da tarefa de novo
     Então vejo "Retomando os quality gates (iteração 1 de 3)."
     E só o "security-auditor" e o "acceptance-verifier" estão pendentes
-
-  Cenário: Aprovação do checkpoint 2 ainda indisponível
-    Dado que todos os gates passaram
-    Quando rodo "/issue-pilot:approve --id PAG-42"
-    Então vejo "A aprovação do checkpoint 2 ainda não está disponível nesta versão do plugin."
-    E a tarefa vai para "impl_review"

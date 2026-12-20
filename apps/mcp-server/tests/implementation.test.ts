@@ -1,7 +1,7 @@
 // `start_implementation` e `complete_plan_task` (feature 013).
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { GATE_MESSAGES, SPEC_MESSAGES, type GateRun } from "@issue-pilot/contracts";
+import { GATE_MESSAGES, PR_MESSAGES, SPEC_MESSAGES, type GateRun } from "@issue-pilot/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   apiError,
@@ -183,6 +183,67 @@ describe("start_implementation", () => {
     expect(result.text).toContain("Iteração em curso: 1 de 3");
     // A branch é a da tarefa, não a sugerida de novo pelo agente.
     expect(h.sent("POST", "/transitions")[0]!.body).toMatchObject({ branchName: BRANCH });
+  });
+
+  it("de in_code_review com mudanças pedidas: transiciona e manda escrever o delta do revisor", async () => {
+    const feedbackId = "0190a000-0000-7000-8000-00000000f001";
+    const h = await pipelineHarness({
+      state: "in_code_review",
+      branchName: BRANCH,
+      tasks: [planTask("T-1", DONE)],
+      pullRequest: { number: 7, state: "changes_requested" },
+      pendingFeedback: [
+        {
+          id: feedbackId,
+          checkpoint: "pull_request",
+          source: "reviewer",
+          reviewerLogin: "rita",
+          body: "Trocar o cron por fila.",
+          origin: "accepted",
+          warningJustification: null,
+          overriddenRules: [],
+        },
+      ],
+    });
+    h.git("branch", BRANCH);
+    const result = await h.call("start_implementation");
+    expect(result.isError, result.text).toBe(false);
+    expect(h.sent("POST", "/transitions")).toEqual([
+      expect.objectContaining({
+        agent: null,
+        body: { to: "implementing", repositoryId: REPOSITORY, branchName: BRANCH },
+      }),
+    ]);
+    expect(result.text).toContain(PR_MESSAGES.reviewerDeltaPending("rita", KEY));
+    expect(result.text).toContain(feedbackId);
+    expect(h.git("branch", "--show-current")).toBe(BRANCH);
+  });
+
+  it("de in_code_review com o PR em changes_requested e sem pedido pendente (recusado): transiciona", async () => {
+    const h = await pipelineHarness({
+      state: "in_code_review",
+      branchName: BRANCH,
+      tasks: [planTask("T-1", DONE)],
+      pullRequest: { number: 7, state: "changes_requested" },
+    });
+    h.git("branch", BRANCH);
+    const result = await h.call("start_implementation");
+    expect(result.isError, result.text).toBe(false);
+    expect(h.sent("POST", "/transitions")).toHaveLength(1);
+  });
+
+  it("de in_code_review sem mudanças pedidas: recusa com o texto da spec, sem tocar no repositório", async () => {
+    const h = await pipelineHarness({
+      state: "in_code_review",
+      branchName: BRANCH,
+      pullRequest: { number: 7, state: "ready_for_review" },
+    });
+    h.git("branch", BRANCH);
+    expect(await h.call("start_implementation")).toEqual(
+      refusal(PR_MESSAGES.noChangesRequested(KEY)),
+    );
+    expect(h.git("branch", "--show-current")).toBe("main");
+    expect(h.sent("POST", "/transitions")).toEqual([]);
   });
 
   it("branch gravada que não está nesta cópia: avisa, sem criar outra vazia", async () => {

@@ -44,11 +44,11 @@ Funcionalidade: Máquina de estados e sincronização
 
     Exemplos:
       | de            | para          | mensagem                                                                            |
-      | ready         | implementing  | A implementação só pode rodar nos estados spec_approved, implementing ou escalated. |
+      | ready         | implementing  | A implementação só pode rodar nos estados spec_approved, implementing ou escalated, ou em in_code_review com mudanças pedidas pelo revisor. |
       | needs_info    | spec_approved | Não é possível passar de needs_info para spec_approved.                             |
       | spec_review   | pr_draft      | Não é possível passar de spec_review para pr_draft.                                 |
-      | done          | implementing  | A implementação só pode rodar nos estados spec_approved, implementing ou escalated. |
-      | quality_check | done          | Não é possível passar de quality_check para done.                                   |
+      | done          | implementing  | A implementação só pode rodar nos estados spec_approved, implementing ou escalated, ou em in_code_review com mudanças pedidas pelo revisor. |
+      | spec_review   | done          | Não é possível passar de spec_review para done.                                     |
 
   Cenário: Estado sem status mapeado
     Dado "quality_check" mapeado só com a label "ip:quality-check"
@@ -119,7 +119,7 @@ Funcionalidade: Máquina de estados e sincronização
 | Onde | Texto |
 |---|---|
 | Transição inválida | Não é possível passar de {de} para {para}. |
-| Transição inválida para `implementing` (desde a feature 013, P9) | A implementação só pode rodar nos estados spec_approved, implementing ou escalated. |
+| Transição inválida para `implementing` (desde a feature 013, P9) | A implementação só pode rodar nos estados spec_approved, implementing ou escalated, ou em in_code_review com mudanças pedidas pelo revisor. |
 | Sincronização pendente (`/issue-pilot:status`, feature 010) | O status no Jira ainda está sendo atualizado. |
 | Sincronização falhou (saúde) | Mapeamento de status desatualizado: o status "{status}" não existe mais no Jira. |
 | Saúde, título do item (`integrations.status_sync`) | Status do Jira em dia |
@@ -176,6 +176,8 @@ Funcionalidade: Máquina de estados e sincronização
   - `needs_info → ready` por PO ou Tech Lead (glossário: mudança de escopo decidida no console) não entra na 009: a máquina de estados só tem o ator `system` nessa transição, e a feature 012 acrescenta o ator quando implementar a decisão no console (nota na spec 012).
   - A resposta de `POST /issues/{issueKey}/transitions` traz o responsável (`assignee`, objeto `User` sem os papéis) quando a tarefa tem um; antes, o campo ficava de fora.
 - 2026-12-17 (Luigi, achado do roteiro manual da 013): a mudança de escopo recusada devolve a tarefa ao checkpoint (`needs_info → spec_review` e `needs_info → impl_review`, ator `scope_approver`; ver a spec 012). O exemplo `needs_info → spec_review` de "Transições inválidas" passou a ser uma transição válida, de outro ator, e foi trocado por `needs_info → spec_approved`, com o mesmo sentido.
+
+- 2026-12-18 — feature 014 (P4): o PR mergeado fora da revisão conclui a tarefa, e `quality_check → done` passou a existir (ator `webhook`). O exemplo de "Transições inválidas" virou `spec_review → done`; o dev que tenta `quality_check → done` pela rota recebe 403, como em toda transição de outro ator.
 
 ## Perguntas em aberto
 

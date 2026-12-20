@@ -33,6 +33,11 @@ export interface GitWorkspace {
    */
   createBranch(root: string, name: string, base: string): Promise<void>;
   switchTo(root: string, name: string): Promise<void>;
+  /**
+   * Envia a branch ao remoto `origin` (feature 014: só na abertura do PR). Sem forçar: se o remoto tem commits
+   * que a branch local não tem, o Git recusa.
+   */
+  push(root: string, branch: string): Promise<void>;
   /** Linhas acrescentadas em cada commit de `base..HEAD`: o que saiu num commit seguinte continua no histórico. */
   addedLines(root: string, base: string): Promise<AddedLine[]>;
   /** Arquivos que mudaram entre `base` e o HEAD, inclusive os apagados (a renomeação conta como os dois). */
@@ -217,6 +222,19 @@ export function createGitWorkspace(): GitWorkspace {
 
     async switchTo(root, name) {
       await git(root, ["switch", "--quiet", "--force", name]);
+    },
+
+    async push(root, branch) {
+      // Referência completa dos dois lados: um nome que parece opção ou atalho (`--mirror`, `@`) não passa.
+      if (
+        !(await succeeds(root, ["check-ref-format", `refs/heads/${branch}`])) ||
+        branch.startsWith("-")
+      ) {
+        throw new GitError("nome de branch inválido");
+      }
+      const ref = `refs/heads/${branch}`;
+      // Sem os hooks de push do repositório nem as preferências do dev (`push.default`, `--force` por alias).
+      await git(root, ["push", "--quiet", "--no-verify", "origin", `${ref}:${ref}`]);
     },
 
     async addedLines(root, base) {

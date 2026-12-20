@@ -29,6 +29,7 @@ import type {
   GitProviderFactory,
   GitRepository,
   PullRequest,
+  PullRequestReview,
   ReviewComment,
   ReviewStatus,
 } from "../git/git-provider.js";
@@ -47,6 +48,11 @@ import {
 } from "../issue-tracker/issue-tracker-provider.js";
 import type { ExternalAccount, UserAccountLinker } from "../auth/user-account-linker.js";
 import { missingMarkdownSections } from "../issue-tracker/template-sections.js";
+import {
+  FakeGithubSharedStore,
+  type FakeGithubFailure,
+  type FakeReview,
+} from "./fake-github-shared-store.js";
 import { FAKE_JIRA_DEFAULT_SPACE, FakeJiraSharedStore } from "./fake-jira-shared-store.js";
 import { GITHUB_REQUIRED_PERMISSIONS, JIRA_REQUIRED_SCOPES } from "../required-access.js";
 
@@ -205,8 +211,15 @@ export class FakeIntegrationsState {
   /** Commit atual de cada branch: `<dono/nome>@<branch>` → sha. */
   readonly branchHeads = new Map<string, string>();
   readonly branches = new Set<string>();
-  readonly pullRequests = new Map<string, PullRequest & { reviews: ReviewStatus[] }>();
+  readonly pullRequests = new Map<
+    string,
+    PullRequest & { reviews: ReviewStatus[]; title?: string; body?: string }
+  >();
   readonly reviewComments = new Map<string, ReviewComment[]>();
+  /** Revisões de cada PR (`<dono/nome>#<número>`), como o revisor as enviou (feature 014). */
+  readonly pullRequestReviews = new Map<string, FakeReview[]>();
+  /** Operação do GitHub que o teste mandou recusar. */
+  githubFailure: FakeGithubFailure | null = null;
 
   constructor(
     now: () => Date = () => new Date(),
@@ -219,6 +232,12 @@ export class FakeIntegrationsState {
   /** Prepara uma tarefa num site. */
   seedIssue(siteId: string, issue: TrackerIssue): void {
     this.issues.set(`${siteId}/${issue.key}`, { ...issue, labels: [...issue.labels] });
+  }
+
+  /** O revisor envia uma revisão num PR (testes em memória; no e2e, o teste grava na pasta compartilhada). */
+  addReview(repo: string, number: number, review: FakeReview): void {
+    const key = `${repo}#${number}`;
+    this.pullRequestReviews.set(key, [...(this.pullRequestReviews.get(key) ?? []), review]);
   }
 
   webhooksFor(siteId: string): FakeWebhook[] {
@@ -705,9 +724,63 @@ export class FakeGitProvider implements GitProvider {
   }
 
   private pr(repo: string, number: number) {
+    this.hydrate(repo);
     const pr = this.state.pullRequests.get(`${repo}#${number}`);
     if (!pr) throw new IntegrationError("not_found", "PR não encontrado.");
     return pr;
+  }
+
+  /** Pasta compartilhada dos PRs deste repositório nesta instalação (e2e); nula com o estado na memória. */
+  private store(repo: string): FakeGithubSharedStore | null {
+    return this.state.sharedDir
+      ? new FakeGithubSharedStore(this.state.sharedDir, this.connection.installationId, repo)
+      : null;
+  }
+
+  private pullsOf(repo: string) {
+    return [...this.state.pullRequests.entries()].filter(([key]) => key.startsWith(`${repo}#`));
+  }
+
+  /**
+   * Com a pasta compartilhada, os PRs do repositório na memória passam a ser os do arquivo desta instalação
+   * (outro processo, ou o teste, pode ter mudado o arquivo; e a mesma chave serve a instalações diferentes).
+   */
+  private hydrate(repo: string): void {
+    const store = this.store(repo);
+    if (!store) return;
+    for (const [key] of this.pullsOf(repo)) this.state.pullRequests.delete(key);
+    for (const pull of store.pullRequests()) {
+      const { title, body, ...pr } = pull;
+      this.state.pullRequests.set(`${repo}#${pull.number}`, { ...pr, title, body, reviews: [] });
+    }
+  }
+
+  private flush(repo: string): void {
+    this.store(repo)?.savePullRequests(
+      this.pullsOf(repo).map(([, pr]) => ({
+        id: pr.id,
+        number: pr.number,
+        url: pr.url,
+        draft: pr.draft,
+        state: pr.state,
+        head: pr.head,
+        base: pr.base,
+        title: pr.title ?? "",
+        body: pr.body ?? "",
+      })),
+    );
+  }
+
+  private failIf(repo: string, operation: FakeGithubFailure): void {
+    const failure = this.store(repo)?.failure() ?? this.state.githubFailure;
+    if (failure === operation) {
+      throw new IntegrationError("invalid_response", "GitHub recusou a operação (fake).");
+    }
+  }
+
+  private toPullRequest(pr: PullRequest): PullRequest {
+    const { id, number, url, draft, state, head, base } = pr;
+    return { id, number, url, draft, state, head, base };
   }
 
   async listRepositories(): Promise<GitRepository[]> {
@@ -724,7 +797,8 @@ export class FakeGitProvider implements GitProvider {
   async getBranchHead(repo: string, branch: string): Promise<string> {
     this.guard();
     this.repo(repo);
-    const sha = this.state.branchHeads.get(`${repo}@${branch}`);
+    const sha =
+      this.store(repo)?.branchHead(branch) ?? this.state.branchHeads.get(`${repo}@${branch}`);
     if (!sha) throw new IntegrationError("not_found", "Branch não encontrado.");
     return sha;
   }
@@ -741,9 +815,15 @@ export class FakeGitProvider implements GitProvider {
   ): Promise<PullRequest> {
     this.guard();
     this.repo(repo);
-    const number =
-      [...this.state.pullRequests.keys()].filter((k) => k.startsWith(`${repo}#`)).length + 1;
+    this.failIf(repo, "open_pull_request");
+    this.hydrate(repo);
+    // Como o GitHub: um PR aberto por branch de origem.
+    if (this.pullsOf(repo).some(([, pr]) => pr.state === "open" && pr.head === input.head)) {
+      throw new IntegrationError("invalid_response", "Já existe um PR aberto desta branch (fake).");
+    }
+    const number = this.pullsOf(repo).length + 1;
     const pr: PullRequest = {
+      id: `PR_fake_${this.connection.installationId}_${number}`,
       number,
       url: `https://github.com/${repo}/pull/${number}`,
       draft: input.draft,
@@ -751,13 +831,82 @@ export class FakeGitProvider implements GitProvider {
       head: input.head,
       base: input.base,
     };
-    this.state.pullRequests.set(`${repo}#${number}`, { ...pr, reviews: [] });
+    this.state.pullRequests.set(`${repo}#${number}`, {
+      ...pr,
+      title: input.title,
+      body: input.body,
+      reviews: [],
+    });
+    this.flush(repo);
     return pr;
+  }
+
+  async findOpenPullRequest(repo: string, head: string): Promise<PullRequest | null> {
+    this.guard();
+    this.repo(repo);
+    this.hydrate(repo);
+    const found = this.pullsOf(repo).find(([, pr]) => pr.state === "open" && pr.head === head);
+    return found ? this.toPullRequest(found[1]) : null;
+  }
+
+  async getPullRequest(repo: string, number: number): Promise<PullRequest> {
+    this.guard();
+    return this.toPullRequest(this.pr(repo, number));
+  }
+
+  async updatePullRequest(
+    repo: string,
+    number: number,
+    input: { title: string; body: string },
+  ): Promise<void> {
+    this.guard();
+    Object.assign(this.pr(repo, number), { title: input.title, body: input.body });
+    this.flush(repo);
   }
 
   async markReadyForReview(repo: string, number: number): Promise<void> {
     this.guard();
-    this.pr(repo, number).draft = false;
+    this.failIf(repo, "mark_ready_for_review");
+    const pr = this.pr(repo, number);
+    if (pr.state !== "open") {
+      throw new IntegrationError("invalid_response", "O PR não está aberto (fake).");
+    }
+    pr.draft = false;
+    this.flush(repo);
+  }
+
+  async convertToDraft(repo: string, number: number): Promise<void> {
+    this.guard();
+    const pr = this.pr(repo, number);
+    if (pr.state !== "open") {
+      throw new IntegrationError("invalid_response", "O PR não está aberto (fake).");
+    }
+    pr.draft = true;
+    this.flush(repo);
+  }
+
+  async getReview(repo: string, number: number, reviewId: string): Promise<PullRequestReview> {
+    this.guard();
+    this.failIf(repo, "get_review");
+    this.pr(repo, number);
+    const reviews =
+      this.store(repo)?.reviews(number) ??
+      this.state.pullRequestReviews.get(`${repo}#${number}`) ??
+      [];
+    const review = reviews.find((item) => item.id === reviewId);
+    if (!review) throw new IntegrationError("not_found", "Revisão não encontrada.");
+    return {
+      id: review.id,
+      state: review.state,
+      author: review.author,
+      body: review.body,
+      url: review.url,
+      submittedAt: new Date(review.submittedAt),
+      comments: review.comments.map((comment) => ({
+        ...comment,
+        createdAt: new Date(comment.createdAt),
+      })),
+    };
   }
 
   async getReviewStatus(repo: string, number: number): Promise<ReviewStatus> {

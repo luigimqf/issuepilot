@@ -661,13 +661,18 @@ describe("POST /issues/{issueKey}/approvals", () => {
     expect(await eventsFor(f, "checkpoint.approved", issue.id)).toHaveLength(1);
   });
 
-  it("400 para os checkpoints das features 013 e 014 e para corpo inválido; 403 e 404 de acesso", async () => {
+  it("409 para checkpoint que não é o do estado; 400 para corpo inválido; 403 e 404 de acesso", async () => {
     const f = await healthyTenant(t);
     const issue = await reviewed(t, f, 1);
     const key = issue.externalKey;
+    // Feature 014: os checkpoints 2 e 3 existem, mas cada um só vale no estado dele.
+    for (const checkpoint of ["implementation", "pull_request"]) {
+      const res = await approve(f, key, { checkpoint, specVersion: 1 });
+      expect(res.status, checkpoint).toBe(409);
+      expect((res.body as { code?: string }).code).toBe("INVALID_TRANSITION");
+    }
     for (const body of [
-      { checkpoint: "implementation", specVersion: 1 },
-      { checkpoint: "pull_request", specVersion: 1 },
+      { checkpoint: "merge", specVersion: 1 },
       { checkpoint: "plan" },
       { checkpoint: "plan", specVersion: 0 },
     ]) {
