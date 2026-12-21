@@ -113,6 +113,7 @@ export class RepositoriesService {
           eventType: "repository.linked",
           actorType: "user",
           actorId: auth.userId,
+          projectId,
           payload: {
             repositoryId: inserted.id,
             projectId,
@@ -187,6 +188,7 @@ export class RepositoriesService {
         eventType: "repository.unlinked",
         actorType: "user",
         actorId: auth.userId,
+        projectId: repo.projectId,
         payload: { repositoryId, projectId: repo.projectId, fullName: repo.fullName },
       });
     });

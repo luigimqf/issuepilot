@@ -3,6 +3,8 @@ export * from "./errors.js";
 export * from "./config-health/catalog.js";
 export * from "./config-health/evaluate.js";
 export * from "./config-health/plugin-version.js";
+export * from "./events/audit-visibility.js";
+export * from "./events/catalog.js";
 export * from "./events/domain-event.js";
 export * from "./identity/cli-tokens.js";
 export * from "./identity/onboarding.js";

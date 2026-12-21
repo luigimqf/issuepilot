@@ -113,6 +113,7 @@ export class ClaudeMdCheckService {
         eventType: "repository.claude_md_checked",
         actorType: actor.type,
         actorId: actor.id,
+        projectId: current.projectId,
         payload: {
           repositoryId: current.id,
           projectId: current.projectId,

@@ -10,6 +10,8 @@ export const FIRST_STEP_IDS = [
   "review_rules",
   "review_issue_templates",
   "review_pending_approvals",
+  // Feature 015: quem tem `audit.read`.
+  "review_audit",
 ] as const;
 export const firstStepIdSchema = z.enum(FIRST_STEP_IDS);
 export type FirstStepId = z.infer<typeof firstStepIdSchema>;
@@ -36,6 +38,7 @@ export const FIRST_STEP_LABELS: Record<FirstStepId, string> = {
   review_rules: "Conhecer as regras do projeto",
   review_issue_templates: "Conferir os templates de tarefa",
   review_pending_approvals: "Conhecer Aprovações pendentes",
+  review_audit: "Conhecer a Auditoria",
 };
 
 export const FIRST_STEPS_MESSAGES = {
@@ -54,6 +57,7 @@ export const FIRST_STEPS_MESSAGES = {
     review_rules: "São elas que a IA precisa seguir em cada entrega.",
     review_issue_templates: "Eles dizem quais campos cada tipo de tarefa precisa ter.",
     review_pending_approvals: "É onde aparecem os pedidos que esperam a sua decisão.",
+    review_audit: "É onde fica o histórico de cada entrega: quem fez o quê e quando.",
   } satisfies Record<FirstStepId, string>,
   allDone: "Tudo pronto. Você já pode usar o Issue-Pilot.",
 } as const;

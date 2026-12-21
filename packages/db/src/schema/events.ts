@@ -55,5 +55,8 @@ export const domainEvents = pgTable(
     index("domain_events_tenant_occurred_idx").on(t.tenantId, t.occurredAt),
     index("domain_events_tenant_issue_occurred_idx").on(t.tenantId, t.issueId, t.occurredAt),
     index("domain_events_tenant_type_occurred_idx").on(t.tenantId, t.eventType, t.occurredAt),
+    // Feature 015 (auditoria): filtro por projeto (escopo de quem lê) e por ator.
+    index("domain_events_tenant_project_occurred_idx").on(t.tenantId, t.projectId, t.occurredAt),
+    index("domain_events_tenant_actor_occurred_idx").on(t.tenantId, t.actorId, t.occurredAt),
   ],
 );

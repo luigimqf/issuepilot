@@ -84,15 +84,17 @@ describe("textos × tabelas da spec 016", () => {
     expect(F.acknowledge).toBe(specText("Marcar passo informativo"));
     expect(F.acknowledgeFailed).toBe(specText("Falha ao marcar passo"));
     expect(F.dismissFailed).toBe(specText("Falha ao dispensar"));
+    // O passo do Auditor é da feature 015: o texto dele é conferido contra a spec 015 (audit-spec-texts).
+    const steps016 = contracts.FIRST_STEP_IDS.filter((id) => id !== "review_audit");
     const where = ["conta do Jira", "plugin", "repositório", "regras", "templates", "aprovações"];
-    expect(contracts.FIRST_STEP_IDS.map((id) => F.descriptions[id])).toEqual(
+    expect(steps016.map((id) => F.descriptions[id])).toEqual(
       where.map((name) => specText(`Passo — ${name}`)),
     );
     const labels = rowsOf("### Passos e de onde vem cada um", "Os passos saem das permissões")
       .map((cells) => cells[1]!)
       .filter((cell) => cell !== "Passo" && !/^-+$/.test(cell));
     expect(
-      contracts.FIRST_STEP_IDS.map((id) => contracts.FIRST_STEP_LABELS[id]),
+      steps016.map((id) => contracts.FIRST_STEP_LABELS[id]),
     ).toEqual(labels.map((label) => label.replaceAll("`", "")));
   });
 });

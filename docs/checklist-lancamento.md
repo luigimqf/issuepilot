@@ -35,6 +35,7 @@
 - [ ] Varredura de segredos ativa antes de entregar contexto ao modelo
 - [ ] Jornada J2 completa (tarefa → PR mergeado) executada num tenant de staging com Jira e GitHub reais
 - [ ] Rotina de exclusão de tenant (LGPD) testada em staging
+- [ ] Anonimização de usuário sob pedido (LGPD) e expurgo dos eventos de auditoria com mais de 5 anos: decididos e, se entrarem no lançamento, feitos com ADR própria (`domain_events` recusa `UPDATE` e `DELETE`; a tela Auditoria mostra o nome atual do usuário)
 - [ ] Revogação de token de CLI testada (o comando seguinte falha)
 - [ ] Faixa de versões do plugin compatíveis com a API publicada
 - [ ] Domínio `issuepilot.com.br` no ar: hosted zone no Route 53, servidores DNS trocados no Registro.br (registros existentes recriados antes), `route53_zone_id` nos `terraform.tfvars`, callbacks do Jira, GitHub App e WorkOS apontando para `https://app.issuepilot.com.br`

@@ -213,6 +213,34 @@ describe("escrita", () => {
     ]);
   });
 
+  // Feature 015: a auditoria mostra o texto da versão citada, não o da versão atual.
+  it("listRuleVersionsByIds devolve o texto de cada versão pedida, sem repetir", async () => {
+    const rule = await createRule(acme);
+    const updated = await client.withTenant(acme.tenantId, (tx) =>
+      rulesRepo.addRuleVersion(tx, rule.id, {
+        versionId: randomUUID(),
+        title: rule.title,
+        description: "Texto novo da regra.",
+        category: rule.category,
+        severity: "warning",
+        createdBy: acme.userId,
+      }),
+    );
+    const byIds = (ids: string[]) =>
+      client.withTenant(acme.tenantId, (tx) => rulesRepo.listRuleVersionsByIds(tx, ids));
+    const both = await byIds([
+      updated!.currentVersionId,
+      rule.currentVersionId,
+      rule.currentVersionId,
+      randomUUID(),
+    ]);
+    expect(both.map((v) => [v.ruleId, v.version, v.description, v.severity])).toEqual([
+      [rule.id, 1, rule.description, "blocker"],
+      [rule.id, 2, "Texto novo da regra.", "warning"],
+    ]);
+    expect(await byIds([])).toEqual([]);
+  });
+
   it("duas edições simultâneas geram as versões 2 e 3", async () => {
     const rule = await createRule(acme);
     const edit = (severity: "warning" | "info") =>

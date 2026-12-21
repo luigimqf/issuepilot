@@ -6,6 +6,7 @@ import {
   FileText,
   FolderGit2,
   GitCompareArrows,
+  History,
   Home,
   Inbox,
   Laptop,
@@ -31,6 +32,7 @@ const ICONS = {
   book: BookOpen,
   inbox: Inbox,
   laptop: Laptop,
+  history: History,
   user: User,
 } as const;
 

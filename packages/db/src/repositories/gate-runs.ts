@@ -31,3 +31,34 @@ export async function listGateRuns(
     )
     .orderBy(asc(gateRuns.createdAt), asc(gateRuns.id));
 }
+
+/**
+ * A execução que um evento `gate.recorded` descreve (feature 015): o evento só leva o gate, o ciclo, a
+ * iteração e o commit, e o resumo com os achados fica aqui.
+ */
+export async function findGateRun(
+  tx: Tx,
+  key: {
+    issueId: string;
+    agent: GateRunRow["agent"];
+    cycle: number;
+    iteration: number;
+    commitSha: string;
+  },
+): Promise<GateRunRow | null> {
+  const [row] = await tx
+    .select()
+    .from(gateRuns)
+    .where(
+      and(
+        eq(gateRuns.issueId, key.issueId),
+        eq(gateRuns.agent, key.agent),
+        eq(gateRuns.cycle, key.cycle),
+        eq(gateRuns.iteration, key.iteration),
+        eq(gateRuns.commitSha, key.commitSha),
+      ),
+    )
+    .orderBy(asc(gateRuns.createdAt), asc(gateRuns.id))
+    .limit(1);
+  return row ?? null;
+}

@@ -245,6 +245,7 @@
       <button data-state="lead">Tech Lead</button>
       <button data-state="po">PO</button>
       <button data-state="admin">Tenant Admin após o onboarding</button>
+      <button data-state="auditor">Auditor (feature 015)</button>
       <button data-state="pronto">Último passo marcado</button>
       <button data-state="dispensado">Dispensado</button>
       <span style="margin-left: 1rem">Tema:</span>
@@ -276,7 +277,7 @@
       </aside>
 
       <main>
-        <section class="card" aria-labelledby="passos-titulo" data-show="dev feito lead po admin sem-jira">
+        <section class="card" aria-labelledby="passos-titulo" data-show="dev feito lead po admin sem-jira auditor">
           <div class="card-header">
             <h2 id="passos-titulo">Primeiros passos</h2>
             <button class="btn btn-sm" data-go="dispensado">Dispensar</button>
@@ -312,6 +313,12 @@
               <div class="step-text"><div class="step-title"><strong>Conhecer Aprovações pendentes</strong><span class="step-state" data-show="lead po admin">Pendente<span class="proposed">proposto</span></span></div><p class="subtle" data-show="lead po admin">É onde aparecem os pedidos que esperam a sua decisão.<span class="proposed">proposto</span></p></div>
               <div class="step-actions"><a class="btn btn-sm" href="#">Abrir Aprovações pendentes<span class="proposed">proposto</span></a><button class="btn btn-sm">Marcar como feito<span class="proposed">proposto</span></button></div>
             </li>
+            <!-- Feature 015: passo de quem tem audit.read (Auditor, Tech Lead e Tenant Admin). -->
+            <li data-show="lead admin auditor">
+              <span class="step-icon" data-show="lead admin auditor" aria-hidden="true"><svg><use href="#i-circle" /></svg></span>
+              <div class="step-text"><div class="step-title"><strong>Conhecer a Auditoria</strong><span class="step-state" data-show="lead admin auditor">Pendente</span></div><p class="subtle" data-show="lead admin auditor">É onde fica o histórico de cada entrega: quem fez o quê e quando.<span class="proposed">proposto</span></p></div>
+              <div class="step-actions"><a class="btn btn-sm" href="#">Abrir Auditoria</a><button class="btn btn-sm">Marcar como feito</button></div>
+            </li>
           </ul>
         </section>
 
@@ -320,7 +327,7 @@
           <div class="card-body all-done" role="status"><svg class="icon" style="color: var(--success)"><use href="#i-check" /></svg>Tudo pronto. Você já pode usar o Issue-Pilot.</div>
         </section>
 
-        <div data-show="dev feito sem-jira po pronto dispensado">
+        <div data-show="dev feito sem-jira po pronto dispensado auditor">
           <h1>Acme</h1>
           <p class="subtle" style="margin: 0.25rem 0 0">Olá, Ana.</p>
         </div>

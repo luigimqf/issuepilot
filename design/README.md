@@ -22,7 +22,7 @@ Console web (o dev usa só o CLI). Princípios de UX: nenhuma configuração exi
 | Base de conhecimento | `design/telas/base-de-conhecimento.html` | RF-010 | aprovado e implementado (feature 006) |
 | Projetos e repositórios (com perfil do projeto) | `design/telas/projetos.html` | RF-004, RF-007 | aprovado e implementado (feature 003; perfil do projeto e dos repositórios na 004) |
 | Aprovações pendentes (overrides + mudanças de escopo) | `design/telas/aprovacoes-pendentes.html` | RF-019, RF-020 | aprovado (feature 012) |
-| Auditoria | `design/telas/auditoria.html` | RF-025 | a fazer |
+| Auditoria | `design/telas/auditoria.html` | RF-025 | aprovado em 2026-12-21, com o filtro "Tipo de evento" como campo de busca (feature 015) |
 | Ativar CLI (código do device flow) | `design/telas/ativar-cli.html` | RF-011 | aprovado e implementado (feature 007) |
 | Meus dispositivos (tokens de CLI) | `design/telas/meus-dispositivos.html` | RF-011 | aprovado e implementado (feature 007) |
 | Minha conta (contas vinculadas) | `design/telas/minha-conta.html` | RF-029 | aprovado e implementado (feature 016) |

@@ -20,6 +20,8 @@ const STEPS = {
     anyOf: ["overrides.approve", "scope_changes.approve"],
     informative: true,
   },
+  // Feature 015 (pendência da 016, P4): o passo de quem lê a auditoria.
+  review_audit: { anyOf: ["audit.read"], informative: true },
 } as const satisfies Record<string, StepDefinition>;
 
 export type FirstStepId = keyof typeof STEPS;

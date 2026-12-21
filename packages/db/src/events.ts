@@ -1,10 +1,12 @@
 import type { Tx } from "./client.js";
+import type { EventType } from "./event-types.js";
 import { domainEvents } from "./schema/events.js";
 
 /** Evento a gravar (mesma forma de `NewDomainEvent` de packages/domain). */
 export interface AppendEventInput {
   tenantId: string;
-  eventType: string;
+  /** Um dos tipos do catálogo (`EVENT_TYPES`): tipo novo sem rótulo na auditoria não compila. */
+  eventType: EventType;
   actorType: "user" | "agent" | "system" | "webhook";
   actorId: string | null;
   onBehalfOfUserId?: string | null;
