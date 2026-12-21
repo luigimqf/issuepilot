@@ -273,6 +273,25 @@ export const auditRuleSchema = z.object({
 });
 export type AuditRule = z.infer<typeof auditRuleSchema>;
 
+// Feedback, override e mudança de escopo como a auditoria os devolve: as pessoas só com id e nome (ADR-0019).
+export const auditOverrideSchema = overrideSchema.extend({
+  requestedBy: auditPersonSchema,
+  decidedBy: auditPersonSchema.nullable(),
+});
+export type AuditOverride = z.infer<typeof auditOverrideSchema>;
+
+export const auditScopeChangeSchema = scopeChangeSchema.extend({
+  decidedBy: auditPersonSchema.nullable(),
+});
+export type AuditScopeChange = z.infer<typeof auditScopeChangeSchema>;
+
+export const auditFeedbackSchema = feedbackSchema.extend({
+  author: auditPersonSchema.nullable(),
+  scopeChange: auditScopeChangeSchema.nullable(),
+  overrides: z.array(auditOverrideSchema),
+});
+export type AuditFeedback = z.infer<typeof auditFeedbackSchema>;
+
 /** Chaves do payload que guardam o id de um usuário; o detalhe traz o nome em `people`. */
 export const AUDIT_PAYLOAD_PERSON_KEYS = ["userId", "requestedBy", "decidedBy", "approverId"] as const;
 
@@ -283,9 +302,9 @@ export const auditEventDetailSchema = z.object({
   rules: z.array(auditRuleSchema),
   /** Usuários citados no payload (`AUDIT_PAYLOAD_PERSON_KEYS`), com o nome atual. */
   people: z.array(auditPersonSchema),
-  feedback: feedbackSchema.nullable(),
-  override: overrideSchema.nullable(),
-  scopeChange: scopeChangeSchema.nullable(),
+  feedback: auditFeedbackSchema.nullable(),
+  override: auditOverrideSchema.nullable(),
+  scopeChange: auditScopeChangeSchema.nullable(),
   gateRun: gateRunSchema.nullable(),
 });
 export type AuditEventDetail = z.infer<typeof auditEventDetailSchema>;

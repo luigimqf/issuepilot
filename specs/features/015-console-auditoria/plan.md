@@ -223,7 +223,7 @@ Fronteiras de import: o ORM fica em `packages/db`; a regra de visibilidade é pu
 - `AuditEventDetail.people`: o nome dos usuários que o payload cita pelo id (`userId`, `requestedBy`, `decidedBy`, `approverId`).
 - `GET /audit-events/actors` (`listAuditActors`, `audit.read`, mesma regra de escopo): id, nome e `active` de quem é ator ou executou um agente nos eventos que quem lê enxerga (roteiro manual: a pessoa desativada fica na lista, marcada). Motivo: `GET /users` exige `users.manage`, que Auditor e Tech Lead não têm (P10).
 - O filtro "Tipo de evento" é um campo de busca sobre as opções (`event-type-filter.tsx`), com espera de 150 ms depois da digitação. Sem dependência nova: o componente é da própria tela.
-- O detalhe reaproveita os schemas `Feedback`, `Override`, `ScopeChange` e `GateRun`; `packages/db` tem a própria cópia da lista de tipos, com teste de paridade.
+- O detalhe reaproveita os schemas `Feedback`, `Override` e `ScopeChange` (nas versões `Audit*`, com as pessoas só com id e nome) e `GateRun`; `packages/db` tem a própria cópia da lista de tipos, com teste de paridade.
 
 ## Conferência com a constituição
 

@@ -1,6 +1,7 @@
 // Steps de RF-025 (auditoria), feature 015. A tela é só leitura: os cenários montam o histórico pelo fluxo real
 // das features 011 a 014 e conferem o que o Auditor vê. Os eventos vêm de `GET /audit-events` com o token de
 // quem olha, para comparar com a tela.
+import AxeBuilder from "@axe-core/playwright";
 import { auditEventLabel } from "@issue-pilot/contracts";
 import { expect, type Locator, type Page } from "@playwright/test";
 // Primeiro o cli.steps, como em pr.steps.ts: os módulos `*.shared` dependem uns dos outros em ciclo, e este
@@ -35,6 +36,22 @@ interface EventBody {
   citedRules: Array<{ title: string; version: number }>;
   occurredAt: string;
 }
+
+/** axe no painel aberto, com os blocos do evento (feedback, conflitos, override, gate, regras). */
+async function expectAccessibleDetail(page: Page, label: string) {
+  await page.mouse.move(0, 0);
+  const results = await new AxeBuilder({ page }).analyze();
+  const serious = results.violations.filter(
+    (v) => v.impact === "serious" || v.impact === "critical",
+  );
+  expect(serious, `${label}: ${serious.map((v) => `${v.id}: ${v.help}`).join("; ")}`).toEqual([]);
+}
+
+/** Dia de São Paulo (`AAAA-MM-DD`), a tantos dias de hoje. */
+const saoPauloDay = (offset: number) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(
+    new Date(Date.now() + offset * 24 * 60 * 60 * 1000),
+  );
 
 /** Quem olha a auditoria no cenário (o Auditor, salvo quando o cenário diz outra pessoa). */
 const viewer = (world: World) => world.data.auditViewer as Person;
@@ -169,10 +186,7 @@ When(
   "filtro pelo tipo {string} nos últimos {int} dias",
   async ({ world, page }, eventType: string, days: number) => {
     await openAudit(world, page);
-    const day = (offset: number) =>
-      new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(
-        new Date(Date.now() + offset * 24 * 60 * 60 * 1000),
-      );
+    const day = saoPauloDay;
     // Campo de busca: digita parte do rótulo e escolhe a opção na lista.
     const label = auditEventLabel(eventType);
     await page.getByRole("combobox", { name: "Tipo de evento" }).fill(label.slice(0, 8));
@@ -182,7 +196,13 @@ When(
     await period.getByLabel("Até").fill(day(0));
     await page.getByRole("button", { name: "Filtrar" }).click();
     await expect(page).toHaveURL(new RegExp(`tipo=${eventType}`));
-    world.data.auditQuery = { eventType };
+    await expect(page).toHaveURL(new RegExp(`de=${day(-days)}.*ate=${day(0)}`));
+    // O mesmo período para a API: do começo do primeiro dia ao fim de hoje, em São Paulo.
+    world.data.auditQuery = {
+      eventType,
+      from: `${day(-days)}T00:00:00-03:00`,
+      to: `${day(1)}T00:00:00-03:00`,
+    };
   },
 );
 
@@ -271,11 +291,28 @@ Then(
 );
 
 Then("vejo só as decisões de override do período", async ({ world, page }) => {
-  const events = await eventsFor(world, viewer(world), { eventType: "override.decided" });
+  const query = world.data.auditQuery as Record<string, string>;
+  expect(query.eventType).toBe("override.decided");
+  const events = await eventsFor(world, viewer(world), query);
   expect(events.length).toBeGreaterThan(0);
   const shown = rows(page);
   await expect(shown).toHaveCount(events.length);
   for (const row of await shown.all()) await expect(row).toContainText("Override decidido");
+
+  // O detalhe de uma decisão, com o bloco "Override".
+  await shown
+    .first()
+    .getByRole("link", { name: /^Ver detalhes/ })
+    .click();
+  const detail = page.getByRole("dialog", { name: "Detalhe do evento" });
+  await expect(detail.getByRole("heading", { name: "Override" })).toBeVisible();
+  await expectAccessibleDetail(page, "detalhe do override");
+
+  // O período conta: as decisões são de hoje, e o mesmo tipo até ontem não mostra nenhuma.
+  await page.goto(`${AUDIT_PATH}?tipo=override.decided&ate=${saoPauloDay(-1)}`);
+  await expect(
+    page.getByText("Nenhum evento encontrado para os filtros escolhidos."),
+  ).toBeVisible();
 });
 
 Then(
@@ -288,6 +325,7 @@ Then(
     await expect(detail).toContainText(BLOCKER_FEEDBACK);
     await expect(detail).toContainText(`${BLOCKER_RULE} (v3)`);
     await expect(detail).toContainText(explanation);
+    await expectAccessibleDetail(page, "detalhe do feedback recusado");
   },
 );
 
@@ -309,6 +347,7 @@ Then(
     // Com o painel aberto o resto da tela fica fora da árvore de acessibilidade: primeiro o painel, depois a linha.
     const detail = page.getByRole("dialog", { name: "Detalhe do evento" });
     await expect(detail).toContainText(text);
+    await expectAccessibleDetail(page, "detalhe do gate");
     await detail.getByRole("link", { name: "Fechar", exact: true }).click();
     await expect(detail).toBeHidden();
     await expect(rows(page).first()).toContainText(text);

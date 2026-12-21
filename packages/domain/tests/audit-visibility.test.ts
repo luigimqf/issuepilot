@@ -67,6 +67,15 @@ describe("um evento dentro do escopo", () => {
     expect(canSeeAuditEvent(p1, event("rule.version_created", "p2"))).toBe(false);
   });
 
+  it("escopo de projeto: papel atribuído ou removido no projeto dele continua só do tenant", () => {
+    for (const type of ["role.assigned", "role.unassigned"]) {
+      expect(canSeeAuditEvent(p1, event(type, "p1", { projectId: "p1" })), type).toBe(false);
+      expect(canSeeAuditEvent(all, event(type, "p1")), type).toBe(true);
+    }
+    // Configuração do projeto não é evento de usuário.
+    expect(canSeeAuditEvent(p1, event("status_mapping.updated", "p1"))).toBe(true);
+  });
+
   it("escopo de projeto: eventos de projeto e repositório antigos, pelo payload", () => {
     expect(canSeeAuditEvent(p1, event("repository.linked", null, { projectId: "p1" }))).toBe(true);
     expect(canSeeAuditEvent(p1, event("project.updated", null, { projectId: "p2" }))).toBe(false);

@@ -922,7 +922,7 @@ Cenário: Developer sem acesso à auditoria
 
 **Regras de negócio**
 - Log append-only modelado para agregação futura (analytics).
-- Quem tem `audit.read` só em projetos vê os eventos desses projetos e os eventos de regras do tenant; o detalhe de um evento mostra o texto do feedback, a regra com versão e a explicação do conflito (feature 015, ADR-0019).
+- Quem tem `audit.read` só em projetos vê os eventos desses projetos (menos os de papel atribuído ou removido) e os eventos de regras do tenant; o detalhe de um evento mostra o texto do feedback, a regra com versão e a explicação do conflito (feature 015, ADR-0019).
 
 ---
 

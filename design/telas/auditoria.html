@@ -331,6 +331,7 @@
       .detail { width: min(720px, 100%); max-height: calc(100vh - 2rem); display: flex; flex-direction: column; }
       .detail header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; padding: 1rem 1.25rem; border-bottom: 1px solid var(--border); }
       .detail .body { overflow: auto; }
+      .detail footer { padding: 0.75rem 1.25rem; border-top: 1px solid var(--border); }
       .detail h3 { font-size: 13px; font-weight: 600; margin: 1.25rem 0 0.5rem; padding-top: 1rem; border-top: 1px solid var(--border); }
       .detail .defs { grid-template-columns: minmax(150px, max-content) 1fr; margin: 0; }
       .detail .defs dd { color: var(--foreground); min-width: 0; overflow-wrap: anywhere; }
@@ -831,7 +832,6 @@
             <h2 id="detail-title">Detalhe do evento</h2>
             <p class="subtle" style="margin: 0.125rem 0 0" id="detail-sub"></p>
           </div>
-          <a class="btn btn-sm" href="#" data-close>Fechar</a>
         </header>
         <div class="body">
           <dl class="defs">
@@ -906,6 +906,7 @@
           <h3>Dados do evento</h3>
           <dl class="defs" id="d-dados"></dl>
         </div>
+        <footer><a class="btn btn-sm" href="#" data-close>Fechar</a></footer>
       </div>
     </div>
 

@@ -91,7 +91,7 @@ export function AuditScreen({
           <form
             method="get"
             action="/auditoria"
-            aria-label="Filtros"
+            aria-label={T.filters}
             onSubmit={onSubmit}
             // Filtro novo pelo endereço (voltar do navegador, "Limpar filtros"): os campos recomeçam.
             key={auditHref({ ...filters, page: 1, eventId: null })}
@@ -224,7 +224,7 @@ export function AuditScreen({
                 </table>
               </div>
               <nav
-                aria-label="Paginação"
+                aria-label={T.pagination}
                 className="flex items-center justify-between gap-4 text-sm"
               >
                 <span className="text-muted-foreground">{pageText(filters.page, total)}</span>
@@ -351,7 +351,7 @@ function EventRow({ event, filters }: { event: DomainEvent; filters: AuditFilter
         {event.issueKey ? (
           <Link
             href={auditHref({ ...DEFAULT_FILTERS, issueKey: event.issueKey })}
-            title={`Filtrar por ${event.issueKey}`}
+            title={T.filterByIssue(event.issueKey)}
             className={linkClass}
           >
             {event.issueKey}
@@ -381,7 +381,7 @@ function EventRow({ event, filters }: { event: DomainEvent; filters: AuditFilter
         <Link
           href={auditHref({ ...filters, eventId: event.id })}
           scroll={false}
-          aria-label={`${T.open} de ${label}, ${when}`}
+          aria-label={T.openEvent(label, when)}
           className={linkClass}
         >
           {T.open}

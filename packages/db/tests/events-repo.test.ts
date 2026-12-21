@@ -298,6 +298,12 @@ describe("eventsRepo.findAuditEvent", () => {
         eventsRepo.findAuditEvent(tx, "9223372036854775806", ALL),
       ),
     ).toBeNull();
+    // Acima do maior `bigint`: o banco recusaria o valor; para a auditoria, é só um evento que não existe.
+    for (const id of ["9223372036854775808", "9999999999999999999"])
+      expect(
+        await client.withTenant(tenantId, (tx) => eventsRepo.findAuditEvent(tx, id, ALL)),
+        id,
+      ).toBeNull();
   });
 });
 
@@ -340,5 +346,69 @@ describe("eventsRepo.listAuditActorUserIds", () => {
 
   it("não devolve ninguém de outro tenant", async () => {
     expect(await actors(ALL, otherTenantId)).toEqual([]);
+  });
+});
+
+// Decisão de 2026-12-21 (revisão independente): papel atribuído ou removido é evento de usuário. Grava o projeto
+// na coluna quando o papel é de um projeto, mas só quem tem `audit.read` no tenant inteiro o vê. Por último no
+// arquivo: os casos acima contam os eventos do tenant.
+describe("escopo de projeto × eventos de papel", () => {
+  const roleAdmin = randomUUID();
+  const find = (name: string, visibility: AuditVisibilityFilter = ALL) =>
+    client.withTenant(tenantId, (tx) => eventsRepo.findAuditEvent(tx, ids[name]!, visibility));
+
+  beforeAll(async () => {
+    await seed(tenantId, {
+      name: "projectRole",
+      minute: 30,
+      eventType: "role.assigned",
+      actorId: roleAdmin,
+      projectId: p1,
+      payload: { projectId: p1 },
+    });
+    await seed(tenantId, {
+      name: "projectRoleRemoved",
+      minute: 31,
+      eventType: "role.unassigned",
+      actorId: roleAdmin,
+      projectId: p1,
+    });
+    await seed(tenantId, {
+      name: "mappingP1",
+      minute: 32,
+      eventType: "status_mapping.updated",
+      actorId: roleAdmin,
+      projectId: p1,
+    });
+  });
+
+  it("a lista do escopo de projeto não traz os de papel, nem pedindo o tipo ou o projeto", async () => {
+    const mine = names((await list({ from: at(30) }, ONLY_P1)).rows);
+    // A configuração do projeto continua visível.
+    expect(mine).toEqual(["mappingP1"]);
+    expect((await list({ eventType: "role.assigned" }, ONLY_P1)).total).toBe(0);
+    expect((await list({ eventType: "role.unassigned", projectId: p1 }, ONLY_P1)).total).toBe(0);
+  });
+
+  it("o tenant inteiro vê, também no filtro por projeto", async () => {
+    expect(names((await list({ from: at(30), projectId: p1 })).rows)).toEqual([
+      "projectRole",
+      "projectRoleRemoved",
+      "mappingP1",
+    ]);
+  });
+
+  it("o detalhe segue a lista", async () => {
+    expect(await find("projectRole", ONLY_P1)).toBeNull();
+    expect(await find("projectRoleRemoved", ONLY_P1)).toBeNull();
+    expect(await find("projectRole")).not.toBeNull();
+    expect(await find("mappingP1", ONLY_P1)).not.toBeNull();
+  });
+
+  it("quem só aparece em eventos de papel não entra nas pessoas do escopo de projeto", async () => {
+    const actors = (visibility: AuditVisibilityFilter) =>
+      client.withTenant(tenantId, (tx) => eventsRepo.listAuditActorUserIds(tx, visibility));
+    expect(await actors(ALL)).toContain(roleAdmin);
+    expect(await actors({ kind: "projects", projectIds: [p2] })).not.toContain(roleAdmin);
   });
 });

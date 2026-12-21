@@ -5,6 +5,7 @@ import {
   isDomainEventType,
   PROJECT_PAYLOAD_EVENT_TYPES,
   RULE_EVENT_TYPES,
+  TENANT_ONLY_EVENT_TYPES,
   type CliTokenEventType,
   type DomainEventType,
   type IdentityEventType,
@@ -70,7 +71,12 @@ describe("catálogo dos tipos de evento", () => {
   it("os grupos usados pelo escopo da auditoria são do catálogo", () => {
     expect(PROJECT_PAYLOAD_EVENT_TYPES).toHaveLength(7);
     expect(RULE_EVENT_TYPES).toHaveLength(4);
-    for (const type of [...PROJECT_PAYLOAD_EVENT_TYPES, ...RULE_EVENT_TYPES])
+    expect(TENANT_ONLY_EVENT_TYPES).toEqual(["role.assigned", "role.unassigned"]);
+    for (const type of [
+      ...PROJECT_PAYLOAD_EVENT_TYPES,
+      ...RULE_EVENT_TYPES,
+      ...TENANT_ONLY_EVENT_TYPES,
+    ])
       expect(isDomainEventType(type), type).toBe(true);
   });
 });

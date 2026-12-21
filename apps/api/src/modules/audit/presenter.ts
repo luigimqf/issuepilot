@@ -1,6 +1,17 @@
 // Como um evento sai pela API da auditoria (feature 015): o nome do ator, quem executou o agente e as versões
 // de regra citadas, lidos na mesma transação do tenant.
-import type { AuditCitedRule, AuditRule, DomainEvent } from "@issue-pilot/contracts";
+import type {
+  AuditCitedRule,
+  AuditFeedback,
+  AuditOverride,
+  AuditPerson,
+  AuditRule,
+  AuditScopeChange,
+  DomainEvent,
+  Feedback,
+  Override,
+  ScopeChange,
+} from "@issue-pilot/contracts";
 import {
   identityRepo,
   rulesRepo,
@@ -28,6 +39,28 @@ export const toAuditRule = (version: RuleVersionRow): AuditRule => ({
   ...toCitedRule(version),
   severity: version.severity,
   description: version.description,
+});
+
+// Os presenters da 012 devolvem a pessoa inteira (`User`, com e-mail). Na auditoria ela sai só com id e nome.
+const toPerson = ({ id, name }: AuditPerson): AuditPerson => ({ id, name });
+const toPersonOrNull = (person: AuditPerson | null) => (person ? toPerson(person) : null);
+
+export const toAuditOverride = (override: Override): AuditOverride => ({
+  ...override,
+  requestedBy: toPerson(override.requestedBy),
+  decidedBy: toPersonOrNull(override.decidedBy),
+});
+
+export const toAuditScopeChange = (scopeChange: ScopeChange): AuditScopeChange => ({
+  ...scopeChange,
+  decidedBy: toPersonOrNull(scopeChange.decidedBy),
+});
+
+export const toAuditFeedback = (feedback: Feedback): AuditFeedback => ({
+  ...feedback,
+  author: toPersonOrNull(feedback.author),
+  scopeChange: feedback.scopeChange ? toAuditScopeChange(feedback.scopeChange) : null,
+  overrides: feedback.overrides.map(toAuditOverride),
 });
 
 export interface PresentedEvents {

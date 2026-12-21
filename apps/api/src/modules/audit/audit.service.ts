@@ -29,7 +29,14 @@ import type { UserAuth } from "../../common/guards/auth.types.js";
 import { DB_CLIENT } from "../../infra/tokens.js";
 import { presentFeedbacks, presentOverrides, presentScopeChanges } from "../feedback/presenter.js";
 import { toGateRun } from "../workflow/mappers.js";
-import { presentEvents, toAuditRule, UUID } from "./presenter.js";
+import {
+  presentEvents,
+  toAuditFeedback,
+  toAuditOverride,
+  toAuditRule,
+  toAuditScopeChange,
+  UUID,
+} from "./presenter.js";
 
 const uuidIn = (payload: Record<string, unknown>, key: string): string | null => {
   const value = payload[key];
@@ -146,7 +153,8 @@ export class AuditService {
     if (!feedbackId || !issue) return null;
     const feedback = await feedbacksRepo.findFeedback(tx, feedbackId);
     if (!feedback || feedback.issueId !== issue.id) return null;
-    return (await presentFeedbacks(tx, issue, [feedback]))[0] ?? null;
+    const [presented] = await presentFeedbacks(tx, issue, [feedback]);
+    return presented ? toAuditFeedback(presented) : null;
   }
 
   private async overrideOf(tx: Tx, row: AuditEventRow) {
@@ -154,7 +162,8 @@ export class AuditService {
     if (!overrideId) return null;
     const view = await overridesRepo.findOverride(tx, overrideId);
     if (!view || view.issue.id !== row.issueId) return null;
-    return (await presentOverrides(tx, [view]))[0] ?? null;
+    const [presented] = await presentOverrides(tx, [view]);
+    return presented ? toAuditOverride(presented) : null;
   }
 
   private async scopeChangeOf(tx: Tx, row: AuditEventRow) {
@@ -162,7 +171,8 @@ export class AuditService {
     if (!scopeChangeId) return null;
     const view = await scopeChangesRepo.findScopeChange(tx, scopeChangeId);
     if (!view || view.issue.id !== row.issueId) return null;
-    return (await presentScopeChanges(tx, [view]))[0] ?? null;
+    const [presented] = await presentScopeChanges(tx, [view]);
+    return presented ? toAuditScopeChange(presented) : null;
   }
 
   /** `gate.recorded` só leva o gate, o ciclo, a iteração e o commit: o resumo e os achados ficam em `gate_runs`. */

@@ -2703,7 +2703,8 @@ paths:
         Somente leitura. Exige `audit.read` em algum escopo (403 sem ela). Com a permissão no tenant inteiro, todos
         os eventos. Com a permissão só em projetos (ADR-0019): os eventos desses projetos (coluna `project_id`; nos
         eventos `project.*`, `repository.linked`, `repository.unlinked` e `repository.claude_md_checked` gravados
-        antes da feature 015, `payload.projectId`) e os eventos `rule.*` sem projeto.
+        antes da feature 015, `payload.projectId`) e os eventos `rule.*` sem projeto; `role.assigned` e
+        `role.unassigned` ficam só para o tenant inteiro, mesmo com `project_id`.
         Ordem por `occurredAt` e `id`: `order` quando informado; sem ele, `asc` com `issueKey` (linha do tempo da
         tarefa) e `desc` nos outros casos. `from` é inclusivo e `to`, exclusivo. `issueKey` que não existe ou fica
         fora do escopo devolve a lista vazia; `projectId` fora do escopo, 404.
@@ -2771,6 +2772,7 @@ paths:
         Os blocos vêm conforme o tipo do evento: `feedback` (texto, conflitos e explicação), `override`,
         `scopeChange`, `gateRun` (resumo e achados) e `rules` (texto das versões de regra citadas). Quem tem
         `audit.read` sobre o evento lê esses textos (ADR-0019). O conteúdo da spec não é devolvido.
+        As pessoas (autor, quem pediu e quem decidiu) saem só com id e nome.
       operationId: getAuditEvent
       x-permission: audit.read
       x-feature: 015-console-auditoria
@@ -4097,6 +4099,67 @@ components:
         citedRules: { type: array, items: { $ref: "#/components/schemas/AuditCitedRule" }, description: "as versões de `ruleVersionIds` com título e número" }
         payload: { type: object, additionalProperties: true }
         occurredAt: { type: string, format: date-time }
+    # Feedback, Override e ScopeChange como a auditoria os devolve: iguais aos schemas de origem, com as pessoas só com
+    # id e nome (`AuditPerson`; ADR-0019). Escritos por extenso para o teste de paridade.
+    AuditFeedback:
+      type: object
+      required: [id, checkpoint, source, author, body, outcome, conflicts, warningJustification, scopeChange, overrides, resultingSpecVersion, pendingApplication, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        checkpoint: { $ref: "#/components/schemas/Checkpoint" }
+        source: { type: string, enum: [developer, reviewer] }
+        author: { oneOf: [{ $ref: "#/components/schemas/AuditPerson" }, { type: "null" }] }
+        reviewerLogin: { type: [string, "null"], description: origem reviewer (GitHub) }
+        reviewUrl: { type: [string, "null"], format: uri, description: link da revisão no GitHub (origem reviewer) }
+        body: { type: string }
+        outcome: { $ref: "#/components/schemas/FeedbackOutcome" }
+        conflicts: { type: array, items: { $ref: "#/components/schemas/RuleConflict" } }
+        warningJustification: { type: [string, "null"] }
+        scopeChange: { oneOf: [{ $ref: "#/components/schemas/AuditScopeChange" }, { type: "null" }] }
+        affectedAcceptanceCriteria: { type: array, items: { type: string }, description: "origem reviewer com `outcome: scope_change` (feature 014): os critérios de aceite que o pedido muda; não há `scopeChange`" }
+        overrides: { type: array, items: { $ref: "#/components/schemas/AuditOverride" } }
+        resultingSpecVersion: { type: [integer, "null"] }
+        pendingApplication: { type: boolean, description: "liberado (aceito, com override aprovado ou com a mudança de escopo aprovada), ainda sem versão e com a tarefa num estado em que ele pode ser aplicado" }
+        createdAt: { type: string, format: date-time }
+    AuditOverride:
+      type: object
+      required: [id, feedbackId, feedbackBody, issueKey, projectId, checkpoint, ruleVersionId, ruleTitle, ruleVersion, document, explanation, requestedBy, justification, status, decidedBy, decidedAt, note, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        feedbackId: { type: string, format: uuid }
+        feedbackBody: { type: string }
+        issueKey: { type: string }
+        projectId: { type: string, format: uuid }
+        checkpoint: { $ref: "#/components/schemas/Checkpoint" }
+        ruleVersionId: { type: [string, "null"], format: uuid }
+        ruleTitle: { type: [string, "null"] }
+        ruleVersion: { type: [integer, "null"] }
+        document: { oneOf: [{ $ref: "#/components/schemas/ConflictDocument" }, { type: "null" }] }
+        explanation: { type: string, description: explicação do conflito, escrita pela validação no servidor }
+        requestedBy: { $ref: "#/components/schemas/AuditPerson" }
+        justification: { type: string }
+        status: { type: string, enum: [requested, approved, denied] }
+        decidedBy: { oneOf: [{ $ref: "#/components/schemas/AuditPerson" }, { type: "null" }] }
+        decidedAt: { type: [string, "null"], format: date-time }
+        note: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }
+    AuditScopeChange:
+      type: object
+      required: [id, issueKey, projectId, feedbackId, feedbackBody, checkpoint, affectedAcceptanceCriteria, explanation, status, decidedBy, decidedAt, note, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        issueKey: { type: string }
+        projectId: { type: string, format: uuid }
+        feedbackId: { type: string, format: uuid }
+        feedbackBody: { type: string }
+        checkpoint: { $ref: "#/components/schemas/Checkpoint" }
+        affectedAcceptanceCriteria: { type: array, items: { type: string } }
+        explanation: { type: string }
+        status: { type: string, enum: [pending, approved, rejected, resolved_in_tracker] }
+        decidedBy: { oneOf: [{ $ref: "#/components/schemas/AuditPerson" }, { type: "null" }] }
+        decidedAt: { type: [string, "null"], format: date-time }
+        note: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }
     # Mesmas propriedades de DomainEvent, mais as do detalhe (escritas por extenso para o teste de paridade).
     AuditEventDetail:
       type: object
@@ -4140,9 +4203,9 @@ components:
               severity: { $ref: "#/components/schemas/RuleSeverity" }
               description: { type: string }
         people: { type: array, items: { $ref: "#/components/schemas/AuditPerson" }, description: "usuários citados no payload (`userId`, `requestedBy`, `decidedBy`, `approverId`), com o nome atual; id que não é de um usuário do tenant fica de fora" }
-        feedback: { oneOf: [{ $ref: "#/components/schemas/Feedback" }, { type: "null" }], description: "eventos com `feedbackId` no payload" }
-        override: { oneOf: [{ $ref: "#/components/schemas/Override" }, { type: "null" }], description: "`override.requested` e `override.decided`" }
-        scopeChange: { oneOf: [{ $ref: "#/components/schemas/ScopeChange" }, { type: "null" }], description: "`scope_change.decided`" }
+        feedback: { oneOf: [{ $ref: "#/components/schemas/AuditFeedback" }, { type: "null" }], description: "eventos com `feedbackId` no payload" }
+        override: { oneOf: [{ $ref: "#/components/schemas/AuditOverride" }, { type: "null" }], description: "`override.requested` e `override.decided`" }
+        scopeChange: { oneOf: [{ $ref: "#/components/schemas/AuditScopeChange" }, { type: "null" }], description: "`scope_change.decided`" }
         gateRun: { oneOf: [{ $ref: "#/components/schemas/GateRun" }, { type: "null" }], description: "`gate.recorded`: resumo e achados" }
 
     # ── comuns ──

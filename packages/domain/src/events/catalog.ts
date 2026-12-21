@@ -97,6 +97,15 @@ export const PROJECT_PAYLOAD_EVENT_TYPES: readonly DomainEventType[] = [
   "repository.claude_md_checked",
 ];
 
+/**
+ * Eventos de usuário que gravam `project_id` quando o papel é de um projeto: mesmo assim ficam só para quem tem
+ * `audit.read` no tenant inteiro (spec 015, decisão de 2026-12-21).
+ */
+export const TENANT_ONLY_EVENT_TYPES: readonly DomainEventType[] = [
+  "role.assigned",
+  "role.unassigned",
+];
+
 /** Eventos de regra: sem projeto, são os únicos que o escopo de projeto também enxerga (spec 015, P4). */
 export const RULE_EVENT_TYPES: readonly DomainEventType[] = [
   "rule.version_created",

@@ -55,6 +55,8 @@ type SearchParams = Record<string, string | string[] | undefined>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EVENT_ID = /^[1-9][0-9]{0,18}$/;
 const ISSUE_KEY_MAX = 100;
+/** Página pedida no endereço além disto vale como esta: a tela volta para a última que existe. */
+export const MAX_PAGE = 1_000_000;
 
 const oneOf = <T extends string>(options: readonly T[], value: unknown): T | null =>
   options.find((option) => option === value) ?? null;
@@ -71,7 +73,8 @@ function day(value: unknown): string | null {
 
 /** Lê `?tarefa=&projeto=&ator=&tipo=&de=&ate=&ordem=&pagina=&evento=`; valor desconhecido cai no padrão. */
 export function parseFilters(params: SearchParams): AuditFilters {
-  const issueKey = text(params.tarefa);
+  // As chaves do tracker são em maiúsculas: "pag-42" acha "PAG-42".
+  const issueKey = text(params.tarefa)?.toUpperCase() ?? null;
   const project = text(params.projeto);
   const actor = text(params.ator);
   const page = Number(params.pagina);
@@ -88,7 +91,7 @@ export function parseFilters(params: SearchParams): AuditFilters {
     from,
     to,
     order: oneOf(AUDIT_ORDERS, params.ordem),
-    page: Number.isInteger(page) && page > 0 ? page : 1,
+    page: Number.isInteger(page) && page > 0 ? Math.min(page, MAX_PAGE) : 1,
     eventId: eventId && EVENT_ID.test(eventId) ? eventId : null,
   };
 }
@@ -204,6 +207,22 @@ export function orderToggle(filters: AuditFilters): { label: string; href: strin
   };
 }
 
+/**
+ * A opção marcada quando a lista do filtro "Tipo de evento" abre: a do tipo escolhido (ou "Todos", sem
+ * escolha). Enter logo depois de abrir mantém o que estava escolhido.
+ */
+export const selectedOptionIndex = (options: ReadonlyArray<Option>, selected: string | null) =>
+  Math.max(
+    options.findIndex((option) => option.value === (selected ?? "")),
+    0,
+  );
+
+/** Título com a versão; sem versão conhecida, só o título. */
+export const versionedTitle = (title: string | null, version: number | null) => {
+  const name = title ?? AUDIT_MESSAGES.noValue;
+  return version === null ? name : `${name} (v${version})`;
+};
+
 /** Nome da pessoa no filtro; a desativada continua na lista, marcada. */
 export const personLabel = (person: Pick<AuditActor, "name" | "active">) =>
   person.active ? person.name : `${person.name} (desativado)`;
@@ -230,6 +249,7 @@ export function stateChangeText(event: Pick<DomainEvent, "fromState" | "toState"
 // (um teste confere). Título, filtros, colunas, vazio e atores vêm de AUDIT_MESSAGES.
 export const AUDIT_TEXTS = {
   help: "Página de eventos registrados na plataforma.",
+  filters: "Filtros",
   all: "Todos",
   people: "Pessoas",
   agents: "Agentes",
@@ -246,6 +266,10 @@ export const AUDIT_TEXTS = {
   clear: "Limpar filtros",
   details: "Detalhes",
   open: "Ver detalhes",
+  /** Nome do link da linha para leitores de tela. */
+  openEvent: (event: string, when: string) => `Ver detalhes de ${event}, ${when}`,
+  filterByIssue: (issueKey: string) => `Filtrar por ${issueKey}`,
+  pagination: "Paginação",
   previous: "Anterior",
   next: "Próxima",
   detail: {
@@ -292,6 +316,7 @@ export const AUDIT_TEXTS = {
     },
     cycleAndIteration: (cycle: number, iteration: number) =>
       `ciclo ${cycle}, iteração ${iteration}`,
+    decidedAt: (name: string, when: string) => `${name}, em ${when}`,
     rulesTitle: "Regras citadas",
     ruleText: "Texto desta versão:",
     payloadTitle: "Dados do evento",

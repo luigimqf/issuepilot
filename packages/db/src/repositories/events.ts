@@ -10,12 +10,17 @@ import {
   isNotNull,
   isNull,
   lt,
+  notInArray,
   or,
   sql,
   type SQL,
 } from "drizzle-orm";
 import type { Tx } from "../client.js";
-import { PROJECT_PAYLOAD_EVENT_TYPES, RULE_EVENT_TYPES } from "../event-types.js";
+import {
+  PROJECT_PAYLOAD_EVENT_TYPES,
+  RULE_EVENT_TYPES,
+  TENANT_ONLY_EVENT_TYPES,
+} from "../event-types.js";
 import { domainEvents } from "../schema/events.js";
 import { issues } from "../schema/issues.js";
 
@@ -103,7 +108,7 @@ export type AuditEventRow = DomainEventRow & { issueKey: string | null };
 
 /**
  * O que quem lê enxerga (`auditVisibility`, em packages/domain): tudo, ou só os projetos em que tem
- * `audit.read`, mais os eventos de regra sem projeto.
+ * `audit.read` (menos os de papel, `TENANT_ONLY_EVENT_TYPES`), mais os eventos de regra sem projeto.
  */
 export type AuditVisibilityFilter =
   { kind: "all" } | { kind: "projects"; projectIds: readonly string[] };
@@ -147,7 +152,10 @@ function ofProjects(projectIds: readonly string[]): SQL | undefined {
 function visibleTo(visibility: AuditVisibilityFilter): SQL | undefined {
   if (visibility.kind === "all") return undefined;
   return or(
-    ofProjects(visibility.projectIds),
+    and(
+      ofProjects(visibility.projectIds),
+      notInArray(domainEvents.eventType, [...TENANT_ONLY_EVENT_TYPES]),
+    ),
     and(isNull(domainEvents.projectId), inArray(domainEvents.eventType, [...RULE_EVENT_TYPES])),
   );
 }
@@ -216,17 +224,24 @@ export async function listAuditEvents(
   return { rows, total: counted?.total ?? 0 };
 }
 
-/** Um evento pelo id (o `bigint` em texto), se estiver no escopo de quem lê; senão, nulo. */
+const MAX_EVENT_ID = 9223372036854775807n;
+
+/**
+ * Um evento pelo id (o `bigint` em texto), se estiver no escopo de quem lê; senão, nulo. Id acima do maior
+ * `bigint` do Postgres não existe: nulo, sem consultar (o banco recusaria o valor).
+ */
 export async function findAuditEvent(
   tx: Tx,
   eventId: string,
   visibility: AuditVisibilityFilter,
 ): Promise<AuditEventRow | null> {
+  const id = BigInt(eventId);
+  if (id > MAX_EVENT_ID) return null;
   const [row] = await tx
     .select(auditColumns)
     .from(domainEvents)
     .leftJoin(issues, eq(issues.id, domainEvents.issueId))
-    .where(and(eq(domainEvents.id, BigInt(eventId)), visibleTo(visibility)))
+    .where(and(eq(domainEvents.id, id), visibleTo(visibility)))
     .limit(1);
   return row ?? null;
 }

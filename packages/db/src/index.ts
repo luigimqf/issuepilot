@@ -15,7 +15,13 @@ export {
   type UserTenantLookup,
 } from "./client.js";
 export { appendEvent, type AppendEventInput } from "./events.js";
-export { EVENT_TYPES, type EventType } from "./event-types.js";
+export {
+  EVENT_TYPES,
+  PROJECT_PAYLOAD_EVENT_TYPES,
+  RULE_EVENT_TYPES,
+  TENANT_ONLY_EVENT_TYPES,
+  type EventType,
+} from "./event-types.js";
 export { isForeignKeyViolation, isUniqueViolation } from "./errors.js";
 export * as identityRepo from "./repositories/identity.js";
 export type {

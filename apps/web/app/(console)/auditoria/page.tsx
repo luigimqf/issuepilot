@@ -13,7 +13,7 @@ type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 /**
  * Tela Auditoria (RF-025, feature 015; mockup design/telas/auditoria.html). Só leitura: não há `actions.ts`.
  * Os filtros, a página e o evento aberto vêm da query:
- * `?tarefa=&projeto=&ator=&tipo=&de=&ate=&pagina=&evento=`.
+ * `?tarefa=&projeto=&ator=&tipo=&de=&ate=&ordem=&pagina=&evento=`.
  */
 export default async function AuditPage({ searchParams }: { searchParams: SearchParams }) {
   const result = await loadMe();

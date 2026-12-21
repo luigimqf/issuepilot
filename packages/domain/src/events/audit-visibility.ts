@@ -2,12 +2,17 @@
 // repositório aplica a mesma regra em SQL (`eventsRepo.listAuditEvents`); `canSeeAuditEvent` é a regra por
 // extenso, para um evento só.
 import type { EffectivePermission } from "../identity/permissions.js";
-import { PROJECT_PAYLOAD_EVENT_TYPES, RULE_EVENT_TYPES } from "./catalog.js";
+import {
+  PROJECT_PAYLOAD_EVENT_TYPES,
+  RULE_EVENT_TYPES,
+  TENANT_ONLY_EVENT_TYPES,
+} from "./catalog.js";
 
 /**
  * `all`: `audit.read` no tenant inteiro, todos os eventos. `projects`: `audit.read` só nesses projetos — os
  * eventos deles (coluna `project_id`; nos tipos de `PROJECT_PAYLOAD_EVENT_TYPES` gravados antes da 015,
- * `payload.projectId`) e os eventos de regra sem projeto.
+ * `payload.projectId`) e os eventos de regra sem projeto. Os tipos de `TENANT_ONLY_EVENT_TYPES` (papel
+ * atribuído ou removido) nunca, mesmo com `project_id`.
  */
 export type AuditVisibility = { kind: "all" } | { kind: "projects"; projectIds: readonly string[] };
 
@@ -28,6 +33,7 @@ export function canSeeAuditEvent(
   event: { eventType: string; projectId: string | null; payload: Record<string, unknown> },
 ): boolean {
   if (visibility.kind === "all") return true;
+  if (includes(TENANT_ONLY_EVENT_TYPES, event.eventType)) return false;
   if (event.projectId !== null) return visibility.projectIds.includes(event.projectId);
   if (includes(RULE_EVENT_TYPES, event.eventType)) return true;
   const fromPayload = event.payload.projectId;

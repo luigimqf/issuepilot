@@ -17,6 +17,7 @@ import {
   filterOptions,
   GATE_RESULT_LABELS,
   isDefaultFilter,
+  MAX_PAGE,
   orderText,
   orderToggle,
   OVERRIDE_STATUS_LABELS,
@@ -26,8 +27,10 @@ import {
   payloadEntries,
   personLabel,
   SCOPE_CHANGE_STATUS_LABELS,
+  selectedOptionIndex,
   stateChangeText,
   totalPages,
+  versionedTitle,
 } from "../app/(console)/auditoria/audit-options";
 import { formatDateTimeSeconds } from "../lib/dates";
 
@@ -78,6 +81,13 @@ describe("Auditoria: query → filtros", () => {
       }),
     ).toEqual(DEFAULT_FILTERS);
     expect(parseFilters({ tipo: ["override.decided", "gate.recorded"] }).eventType).toBeNull();
+  });
+
+  it("a chave da tarefa é lida em maiúsculas; a página tem teto", () => {
+    expect(parseFilters({ tarefa: " pag-42 " }).issueKey).toBe("PAG-42");
+    expect(parseFilters({ pagina: "99999999999999999999" }).page).toBe(MAX_PAGE);
+    expect(parseFilters({ pagina: String(MAX_PAGE + 1) }).page).toBe(MAX_PAGE);
+    expect(parseFilters({ pagina: "7" }).page).toBe(7);
   });
 
   it("período invertido é lido na ordem certa", () => {
@@ -177,6 +187,17 @@ describe("Auditoria: filtro Tipo de evento", () => {
     expect(labels).toEqual([...labels].sort((a, b) => a.localeCompare(b, "pt-BR")));
   });
 
+  it("a lista abre com a opção escolhida marcada (Enter em seguida mantém a escolha)", () => {
+    const all = [{ value: "", label: "Todos" }, ...EVENT_TYPE_OPTIONS];
+    const index = selectedOptionIndex(all, "role.assigned");
+    expect(all[index]!.value).toBe("role.assigned");
+    expect(selectedOptionIndex(all, null)).toBe(0);
+    // Opção fora da lista (busca que não a contém): a primeira.
+    expect(selectedOptionIndex(filterOptions(EVENT_TYPE_OPTIONS, "convite"), "role.assigned")).toBe(
+      0,
+    );
+  });
+
   it("a busca ignora maiúsculas e acentos e casa em qualquer parte do rótulo", () => {
     const labels = (text: string) =>
       filterOptions(EVENT_TYPE_OPTIONS, text).map((option) => option.label);
@@ -220,6 +241,12 @@ describe("Auditoria: textos da lista e do detalhe", () => {
       first: "A (v1)",
       more: 2,
     });
+  });
+
+  it("título com versão; sem versão conhecida, só o título", () => {
+    expect(versionedTitle("Sem PII em logs", 3)).toBe("Sem PII em logs (v3)");
+    expect(versionedTitle("Sem PII em logs", null)).toBe("Sem PII em logs");
+    expect(versionedTitle(null, null)).toBe("—");
   });
 
   it("estado alterado: os dois estados; sem os dois, nada", () => {
@@ -285,6 +312,7 @@ describe("Auditoria: textos × tabelas da spec 015", () => {
 
   it("lista", () => {
     expect(T.help).toBe(specText("Subtítulo"));
+    expect(T.filters).toBe(specText("Formulário dos filtros — nome"));
     expect(T.all).toBe(specText("Filtro sem escolha"));
     expect(T.people).toBe(specText("Filtro de pessoa — grupo de pessoas"));
     expect(T.agents).toBe(specText("Filtro de pessoa — grupo de agentes"));
@@ -314,6 +342,15 @@ describe("Auditoria: textos × tabelas da spec 015", () => {
     );
     expect(T.details).toBe(specText("Coluna do link"));
     expect(T.open).toBe(specText("Link da linha"));
+    expect(T.openEvent("Estado alterado", "21/12/2026, 10:00:00")).toBe(
+      specText("Link da linha — nome para leitor de tela")
+        .replace("{evento}", "Estado alterado")
+        .replace("{data}", "21/12/2026, 10:00:00"),
+    );
+    expect(T.filterByIssue("PAG-42")).toBe(
+      specText("Chave da tarefa na linha — dica").replace("{tarefa}", "PAG-42"),
+    );
+    expect(T.pagination).toBe(specText("Paginação — nome da navegação"));
     expect(pageText(2, 45)).toBe(
       specText("Paginação").replace("{pagina}", "2").replace("{total}", "3"),
     );
@@ -341,6 +378,11 @@ describe("Auditoria: textos × tabelas da spec 015", () => {
     expect(Object.values(D.gate).join(" · ")).toBe(specText("Detalhe — campos do gate"));
     expect(D.cycleAndIteration(1, 2)).toBe(
       specText("Detalhe — ciclo e iteração").replace("{ciclo}", "1").replace("{iteracao}", "2"),
+    );
+    expect(D.decidedAt("Ana", "21/12/2026, 10:00:00")).toBe(
+      specText("Detalhe — quem decidiu e quando")
+        .replace("{nome}", "Ana")
+        .replace("{data}", "21/12/2026, 10:00:00"),
     );
     expect(D.rulesTitle).toBe(specText("Detalhe — bloco das regras"));
     expect(D.ruleText).toBe(specText("Detalhe — texto da regra"));

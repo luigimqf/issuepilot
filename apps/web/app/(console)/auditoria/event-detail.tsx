@@ -1,5 +1,4 @@
 import {
-  AUDIT_MESSAGES,
   auditActorLabel,
   auditEventLabel,
   RULE_SEVERITY_LABELS,
@@ -18,6 +17,7 @@ import {
   payloadEntries,
   SCOPE_CHANGE_STATUS_LABELS,
   stateChangeText,
+  versionedTitle,
 } from "./audit-options";
 
 const D = AUDIT_TEXTS.detail;
@@ -94,9 +94,6 @@ function Cited({
   );
 }
 
-const versioned = (title: string | null, version: number | null) =>
-  `${title ?? AUDIT_MESSAGES.noValue} (v${version ?? "?"})`;
-
 /** Corpo do painel "Detalhe do evento" (mockup design/telas/auditoria.html). Só leitura. */
 export function EventDetail({
   event,
@@ -109,7 +106,7 @@ export function EventDetail({
   const state = stateChangeText(event);
   const payload = payloadEntries(event.payload, event.people);
   const decided = (by: { name: string } | null, at: string | null) =>
-    by ? (at ? `${by.name}, em ${formatDateTimeSeconds(at)}` : by.name) : null;
+    by ? (at ? D.decidedAt(by.name, formatDateTimeSeconds(at)) : by.name) : null;
   const overrideDecided = override && decided(override.decidedBy, override.decidedAt);
   const scopeDecided = scopeChange && decided(scopeChange.decidedBy, scopeChange.decidedAt);
 
@@ -178,8 +175,8 @@ export function EventDetail({
                 severity={conflict.severity}
                 title={
                   conflict.document
-                    ? versioned(conflict.document.title, conflict.document.version)
-                    : versioned(conflict.ruleTitle, conflict.ruleVersion)
+                    ? versionedTitle(conflict.document.title, conflict.document.version)
+                    : versionedTitle(conflict.ruleTitle, conflict.ruleVersion)
                 }
               >
                 {conflict.explanation}
@@ -277,7 +274,7 @@ export function EventDetail({
               <Cited
                 key={rule.ruleVersionId}
                 severity={rule.severity}
-                title={versioned(rule.title, rule.version)}
+                title={versionedTitle(rule.title, rule.version)}
               >
                 <p className="text-xs text-muted-foreground">{D.ruleText}</p>
                 <p className="whitespace-pre-wrap">{rule.description}</p>

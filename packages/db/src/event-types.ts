@@ -86,6 +86,9 @@ export const PROJECT_PAYLOAD_EVENT_TYPES: readonly EventType[] = [
   "repository.claude_md_checked",
 ];
 
+/** Papel atribuído ou removido: só para o tenant inteiro, mesmo com `project_id` (spec 015). */
+export const TENANT_ONLY_EVENT_TYPES: readonly EventType[] = ["role.assigned", "role.unassigned"];
+
 /** Eventos de regra: sem projeto, o escopo de projeto também os enxerga. */
 export const RULE_EVENT_TYPES: readonly EventType[] = [
   "rule.version_created",

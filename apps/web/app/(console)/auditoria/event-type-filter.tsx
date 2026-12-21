@@ -9,6 +9,7 @@ import {
   EVENT_TYPE_OPTIONS,
   filterOptions,
   searchKey,
+  selectedOptionIndex,
   TYPE_SEARCH_DEBOUNCE_MS,
 } from "./audit-options";
 
@@ -61,6 +62,12 @@ export function EventTypeFilter({
     if (open) listRef.current?.children[active]?.scrollIntoView({ block: "nearest" });
   }, [open, active]);
 
+  // A lista abre com a opção do tipo escolhido marcada: Enter em seguida não troca a escolha.
+  const openList = () => {
+    if (!open) setMarked(selectedOptionIndex(optionsFor(typed), selected));
+    setOpen(true);
+  };
+
   const choose = (value: AuditEventType | "") => {
     const next = value === "" ? null : value;
     setSelected(next);
@@ -71,7 +78,7 @@ export function EventTypeFilter({
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      if (!open) return setOpen(true);
+      if (!open) return openList();
       if (options.length === 0) return;
       const step = event.key === "ArrowDown" ? 1 : -1;
       setMarked((active + step + options.length) % options.length);
@@ -118,8 +125,8 @@ export function EventTypeFilter({
           setMarked(0);
           setOpen(true);
         }}
-        onFocus={() => setOpen(true)}
-        onClick={() => setOpen(true)}
+        onFocus={openList}
+        onClick={openList}
         onBlur={onBlur}
         onKeyDown={onKeyDown}
         className={cn(inputClass, "sm:w-60")}
@@ -148,7 +155,8 @@ export function EventTypeFilter({
                 event.preventDefault();
                 choose(option.value);
               }}
-              onMouseEnter={() => setMarked(index)}
+              // `mousemove` e não `mouseenter`: a lista que abre ou rola debaixo do mouse parado não troca a opção.
+              onMouseMove={() => setMarked(index)}
               className={cn(
                 "cursor-pointer rounded px-2 py-1.5 text-sm",
                 index === active && "bg-muted",

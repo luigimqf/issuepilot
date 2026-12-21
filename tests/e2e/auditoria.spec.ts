@@ -87,6 +87,46 @@ test("Tipo de evento: a busca reduz as opções, e a escolha filtra a lista", as
   // O filtro continua escolhido depois de recarregar pelo endereço.
   await expect(typeFilter(page)).toHaveValue("Papel atribuído");
 
+  // Com um tipo escolhido, a lista abre com ele marcado: Enter em seguida mantém a escolha (não cai em "Todos").
+  // Vale também com o mouse parado onde a lista abre: só o movimento do mouse marca a opção debaixo dele.
+  await typeFilter(page).focus();
+  const under = options(page).filter({ hasText: "Override pedido" });
+  // A lista rola até a opção escolhida; a anterior a ela fica à vista.
+  await expect(under).toBeInViewport({ ratio: 1 });
+  const box = (await under.boundingBox())!;
+  const pointer = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await page.keyboard.press("Escape");
+  await expect(under).toBeHidden();
+  await typeFilter(page).blur();
+  await page.mouse.move(pointer.x, pointer.y);
+  await typeFilter(page).focus();
+  // O navegador já percebeu a opção debaixo do mouse parado.
+  await expect(page.locator('[role="option"]:hover')).toHaveText("Override pedido");
+  await expect(typeFilter(page)).toHaveAttribute("aria-expanded", "true");
+  await expect(
+    page.getByRole("listbox", { name: "Tipo de evento" }).locator('[aria-selected="true"]'),
+  ).toHaveText("Papel atribuído");
+  await page.keyboard.press("Enter");
+  await expect(typeFilter(page)).toHaveValue("Papel atribuído");
+  // Quando o mouse se move, a opção debaixo dele fica marcada.
+  await typeFilter(page).click();
+  await under.hover();
+  await expect(under).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Escape");
+  await typeFilter(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/tipo=role\.assigned/);
+  await expect(rows(page).first()).toBeVisible();
+
+  // A chave da tarefa é lida em maiúsculas, e uma página absurda no endereço cai na última.
+  await page.goto("/auditoria?tipo=role.assigned&pagina=99999999999999999999");
+  await expect(heading(page)).toBeVisible();
+  await expect(page).toHaveURL(/tipo=role\.assigned$/);
+  await expect(rows(page).first()).toBeVisible();
+  await page.goto("/auditoria?tarefa=pag-42");
+  await expect(page.getByRole("textbox", { name: "Tarefa" })).toHaveValue("PAG-42");
+  await page.goto("/auditoria?tipo=role.assigned");
+
   // Texto digitado sem escolher: ao sair do campo, volta o tipo escolhido.
   await typeFilter(page).fill("conv");
   await page.getByRole("textbox", { name: "Tarefa" }).click();

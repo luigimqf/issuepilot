@@ -13,7 +13,7 @@ Fatias verticais em ordem de implementação. Todas as decisões foram fechadas 
 - **016:** implementada em 2026-12-15 (nasceu do roteiro manual da 012; feita antes da 013); roteiro manual com o Jira real aprovado em 2026-12-16.
 - **013:** implementada em 2026-12-17; roteiro manual aprovado no mesmo dia (achou o bug da mudança de escopo recusada, corrigido na Fase G).
 - **014:** implementada em 2026-12-18; roteiro manual com o GitHub, o Jira e o Claude Code reais concluído e aprovado por Luigi em 2026-12-20 (T39).
-- **015:** implementada em 2026-12-21; falta o roteiro manual.
+- **015:** implementada em 2026-12-21, com o roteiro manual executado por Luigi no mesmo dia.
 
 | # | Feature | Requisitos | Depende de | Entrega |
 |---|---|---|---|---|

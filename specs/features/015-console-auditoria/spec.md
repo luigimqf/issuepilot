@@ -1,7 +1,7 @@
 # Feature 015 — Tela de auditoria
 
 - **Requisitos do PRD:** RF-025
-- **Status:** implementada em 2026-12-21; falta o roteiro manual (Luigi)
+- **Status:** implementada em 2026-12-21; roteiro manual executado (Luigi) e revisão independente corrigida
 - **Aprovada por / em:** Luigi, 2026-12-20
 
 ## Objetivo
@@ -95,6 +95,7 @@ Aprovados por Luigi em 2026-12-21, com o mockup `design/telas/auditoria.html`.
 | Onde | Texto |
 |---|---|
 | Subtítulo | Página de eventos registrados na plataforma. |
+| Formulário dos filtros — nome | Filtros |
 | Filtro sem escolha | Todos |
 | Filtro de pessoa — grupo de pessoas | Pessoas |
 | Filtro de pessoa — grupo de agentes | Agentes |
@@ -116,7 +117,10 @@ Aprovados por Luigi em 2026-12-21, com o mockup `design/telas/auditoria.html`.
 | Ordem com tarefa — mais novo primeiro | Linha do tempo de {tarefa}: do mais novo para o mais antigo |
 | Coluna do link | Detalhes |
 | Link da linha | Ver detalhes |
+| Link da linha — nome para leitor de tela | Ver detalhes de {evento}, {data} |
+| Chave da tarefa na linha — dica | Filtrar por {tarefa} |
 | Paginação | Página {pagina} de {total} |
+| Paginação — nome da navegação | Paginação |
 | Página anterior | Anterior |
 | Próxima página | Próxima |
 | Detalhe — título | Detalhe do evento |
@@ -134,6 +138,7 @@ Aprovados por Luigi em 2026-12-21, com o mockup `design/telas/auditoria.html`.
 | Detalhe — bloco do gate | Gate |
 | Detalhe — campos do gate | Gate · Resultado · Ciclo e iteração · Commit · Resumo · Achados |
 | Detalhe — ciclo e iteração | ciclo {ciclo}, iteração {iteracao} |
+| Detalhe — quem decidiu e quando | {nome}, em {data} |
 | Detalhe — bloco das regras | Regras citadas |
 | Detalhe — texto da regra | Texto desta versão: |
 | Detalhe — bloco do payload | Dados do evento |
@@ -288,6 +293,14 @@ Aprovados por Luigi em 2026-12-20 (P7). Tipo fora desta tabela aparece na tela c
   - Subtítulo mais genérico: "Página de eventos registrados na plataforma."
   - Controle "Ordem" ao lado do período, para alternar entre mais novo → mais antigo e mais antigo → mais novo. O período continua só com a data. Sem escolha, vale a ordem padrão (P5).
   - Pessoas desativadas apareciam no filtro "Pessoa ou agente" sem distinção: continuam na lista, marcadas com "(desativado)" e depois das ativas. `GET /audit-events/actors` passa a devolver `active`.
+- 2026-12-21 — **Revisão independente (decisões do Luigi):**
+  - Escopo de projeto × papéis: `role.assigned` e `role.unassigned` são eventos de usuário e ficam só para quem tem `audit.read` no tenant inteiro, mesmo quando o papel foi atribuído num projeto (o evento grava `project_id`). Vale na lista, no detalhe (404) e nas pessoas do filtro. `status_mapping.updated` de um projeto continua visível para o escopo desse projeto (é configuração do projeto, como `project.updated`).
+  - Textos que estavam na tela e no mockup, mas não na tabela "Textos da tela", aprovados como estão: "Filtros", "Filtrar por {tarefa}", "Ver detalhes de {evento}, {data}", "{nome}, em {data}" e "Paginação" (nome da navegação das páginas, que não estava no mockup).
+  - Conflito ou regra sem versão conhecida aparece só com o título (o sufixo "(v?)" saiu).
+  - A chave da tarefa no filtro é lida em maiúsculas ("pag-42" acha "PAG-42"); número de página absurdo no endereço cai na última página.
+  - "Fechar" fica no rodapé do painel do detalhe (no mockup aprovado estava no cabeçalho; mockup atualizado).
+  - `eventId` acima do maior id possível responde 404, como qualquer evento que não existe. Enter no filtro "Tipo de evento" com um tipo já escolhido mantém o tipo.
+- 2026-12-21 — **Segunda revisão independente:** o detalhe do evento devolve as pessoas de `Feedback`, `Override` e `ScopeChange` só com id e nome (antes saía o `User` inteiro, com e-mail); no filtro "Tipo de evento", só o movimento do mouse marca uma opção (a lista que abre debaixo do mouse parado não troca a escolha).
 
 ## Perguntas em aberto
 

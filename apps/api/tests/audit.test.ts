@@ -430,6 +430,18 @@ describe("GET /audit-events/actors — pessoas do filtro", () => {
     for (const event of events) expect([event.actorId, event.onBehalfOf?.id]).toContain(dev.id);
   });
 
+  it("Tech Lead só de um projeto: só quem aparece nos eventos que ele enxerga", async () => {
+    const mine = (await ok(actors("leadCrm"))).data;
+    const visible = await all({}, "leadCrm");
+    const seen = new Set(visible.flatMap((event) => [event.actorId, event.onBehalfOf?.id]));
+    expect(mine.length).toBeGreaterThan(0);
+    for (const person of mine) expect(seen.has(person.id), person.name).toBe(true);
+    // O Dev só agiu nas tarefas de outro projeto: o Auditor o vê, o Tech Lead do CRM não.
+    const everyone = (await ok(actors("auditor"))).data.map((person) => person.id);
+    expect(everyone).toContain(userId("dev"));
+    expect(mine.map((person) => person.id)).not.toContain(userId("dev"));
+  });
+
   it("PO e Developer recebem 403; sem credencial, 401", async () => {
     expect((await actors("po")).status).toBe(403);
     expect((await actors("dev")).status).toBe(403);
@@ -447,6 +459,10 @@ describe("GET /audit-events/{eventId} — detalhe", () => {
     const res = await get(eventId, as);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(auditEventDetailSchema.safeParse(res.body).error).toBeUndefined();
+    // Pessoas só com id e nome (ADR-0019), em qualquer bloco do detalhe: o `safeParse` deixa passar campo a mais.
+    expect(JSON.stringify(res.body)).not.toMatch(
+      /"(email|lastLoginAt|issueTrackerAccountLinked)":/,
+    );
     return res.body;
   };
 
@@ -582,12 +598,46 @@ describe("GET /audit-events/{eventId} — detalhe", () => {
       expect(res.status, id).toBe(400);
       expect(res.body.code).toBe("VALIDATION_ERROR");
     }
-    const missing = await get("9223372036854775806");
-    expect(missing.status).toBe(404);
-    expect(missing.body).toMatchObject({
-      code: "NOT_FOUND",
-      message: AUDIT_MESSAGES.eventNotFound,
-    });
+    // O maior id possível e os que passam dele (o formato aceita 19 dígitos): evento que não existe.
+    for (const id of ["9223372036854775806", "9223372036854775808", "9999999999999999999"]) {
+      const missing = await get(id);
+      expect(missing.status, id).toBe(404);
+      expect(missing.body).toMatchObject({
+        code: "NOT_FOUND",
+        message: AUDIT_MESSAGES.eventNotFound,
+      });
+    }
+  });
+
+  // Decisão de 2026-12-21: papel atribuído ou removido é evento de usuário, mesmo quando o papel é de um
+  // projeto (o evento grava `project_id`).
+  it("papel atribuído num projeto: só quem tem `audit.read` no tenant inteiro vê", async () => {
+    const crm = f.tenant.projects.CRM!;
+    const roleEvent = (eventType: "role.assigned" | "role.unassigned") =>
+      t.db.withTenant(f.tenant.id, (tx) =>
+        appendEvent(tx, {
+          tenantId: f.tenant.id,
+          eventType,
+          actorType: "user",
+          actorId: userId("admin"),
+          projectId: crm,
+          payload: { userId: userId("po"), roleKey: "developer", projectId: crm },
+        }),
+      );
+    const assigned = await roleEvent("role.assigned");
+    const unassigned = await roleEvent("role.unassigned");
+
+    const mine = await all({ projectId: crm }, "leadCrm");
+    expect(mine.length).toBeGreaterThan(0);
+    for (const event of mine) expect(event.eventType).not.toMatch(/^role\./);
+    expect(await all({ eventType: "role.assigned" }, "leadCrm")).toEqual([]);
+    expect((await get(assigned, "leadCrm")).status).toBe(404);
+    expect((await get(unassigned, "leadCrm")).status).toBe(404);
+
+    const everything = (await all({ projectId: crm })).map((event) => event.id);
+    expect(everything).toEqual(expect.arrayContaining([assigned, unassigned]));
+    const shown = await detail(assigned);
+    expect(shown.people).toEqual([{ id: userId("po"), name: "Po" }]);
   });
 
   it("o escopo vale no detalhe: evento de outro projeto ou do tenant → 404", async () => {
