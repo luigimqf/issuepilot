@@ -128,6 +128,8 @@ describe("POST /projects/{id}/repositories", () => {
     expect(events.map((e) => e.payload)).toContainEqual(
       expect.objectContaining({ repositoryId: payments.id, projectId: tenant.projects.Pagamentos }),
     );
+    // Feature 015: o projeto vai também na coluna (a auditoria filtra o escopo por ela).
+    expect(events.map((e) => e.projectId)).toContain(tenant.projects.Pagamentos);
   });
 
   it("aparece no projeto (GET /projects/{id} e /repositories)", async () => {
@@ -278,6 +280,9 @@ describe("DELETE /repositories/{id}", () => {
     expect(events.map((e) => e.payload)).toContainEqual(
       expect.objectContaining({ repositoryId: repo.id }),
     );
+    expect(events.find((e) => e.payload.repositoryId === repo.id)?.projectId).toBe(
+      tenant.projects.Pagamentos,
+    );
     // Pode ser vinculado de novo, em outro projeto.
     expect((await link(tenant, "CRM", "acme/payments")).status).toBe(201);
   });
@@ -336,6 +341,9 @@ describe("POST /repositories/{id}/claude-md-check (T16)", () => {
       expect(events.map((e) => e.payload)).toContainEqual(
         expect.objectContaining({ repositoryId: repo.id, status: "valid" }),
       );
+      const checked = events.find((e) => e.payload.repositoryId === repo.id)!;
+      expect(checked.projectId).toBe(checked.payload.projectId);
+      expect(checked.projectId).toMatch(/^[0-9a-f-]{36}$/);
     } finally {
       state.branchHeads.set("acme/legacy@main", previousHead);
     }

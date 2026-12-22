@@ -1,0 +1,1044 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mockup · Auditoria — issue-pilot</title>
+    <!--
+      Mockup da feature 015 (RF-025): tela Auditoria (/auditoria), somente leitura.
+      Textos da tabela "Textos da interface" de specs/features/015-console-auditoria/spec.md.
+      Aprovado por Luigi em 2026-12-21, com o filtro "Tipo de evento" como campo de busca.
+      CSS base de regras.html (tokens de design/tokens.json, claro e escuro).
+      Use os botões do topo para alternar o estado mostrado e o tema.
+    -->
+    <style>
+      :root {
+        --primary: #2563eb;
+        --primary-foreground: #ffffff;
+        --background: #ffffff;
+        --foreground: #0f172a;
+        --muted: #f1f5f9;
+        --muted-foreground: #64748b;
+        --border: #e2e8f0;
+        --success: #16a34a;
+        --warning: #d97706;
+        --danger: #dc2626;
+        --radius-sm: 0.25rem;
+        --radius-md: 0.5rem;
+        --radius-lg: 0.75rem;
+        --font-sans: Inter, system-ui, sans-serif;
+        --font-mono: "JetBrains Mono", ui-monospace, monospace;
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        --primary: #60a5fa;
+        --primary-foreground: #0b1120;
+        --background: #0b1120;
+        --foreground: #e2e8f0;
+        --muted: #1e293b;
+        --muted-foreground: #94a3b8;
+        --border: #334155;
+        --success: #22c55e;
+        --warning: #f59e0b;
+        --danger: #f87171;
+        color-scheme: dark;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: var(--font-sans);
+        font-size: 14px;
+        line-height: 1.5;
+        color: var(--foreground);
+        background: var(--background);
+      }
+      button, input, select { font: inherit; color: inherit; }
+
+      /* Barra do mockup (não faz parte da tela) */
+      .mock-bar {
+        position: sticky; top: 0; z-index: 50;
+        display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;
+        padding: 0.5rem 1rem; border-bottom: 1px dashed var(--border);
+        background: var(--muted); font-size: 12px;
+      }
+      .mock-bar strong { margin-right: 0.5rem; }
+      .mock-bar button {
+        border: 1px solid var(--border); background: var(--background);
+        border-radius: var(--radius-sm); padding: 0.125rem 0.5rem; cursor: pointer;
+      }
+      .mock-bar button[aria-pressed="true"] { border-color: var(--primary); color: var(--primary); }
+      .proposed {
+        display: inline-block; margin-left: 0.25rem; padding: 0 0.25rem;
+        border: 1px dashed var(--warning); border-radius: var(--radius-sm);
+        font-size: 10px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase;
+        color: var(--muted-foreground); vertical-align: middle;
+      }
+      body.hide-proposed .proposed { display: none; }
+
+      /* Shell */
+      .shell { display: grid; grid-template-columns: 232px 1fr; min-height: calc(100vh - 41px); }
+      .sidebar {
+        border-right: 1px solid var(--border); padding: 1rem 0.75rem;
+        display: flex; flex-direction: column; gap: 1rem;
+      }
+      .brand { font-weight: 600; padding: 0 0.5rem; }
+      .tenant { font-size: 12px; color: var(--muted-foreground); padding: 0 0.5rem; }
+      .nav { display: flex; flex-direction: column; gap: 2px; }
+      .nav a {
+        display: flex; align-items: center; gap: 0.5rem; padding: 0.375rem 0.5rem;
+        border-radius: var(--radius-md); color: var(--muted-foreground); text-decoration: none;
+      }
+      .nav a[aria-current="page"] { background: var(--muted); color: var(--foreground); font-weight: 500; }
+      .nav svg, .icon { width: 16px; height: 16px; flex: none; }
+      .user-menu {
+        margin-top: auto; display: flex; gap: 0.5rem; align-items: center;
+        padding: 0.5rem; border-top: 1px solid var(--border); font-size: 12px;
+      }
+      .avatar {
+        width: 28px; height: 28px; border-radius: 999px; background: var(--muted);
+        display: grid; place-items: center; font-weight: 600; font-size: 11px;
+      }
+      main { padding: 1.5rem 2rem 3rem; max-width: 1120px; width: 100%; min-width: 0; }
+
+      /* Cabeçalho */
+      .page-header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1.25rem; }
+      h1 { font-size: 20px; font-weight: 600; margin: 0; }
+      h2 { font-size: 15px; font-weight: 600; margin: 0; }
+      .subtle { color: var(--muted-foreground); }
+
+      /* Botões */
+      .btn {
+        display: inline-flex; align-items: center; gap: 0.375rem; justify-content: center;
+        height: 34px; padding: 0 0.875rem; border-radius: var(--radius-md);
+        border: 1px solid var(--border); background: var(--background); cursor: pointer; font-weight: 500;
+      }
+      .btn-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
+      .btn-ghost { border-color: transparent; background: transparent; }
+      .btn-sm { height: 28px; padding: 0 0.5rem; font-size: 13px; }
+      .btn:focus-visible, input:focus-visible, select:focus-visible, .nav a:focus-visible {
+        outline: 2px solid var(--primary); outline-offset: 2px;
+      }
+
+      /* Cartões e tabelas */
+      .card { border: 1px solid var(--border); border-radius: var(--radius-lg); margin-bottom: 1.5rem; }
+      .card-header { display: flex; justify-content: space-between; align-items: center; padding: 0.875rem 1rem; border-bottom: 1px solid var(--border); }
+      .card-body { padding: 1rem; }
+      .table-wrap { overflow-x: auto; }
+      table { width: 100%; border-collapse: collapse; }
+      th, td { text-align: left; padding: 0.625rem 1rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
+      th { font-size: 12px; font-weight: 500; color: var(--muted-foreground); white-space: nowrap; }
+      tr:last-child td { border-bottom: 0; }
+      .person { display: flex; flex-direction: column; }
+      .person small { color: var(--muted-foreground); }
+      .badges { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+      .badge {
+        display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.0625rem 0.5rem;
+        border-radius: 999px; border: 1px solid var(--border); font-size: 12px; white-space: nowrap;
+      }
+      .badge .scope { color: var(--muted-foreground); }
+      .badge button { border: 0; background: none; padding: 0; cursor: pointer; color: var(--muted-foreground); line-height: 1; }
+      .status { display: inline-flex; align-items: center; gap: 0.375rem; font-size: 13px; }
+      .dot { width: 8px; height: 8px; border-radius: 999px; background: var(--success); }
+      .dot.off { background: var(--muted-foreground); }
+      .dot.warn { background: var(--warning); }
+      .mono { font-family: var(--font-mono); font-size: 12px; }
+      .actions { display: flex; gap: 0.25rem; justify-content: flex-end; }
+
+      /* Formulários */
+      .field { display: flex; flex-direction: column; gap: 0.375rem; margin-bottom: 1rem; }
+      label, .label { font-weight: 500; }
+      .help { font-size: 12px; color: var(--muted-foreground); }
+      input[type="email"], input[type="text"], input[type="number"], select {
+        height: 36px; padding: 0 0.625rem; border: 1px solid var(--border);
+        border-radius: var(--radius-md); background: var(--background); width: 100%;
+      }
+      input[type="number"] { width: 96px; }
+      .invalid { border-color: var(--danger) !important; }
+      .error-text { font-size: 12px; color: var(--danger); display: flex; gap: 0.25rem; align-items: center; }
+      .radios { display: flex; gap: 1rem; flex-wrap: wrap; }
+      .radios label { font-weight: 400; display: flex; gap: 0.375rem; align-items: center; }
+      .row { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+
+      /* Alertas e toasts */
+      .alert {
+        display: flex; gap: 0.5rem; align-items: flex-start; padding: 0.75rem 1rem;
+        border: 1px solid var(--border); border-left: 4px solid var(--danger);
+        border-radius: var(--radius-md); margin-bottom: 1rem;
+      }
+      .toast {
+        position: fixed; right: 1.5rem; bottom: 1.5rem; z-index: 40;
+        display: flex; gap: 0.5rem; align-items: center; padding: 0.75rem 1rem;
+        border: 1px solid var(--border); border-left: 4px solid var(--success);
+        border-radius: var(--radius-md); background: var(--background); box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+      }
+
+      /* Diálogo */
+      .overlay { position: fixed; inset: 0; z-index: 45; background: rgb(15 23 42 / 0.45); display: grid; place-items: center; padding: 1rem; }
+      .dialog {
+        width: min(480px, 100%); background: var(--background); border: 1px solid var(--border);
+        border-radius: var(--radius-lg); box-shadow: 0 16px 48px rgb(0 0 0 / 0.2);
+      }
+      .dialog header { padding: 1rem 1.25rem 0; }
+      .dialog .body { padding: 1rem 1.25rem; }
+      .dialog footer { display: flex; justify-content: flex-end; gap: 0.5rem; padding: 0 1.25rem 1.25rem; }
+
+      /* Estado vazio e página sem tenant */
+      .empty { text-align: center; padding: 2rem 1rem; color: var(--muted-foreground); }
+      .empty svg { width: 28px; height: 28px; margin-bottom: 0.5rem; }
+      .no-tenant { min-height: calc(100vh - 41px); display: grid; place-items: center; padding: 2rem; text-align: center; }
+      .no-tenant .box { max-width: 420px; }
+
+      [hidden] { display: none !important; }
+
+      @media (max-width: 760px) {
+        .shell { grid-template-columns: 1fr; }
+        .sidebar { flex-direction: row; flex-wrap: wrap; align-items: center; border-right: 0; border-bottom: 1px solid var(--border); }
+        .nav { flex-direction: row; }
+        .user-menu { margin-top: 0; border-top: 0; margin-left: auto; }
+        main { padding: 1rem; }
+        .page-header { flex-direction: column; align-items: stretch; }
+        .row { grid-template-columns: 1fr; }
+        .hide-sm { display: none; }
+      }
+    
+      /* Projetos */
+      .toolbar { display: flex; gap: 0.75rem; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; }
+      .toolbar label { font-weight: 400; display: flex; gap: 0.375rem; align-items: center; }
+      .project-title { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+      .key { font-family: var(--font-mono); font-size: 12px; padding: 0 0.375rem; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--muted-foreground); }
+      .card.archived { opacity: 0.75; }
+      .seal { display: inline-flex; align-items: center; gap: 0.375rem; padding: 0.0625rem 0.5rem; border-radius: 999px; font-size: 12px; font-weight: 500; border: 1px solid; white-space: nowrap; }
+      .seal.ok { color: var(--success); border-color: var(--success); }
+      .seal.bad { color: var(--danger); border-color: var(--danger); }
+      .seal.warn { color: var(--warning); border-color: var(--warning); white-space: normal; }
+      .seal.unknown { color: var(--muted-foreground); border-color: var(--border); }
+      .blocking { display: block; margin-top: 0.25rem; font-size: 12px; color: var(--danger); }
+      .repo-list { display: flex; flex-direction: column; gap: 0; max-height: 280px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-md); }
+      .repo-option { display: flex; gap: 0.625rem; align-items: center; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--border); font-weight: 400; }
+      .repo-option:last-child { border-bottom: 0; }
+      .repo-option small { color: var(--muted-foreground); margin-left: auto; white-space: nowrap; }
+      input[type="search"] { height: 36px; padding: 0 0.625rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--background); width: 100%; margin-bottom: 0.75rem; }
+      .alert.info { border-left-color: var(--primary); }
+      a { color: var(--primary); }
+      .dialog.wide { width: min(560px, 100%); }
+
+      /* Perfis e templates (feature 004) */
+      textarea {
+        padding: 0.5rem 0.625rem; border: 1px solid var(--border); border-radius: var(--radius-md);
+        background: var(--background); width: 100%; font: inherit; color: inherit; resize: vertical;
+      }
+      textarea:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+      fieldset.group { padding: 0.5rem 1rem 1rem; min-width: 0; }
+      fieldset.group legend, fieldset.tfield legend { font-size: 15px; font-weight: 600; padding: 0 0.375rem; }
+      fieldset.group > .help { margin: 0 0 0.75rem; }
+      .rows { display: flex; flex-direction: column; }
+      .pair { display: grid; grid-template-columns: 1fr 2fr auto; gap: 0.75rem; align-items: start; }
+      .single { display: grid; grid-template-columns: 1fr auto; gap: 0.75rem; align-items: start; }
+      .pair > .btn, .single > .btn { margin-top: 1.625rem; }
+      .pair .field, .single .field { margin-bottom: 0.75rem; }
+      .empty.slim { padding: 0.75rem 0; text-align: left; }
+      .form-actions { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
+      .defs { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; margin: 0.5rem 0 1rem; }
+      .defs dt { font-weight: 500; }
+      .defs dd { margin: 0; color: var(--muted-foreground); }
+      #readonly h2 { margin-top: 1rem; }
+      #readonly h2:first-child { margin-top: 0; }
+      fieldset.tfield { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 0.5rem 0.875rem 0.75rem; margin: 0 0 0.875rem; min-width: 0; }
+      fieldset.tfield legend { font-size: 13px; }
+      .check { display: inline-flex; gap: 0.375rem; align-items: center; font-weight: 400; margin-bottom: 0.875rem; }
+      .dialog.tall { width: min(680px, 100%); max-height: calc(100vh - 2rem); display: flex; flex-direction: column; }
+      .dialog.tall .body { overflow: auto; }
+      .mock-note { margin-top: 2rem; border: 1px dashed var(--border); border-radius: var(--radius-md); padding: 0.5rem 0.75rem; font-size: 12px; }
+      .mock-note pre { font-family: var(--font-mono); background: var(--muted); padding: 0.75rem; border-radius: var(--radius-sm); overflow: auto; }
+      .profile { border-top: 1px solid var(--border); }
+      .profile > button.toggle { width: 100%; display: flex; align-items: center; gap: 0.5rem; padding: 0.625rem 1rem; border: 0; background: none; cursor: pointer; font-weight: 500; text-align: left; }
+      .profile .panel { padding: 0 1rem 1rem; }
+      .profile .defs { grid-template-columns: minmax(140px, max-content) 1fr; }
+      @media (max-width: 760px) {
+        .pair { grid-template-columns: 1fr auto; }
+        .pair .field:nth-child(2) { grid-column: 1; }
+      }
+      /* Regras (feature 005) */
+      .tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--border); margin-bottom: 1rem; }
+      .tabs [role="tab"] {
+        border: 0; background: none; padding: 0.5rem 0.75rem; cursor: pointer; font-weight: 500;
+        color: var(--muted-foreground); border-bottom: 2px solid transparent; margin-bottom: -1px;
+      }
+      .tabs [role="tab"][aria-selected="true"] { color: var(--foreground); border-bottom-color: var(--primary); }
+      .tabs [role="tab"]:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+      .toolbar { align-items: flex-end; }
+      .filter { display: flex; flex-direction: column; gap: 0.25rem; }
+      .filter label { font-size: 12px; font-weight: 500; color: var(--muted-foreground); }
+      .filter select { width: auto; min-width: 160px; }
+      .rules { list-style: none; margin: 0 0 1rem; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); }
+      .rule { padding: 0.875rem 1rem; border-bottom: 1px solid var(--border); }
+      .rule:last-child { border-bottom: 0; }
+      .rule-head { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+      .rule-head h2 { font-size: 14px; }
+      .rule-head .actions { margin-left: auto; }
+      .version { font-family: var(--font-mono); font-size: 12px; padding: 0 0.375rem; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--muted-foreground); }
+      .rule-meta { display: flex; flex-wrap: wrap; gap: 0.375rem; align-items: center; margin: 0.375rem 0; }
+      /* Texto na cor normal; a cor da severidade fica só no ponto (contraste do axe em texto pequeno). */
+      .tag { display: inline-flex; align-items: center; gap: 0.375rem; padding: 0.0625rem 0.5rem; border: 1px solid var(--border); border-radius: 999px; font-size: 12px; white-space: nowrap; }
+      .tag.state { background: var(--muted); font-weight: 500; }
+      .dot.danger { background: var(--danger); }
+      .origin { font-size: 12px; color: var(--muted-foreground); }
+      .rule-desc { margin: 0; color: var(--muted-foreground); max-width: 80ch; }
+      .muted-rule h2 { color: var(--muted-foreground); }
+      .conflict {
+        display: flex; gap: 0.5rem; align-items: flex-start; margin-top: 0.625rem; padding: 0.5rem 0.75rem;
+        border: 1px solid var(--border); border-left: 4px solid var(--warning); border-radius: var(--radius-md);
+      }
+      .conflict .icon { color: var(--warning); margin-top: 2px; }
+      .conflict-title { font-weight: 500; }
+      .source { display: flex; gap: 0.375rem; align-items: center; margin: 0.5rem 0 0; font-size: 12px; color: var(--muted-foreground); }
+      .pager { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+      .btn[disabled] { opacity: 0.5; cursor: default; }
+      .btn-danger { border-color: var(--danger); color: var(--danger); }
+      .versions { list-style: none; margin: 0 0 1rem; padding: 0; }
+      .versions li { padding: 0.75rem 0; border-bottom: 1px solid var(--border); }
+      .versions li:first-child { padding-top: 0; }
+      .version-head { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+      @media (max-width: 760px) {
+        .rule-head .actions { margin-left: 0; width: 100%; justify-content: flex-start; }
+        .filter select { min-width: 0; width: 100%; }
+        .filter { flex: 1 1 140px; }
+      }
+      /* Aprovações pendentes */
+      .nav .count { margin-left: auto; min-width: 1.25rem; padding: 0 0.375rem; border-radius: 999px; background: var(--muted); border: 1px solid var(--border); font-size: 11px; font-weight: 600; text-align: center; color: var(--foreground); }
+      .pending-body { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 0.75rem; margin: 0.5rem 0 0; max-width: 90ch; }
+      .pending-body dt { color: var(--foreground); font-weight: 500; font-size: 12px; padding-top: 1px; }
+      .pending-body dd { margin: 0; }
+      .cite { font-weight: 500; }
+      textarea { width: 100%; min-height: 4.5rem; resize: vertical; }
+      /* Auditoria (feature 015) */
+      main { max-width: 1280px; }
+      .filters { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: flex-end; margin-bottom: 1rem; }
+      .filters .filter input[type="text"] { width: 120px; }
+      .filters .filter select { min-width: 150px; max-width: 220px; }
+      fieldset.period { border: 0; margin: 0; padding: 0; min-width: 0; }
+      fieldset.period legend { font-size: 12px; font-weight: 500; color: var(--muted-foreground); padding: 0; margin-bottom: 0.25rem; }
+      .period-inputs { display: flex; gap: 0.5rem; align-items: center; }
+      .period-inputs label { font-size: 12px; font-weight: 400; color: var(--foreground); display: flex; gap: 0.375rem; align-items: center; }
+      input[type="date"] { height: 36px; padding: 0 0.5rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--background); }
+      .filters .clear { align-self: center; margin-top: 1.25rem; }
+      .summary { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin: 0 0 0.5rem; font-size: 13px; }
+      .events td { vertical-align: top; }
+      .events td.mono, .events .sub { white-space: nowrap; }
+      .events .when { white-space: nowrap; font-variant-numeric: tabular-nums; }
+      .events .sub { display: block; font-size: 12px; color: var(--muted-foreground); }
+      .events .more { color: var(--muted-foreground); font-size: 12px; white-space: nowrap; }
+      .detail { width: min(720px, 100%); max-height: calc(100vh - 2rem); display: flex; flex-direction: column; }
+      .detail header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; padding: 1rem 1.25rem; border-bottom: 1px solid var(--border); }
+      .detail .body { overflow: auto; }
+      .detail footer { padding: 0.75rem 1.25rem; border-top: 1px solid var(--border); }
+      .detail h3 { font-size: 13px; font-weight: 600; margin: 1.25rem 0 0.5rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+      .detail .defs { grid-template-columns: minmax(150px, max-content) 1fr; margin: 0; }
+      .detail .defs dd { color: var(--foreground); min-width: 0; overflow-wrap: anywhere; }
+      .quote { margin: 0; padding: 0.5rem 0.75rem; border-left: 3px solid var(--border); background: var(--muted); border-radius: var(--radius-sm); white-space: pre-wrap; }
+      .cited { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 0.625rem 0.75rem; margin-bottom: 0.5rem; }
+      .cited p { margin: 0.375rem 0 0; }
+      .findings { margin: 0.25rem 0 0; padding-left: 1.125rem; }
+      .combo { position: relative; }
+      .filters .filter .combo input[type="text"] { width: 220px; }
+      .combo-list { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; width: 280px; max-height: 260px; overflow-y: auto; margin: 0; padding: 0.25rem; list-style: none; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--background); box-shadow: 0 8px 24px rgb(0 0 0 / 0.18); }
+      .combo-list li { padding: 0.375rem 0.5rem; border-radius: 4px; font-size: 14px; cursor: pointer; }
+      .combo-list li[aria-selected="true"], .combo-list li[role="option"]:hover { background: var(--muted); }
+      .combo-list .combo-empty { cursor: default; color: var(--muted-foreground); }
+    </style>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <!-- Ícones Lucide (home, users, folder-git-2, plus, x, check, alert-circle, refresh-cw, github, plug) -->
+      <symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10a2 2 0 0 1 .7-1.5l7-6a2 2 0 0 1 2.6 0l7 6a2 2 0 0 1 .7 1.5v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-8h6v8"/></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v5"/><circle cx="13" cy="12" r="2"/><path d="M18 19c-2.8 0-5-2.2-5-5v8"/><circle cx="20" cy="19" r="2"/></symbol>
+      <symbol id="i-plug" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></symbol>
+      <symbol id="i-map" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.1 5.6a2 2 0 0 0 1.8 0l3.7-1.8A1 1 0 0 1 21 4.6v12.8a1 1 0 0 1-.6.9l-4.5 2.2a2 2 0 0 1-1.8 0l-4.2-2.1a2 2 0 0 0-1.8 0l-3.7 1.8A1 1 0 0 1 3 19.4V6.6a1 1 0 0 1 .6-.9l4.5-2.2a2 2 0 0 1 1.8 0z"/><path d="M15 5.8v15"/><path d="M9 3.2v15"/></symbol>
+      <symbol id="i-building" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="20" x="4" y="2" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01"/><path d="M16 6h.01"/><path d="M12 6h.01"/><path d="M12 10h.01"/><path d="M12 14h.01"/><path d="M16 10h.01"/><path d="M16 14h.01"/><path d="M8 10h.01"/><path d="M8 14h.01"/></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></symbol>
+      <symbol id="i-scale" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/></symbol>
+      <symbol id="i-history" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></symbol>
+      <symbol id="i-triangle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+      <symbol id="i-inbox" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol>
+    </svg>
+
+    <div class="mock-bar" role="toolbar" aria-label="Controles do mockup (não fazem parte da tela)">
+      <strong>Mockup</strong>
+      <span>Estado:</span>
+      <button data-state="recentes" aria-pressed="true">Sem filtro</button>
+      <button data-state="tarefa">Linha do tempo (PAG-42)</button>
+      <button data-state="vazio">Sem resultados</button>
+      <button data-state="falha">Falha ao carregar</button>
+      <button data-state="detalhe-feedback">Detalhe: feedback recusado</button>
+      <button data-state="detalhe-override">Detalhe: override decidido</button>
+      <button data-state="detalhe-gate">Detalhe: gate</button>
+      <button data-state="detalhe-transicao">Detalhe: estado alterado</button>
+      <button data-state="detalhe-revisor">Detalhe: revisão do PR</button>
+      <button data-state="projeto">Tech Lead só de um projeto</button>
+      <span style="margin-left: 1rem">Tema:</span>
+      <button data-theme-choice="light" aria-pressed="true">Claro</button>
+      <button data-theme-choice="dark">Escuro</button>
+    </div>
+
+    <div class="shell" id="console">
+      <aside class="sidebar">
+        <div>
+          <div class="brand">issue-pilot</div>
+          <div class="tenant">Acme</div>
+        </div>
+        <nav class="nav" aria-label="Menu principal">
+          <a href="#"><svg><use href="#i-home" /></svg>Início</a>
+          <a href="#"><svg><use href="#i-folder" /></svg>Projetos</a>
+          <a href="#" aria-current="page"><svg><use href="#i-history" /></svg>Auditoria</a>
+        </nav>
+        <div class="user-menu">
+          <div class="avatar" aria-hidden="true" id="avatar">CA</div>
+          <div class="hide-sm">
+            <div id="who">Caio Antunes</div>
+            <div class="subtle" id="role">Auditor</div>
+          </div>
+        </div>
+      </aside>
+
+      <main>
+        <div class="page-header">
+          <div>
+            <h1>Auditoria</h1>
+            <p class="subtle" style="margin: 0.25rem 0 0">Página de eventos registrados na plataforma.</p>
+          </div>
+        </div>
+
+        <div class="alert" role="alert" data-show="falha">
+          <svg class="icon" style="color: var(--danger)"><use href="#i-alert" /></svg>
+          <div>Não foi possível carregar a auditoria. Tente de novo.</div>
+        </div>
+
+        <form class="filters" method="get" aria-label="Filtros" data-hide="falha">
+          <div class="filter">
+            <label for="f-tarefa">Tarefa</label>
+            <input type="text" id="f-tarefa" name="tarefa" placeholder="PAG-42" />
+          </div>
+          <div class="filter">
+            <label for="f-projeto">Projeto</label>
+            <select id="f-projeto" name="projeto">
+              <option value="">Todos</option>
+              <option>Pagamentos</option>
+              <option data-tenant-only>Checkout</option>
+            </select>
+          </div>
+          <div class="filter">
+            <label for="f-ator">Pessoa ou agente</label>
+            <select id="f-ator" name="ator">
+              <option value="">Todos</option>
+              <optgroup label="Pessoas">
+                <option>Alice Prado</option>
+                <option>Davi Lima</option>
+                <option>Tiago Lima</option>
+                <option>Bruna Reis (desativado)</option>
+              </optgroup>
+              <optgroup label="Agentes">
+                <option>spec-writer</option>
+                <option>rule-guardian</option>
+                <option>implementer</option>
+                <option>test-runner</option>
+                <option>code-reviewer</option>
+                <option>security-auditor</option>
+                <option>acceptance-verifier</option>
+                <option>pr-writer</option>
+              </optgroup>
+            </select>
+          </div>
+          <div class="filter">
+            <label for="f-tipo">Tipo de evento</label>
+            <div class="combo">
+              <input type="text" id="f-tipo" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="f-tipo-list" autocomplete="off" placeholder="Todos" />
+              <input type="hidden" name="tipo" id="f-tipo-value" />
+              <ul class="combo-list" id="f-tipo-list" role="listbox" aria-label="Tipo de evento" hidden>
+                <li role="option" id="f-tipo-all" data-value="">Todos</li>
+                <li role="option" id="f-tipo-o0" data-value="issue.external_change_detected">Alteração detectada no Jira</li>
+                <li role="option" id="f-tipo-o1" data-value="checkpoint.approved">Checkpoint aprovado</li>
+                <li role="option" id="f-tipo-o2" data-value="repository.claude_md_checked">CLAUDE.md verificado</li>
+                <li role="option" id="f-tipo-o3" data-value="issue.comment_failed">Comentário não publicado</li>
+                <li role="option" id="f-tipo-o4" data-value="issue.comment_requested">Comentário pedido</li>
+                <li role="option" id="f-tipo-o5" data-value="issue.comment_posted">Comentário publicado</li>
+                <li role="option" id="f-tipo-o6" data-value="tenant.settings_updated">Configurações da pipeline alteradas</li>
+                <li role="option" id="f-tipo-o7" data-value="user.issue_tracker_account_unlinked">Conta do Jira desvinculada</li>
+                <li role="option" id="f-tipo-o8" data-value="user.issue_tracker_account_updated">Conta do Jira informada</li>
+                <li role="option" id="f-tipo-o9" data-value="user.issue_tracker_account_linked">Conta do Jira vinculada</li>
+                <li role="option" id="f-tipo-o10" data-value="invitation.accepted">Convite aceito</li>
+                <li role="option" id="f-tipo-o11" data-value="invitation.created">Convite enviado</li>
+                <li role="option" id="f-tipo-o12" data-value="invitation.revoked">Convite revogado</li>
+                <li role="option" id="f-tipo-o13" data-value="issue.dor_validated">Definition of Ready validada</li>
+                <li role="option" id="f-tipo-o14" data-value="cli_token.issued">Dispositivo conectado</li>
+                <li role="option" id="f-tipo-o15" data-value="cli_token.revoked">Dispositivo revogado</li>
+                <li role="option" id="f-tipo-o16" data-value="knowledge.document_archived">Documento arquivado</li>
+                <li role="option" id="f-tipo-o17" data-value="knowledge.document_uploaded">Documento enviado</li>
+                <li role="option" id="f-tipo-o18" data-value="knowledge.document_indexed">Documento indexado</li>
+                <li role="option" id="f-tipo-o19" data-value="tenant.created">Empresa criada</li>
+                <li role="option" id="f-tipo-o20" data-value="issue.transitioned">Estado alterado</li>
+                <li role="option" id="f-tipo-o21" data-value="feedback.submitted">Feedback enviado</li>
+                <li role="option" id="f-tipo-o22" data-value="gate.recorded">Gate registrado</li>
+                <li role="option" id="f-tipo-o23" data-value="knowledge.document_ingestion_failed">Indexação do documento falhou</li>
+                <li role="option" id="f-tipo-o24" data-value="integration.connected">Integração conectada</li>
+                <li role="option" id="f-tipo-o25" data-value="integration.disconnected">Integração desconectada</li>
+                <li role="option" id="f-tipo-o26" data-value="issue.opt_in_label_removed">Label issue-pilot removida</li>
+                <li role="option" id="f-tipo-o27" data-value="status_mapping.updated">Mapeamento de status alterado</li>
+                <li role="option" id="f-tipo-o28" data-value="scope_change.decided">Mudança de escopo decidida</li>
+                <li role="option" id="f-tipo-o29" data-value="override.decided">Override decidido</li>
+                <li role="option" id="f-tipo-o30" data-value="override.requested">Override pedido</li>
+                <li role="option" id="f-tipo-o31" data-value="role.assigned">Papel atribuído</li>
+                <li role="option" id="f-tipo-o32" data-value="role.unassigned">Papel removido</li>
+                <li role="option" id="f-tipo-o33" data-value="company_profile.updated">Perfil da empresa alterado</li>
+                <li role="option" id="f-tipo-o34" data-value="project_profile.updated">Perfil do projeto alterado</li>
+                <li role="option" id="f-tipo-o35" data-value="repository_profile.updated">Perfil do repositório alterado</li>
+                <li role="option" id="f-tipo-o36" data-value="repository_profile.removed">Perfil do repositório removido</li>
+                <li role="option" id="f-tipo-o37" data-value="pull_request.opened">PR aberto</li>
+                <li role="option" id="f-tipo-o38" data-value="pull_request.closed">PR fechado sem merge</li>
+                <li role="option" id="f-tipo-o39" data-value="pull_request.merged">PR mergeado</li>
+                <li role="option" id="f-tipo-o40" data-value="pull_request.ready_for_review">PR pronto para revisão</li>
+                <li role="option" id="f-tipo-o41" data-value="pull_request.reopened">PR reaberto</li>
+                <li role="option" id="f-tipo-o42" data-value="pull_request.reused">PR reaproveitado</li>
+                <li role="option" id="f-tipo-o43" data-value="project.updated">Projeto alterado</li>
+                <li role="option" id="f-tipo-o44" data-value="project.archived">Projeto arquivado</li>
+                <li role="option" id="f-tipo-o45" data-value="project.created">Projeto criado</li>
+                <li role="option" id="f-tipo-o46" data-value="project.unarchived">Projeto reativado</li>
+                <li role="option" id="f-tipo-o47" data-value="rule.version_created">Regra alterada</li>
+                <li role="option" id="f-tipo-o48" data-value="rule.approved">Regra aprovada</li>
+                <li role="option" id="f-tipo-o49" data-value="rule.archived">Regra arquivada</li>
+                <li role="option" id="f-tipo-o50" data-value="rule.rejected">Regra sugerida recusada</li>
+                <li role="option" id="f-tipo-o51" data-value="repository.unlinked">Repositório desvinculado</li>
+                <li role="option" id="f-tipo-o52" data-value="repository.linked">Repositório vinculado</li>
+                <li role="option" id="f-tipo-o53" data-value="pull_request.review_submitted">Revisão do PR recebida</li>
+                <li role="option" id="f-tipo-o54" data-value="issue.external_sync_failed">Sincronização com o Jira falhou</li>
+                <li role="option" id="f-tipo-o55" data-value="tenant.status_changed">Situação da empresa alterada</li>
+                <li role="option" id="f-tipo-o56" data-value="integration.status_changed">Situação da integração alterada</li>
+                <li role="option" id="f-tipo-o57" data-value="spec.version_created">Spec gerada</li>
+                <li role="option" id="f-tipo-o58" data-value="issue.external_synced">Status sincronizado com o Jira</li>
+                <li role="option" id="f-tipo-o59" data-value="plan_task.completed">Tarefa do plano concluída</li>
+                <li role="option" id="f-tipo-o60" data-value="plan_task.reverted">Tarefa do plano revertida</li>
+                <li role="option" id="f-tipo-o61" data-value="issue.imported">Tarefa importada</li>
+                <li role="option" id="f-tipo-o62" data-value="issue.intake_skipped">Tarefa não importada</li>
+                <li role="option" id="f-tipo-o63" data-value="issue_template.updated">Template de tarefa alterado</li>
+                <li role="option" id="f-tipo-o64" data-value="issue_template.created">Template de tarefa criado</li>
+                <li role="option" id="f-tipo-o65" data-value="issue_template.deleted">Template de tarefa excluído</li>
+                <li role="option" id="f-tipo-o66" data-value="user.deactivated">Usuário desativado</li>
+                <li role="option" id="f-tipo-o67" data-value="user.reactivated">Usuário reativado</li>
+                <li class="combo-empty" id="f-tipo-empty" hidden>Nenhum tipo encontrado.</li>
+              </ul>
+            </div>
+          </div>
+          <fieldset class="period">
+            <legend>Período</legend>
+            <div class="period-inputs">
+              <label>De <input type="date" name="de" id="f-de" /></label>
+              <label>Até <input type="date" name="ate" id="f-ate" /></label>
+            </div>
+          </fieldset>
+          <div class="filter">
+            <label id="order-label">Ordem</label>
+            <a class="btn" href="#" id="order-toggle" title="Inverter a ordem" aria-describedby="order-label">Novo - antigo</a>
+          </div>
+          <button class="btn btn-primary" type="submit">Filtrar</button>
+          <a class="clear" href="#" data-open="recentes">Limpar filtros</a>
+        </form>
+
+        <p class="summary subtle" data-hide="falha vazio">
+          <span id="count">214 eventos</span>
+          <span id="order">Do mais novo para o mais antigo</span>
+        </p>
+
+        <div class="card" data-hide="falha vazio">
+          <div class="table-wrap">
+            <table class="events">
+              <thead>
+                <tr>
+                  <th scope="col">Data e hora</th>
+                  <th scope="col">Ator</th>
+                  <th scope="col">Evento</th>
+                  <th scope="col">Tarefa</th>
+                  <th scope="col">Versão da spec</th>
+                  <th scope="col">Regra citada</th>
+                  <th scope="col">Detalhes</th>
+                </tr>
+              </thead>
+              <tbody>
+              <tr data-list="recentes" data-tenant-only>
+                <td class="when">20/12/2026 18:41:12</td>
+                <td>GitHub</td>
+                <td>PR mergeado</td>
+                <td class="mono"><a href="#" title="Filtrar por CHK-7">CHK-7</a></td>
+                <td class="mono"><span class="subtle">—</span></td>
+                <td><span class="subtle">—</span></td>
+                <td><a href="#" data-open="detalhe-transicao" aria-label="Ver detalhes de PR mergeado, 20/12/2026 18:41:12">Ver detalhes</a></td>
+              </tr>
+              <tr data-list="recentes" data-tenant-only>
+                <td class="when">20/12/2026 18:41:12</td>
+                <td>GitHub</td>
+                <td>Estado alterado<span class="sub mono">in_code_review → done</span></td>
+                <td class="mono"><a href="#" title="Filtrar por CHK-7">CHK-7</a></td>
+                <td class="mono"><span class="subtle">—</span></td>
+                <td><span class="subtle">—</span></td>
+                <td><a href="#" data-open="detalhe-transicao" aria-label="Ver detalhes de Estado alterado, 20/12/2026 18:41:12">Ver detalhes</a></td>
+              </tr>
+              <tr data-list="recentes" data-tenant-only>
+                <td class="when">20/12/2026 17:55:03</td>
+                <td>Alice Prado</td>
+                <td>Papel atribuído</td>
+                <td class="mono"><span class="subtle">—</span></td>
+                <td class="mono"><span class="subtle">—</span></td>
+                <td><span class="subtle">—</span></td>
+                <td><a href="#" data-open="detalhe-transicao" aria-label="Ver detalhes de Papel atribuído, 20/12/2026 17:55:03">Ver detalhes</a></td>
+              </tr>
+              <tr data-list="recentes">
+                <td class="when">20/12/2026 17:30:44</td>
+                <td>Tiago Lima</td>
+                <td>Regra alterada</td>
+                <td class="mono"><span class="subtle">—</span></td>
+                <td class="mono"><span class="subtle">—</span></td>
+                <td>Evitar dependências novas sem ADR (v2)</td>
+                <td><a href="#" data-open="detalhe-transicao" aria-label="Ver detalhes de Regra alterada, 20/12/2026 17:30:44">Ver detalhes</a></td>
+              </tr>
+              <tr data-list="recentes">
+                <td class="when">20/12/2026 16:02:19</td>
+                <td>Jira</td>
+                <td>Alteração detectada no Jira</td>
+                <td class="mono"><a href="#" title="Filtrar por PAG-51">PAG-51</a></td>
+                <td class="mono"><span class="subtle">—</span></td>
+                <td><span class="subtle">—</span></td>
+                <td><a href="#" data-open="detalhe-transicao" aria-label="Ver detalhes de Alteração detectada no Jira, 20/12/2026 16:02:19">Ver detalhes</a></td>
+              </tr>
+              <tr data-list="recentes">
+                <td class="when">20/12/2026 15:47:38</td>
+                <td>Sistema</td>
+                <td>Status sincronizado com o Jira</td>
+                <td class="mono"><a href="#" title="Filtrar por PAG-51">PAG-51</a></td>
+                <td class="mono"><span class="subtle">—</span></td>
+                <td><span class="subtle">—</span></td>
+                <td><a href="#" data-open="detalhe-transicao" aria-label="Ver detalhes de Status sincronizado com o Jira, 20/12/2026 15:47:38">Ver detalhes</a></td>
+              </tr>
+              <tr data-list="recentes">
+                <td class="when">20/12/2026 15:47:31</td>
+                <td>Agente: implementer (executado por Davi Lima)</td>
+                <td>Tarefa do plano concluída</td>
+                <td class="mono"><a href="#" title="Filtrar por PAG-51">PAG-51</a></td>
+                <td class="mono">v1</td>
+                <td><span class="subtle">—</span></td>
+                <td><a href="#" data-open="detalhe-transicao" aria-label="Ver detalhes de Tarefa do plano concluída, 20/12/2026 15:47:31">Ver detalhes</a></td>
+              </tr>
+              <tr data-list="recentes" data-tenant-only>
+                <td class="when">20/12/2026 14:20:07</td>
+                <td>Alice Prado</td>
+                <td>Integração conectada</td>
+                <td class="mono"><span class="subtle">—</span></td>
+                <td class="mono"><span class="subtle">—</span></td>
+                <td><span class="subtle">—</span></td>
+                <td><a href="#" data-open="detalhe-transicao" aria-label="Ver detalhes de Integração conectada, 20/12/2026 14:20:07">Ver detalhes</a></td>
+              </tr>
+              <tr data-list="tarefa">
+                <td class="when">14/12/2026 09:02:11</td>
+                <td>Sistema</td>
+                <td>Tarefa importada</td>
+                <td class="mono"><a href="#" title="Filtrar por PAG-42">PAG-42</a></td>
+                <td class="mono"><span class="subtle">—</span></td>
+                <td><span class="subtle">—</span></td>
+                <td><a href="#" data-open="detalhe-transicao" aria-label="Ver detalhes de Tarefa importada, 14/12/2026 09:02:11">Ver detalhes</a></td>
+              </tr>
+              <tr data-list="tarefa">
+                <td class="when">14/12/2026 09:02:11</td>
+                <td>Sistema</td>
+                <td>Definition of Ready validada</td>
+                <td class="mono"><a href="#" title="Filtrar por PAG-42">PAG-42</a></td>
+                <td class="mono"><span class="subtle">—</span></td>
+                <td><span class="subtle">—</span></td>
+                <td><a href="#" data-open="detalhe-transicao" aria-label="Ver detalhes de Definition of Ready validada, 14/12/2026 09:02:11">Ver detalhes</a></td>
+              </tr>
+              <tr data-list="tarefa">
+                <td class="when">14/12/2026 10:15:40</td>
+                <td>Davi Lima</td>
+                <td>Estado alterado<span class="sub mono">ready → spec_generating</span></td>
+                <td class="mono"><a href="#" title="Filtrar por PAG-42">PAG-42</a></td>
+                <td class="mono"><span class="subtle">—</span></td>
+                <td><span class="subtle">—</span></td>
+                <td><a href="#" data-open="detalhe-transicao" aria-label="Ver detalhes de Estado alterado, 14/12/2026 10:15:40">Ver detalhes</a></td>
+              </tr>
+              <tr data-list="tarefa">
+                <td class="when">14/12/2026 10:18:03</td>
+                <td>Agente: spec-writer (executado por Davi Lima)</td>
+                <td>Spec gerada</td>
+                <td class="mono"><a href="#" title="Filtrar por PAG-42">PAG-42</a></td>
+                <td class="mono">v1</td>
+                <td>Toda rota pública exige autenticação (v1)</td>
+                <td><a href="#" data-open="detalhe-transicao" aria-label="Ver detalhes de Spec gerada, 14/12/2026 10:18:03">Ver detalhes</a></td>
+              </tr>
+              <tr data-list="tarefa">
+                <td class="when">14/12/2026 10:18:03</td>
+                <td>Agente: spec-writer (executado por Davi Lima)</td>
+                <td>Estado alterado<span class="sub mono">spec_generating → spec_review</span></td>
+                <td class="mono"><a href="#" title="Filtrar por PAG-42">PAG-42</a></td>
+                <td class="mono"><span class="subtle">—</span></td>
+                <td><span class="subtle">—</span></td>
+                <td><a href="#" data-open="detalhe-transicao" aria-label="Ver detalhes de Estado alterado, 14/12/2026 10:18:03">Ver detalhes</a></td>
+              </tr>
+              <tr data-list="tarefa">
+                <td class="when">14/12/2026 10:32:27</td>
+                <td>Davi Lima</td>
+                <td>Feedback enviado</td>
+                <td class="mono"><a href="#" title="Filtrar por PAG-42">PAG-42</a></td>
+                <td class="mono"><span class="subtle">—</span></td>
+                <td>Nunca registrar dados pessoais em logs (v3)</td>
+                <td><a href="#" data-open="detalhe-feedback" aria-label="Ver detalhes de Feedback enviado, 14/12/2026 10:32:27">Ver detalhes</a></td>
+              </tr>
+              <tr data-list="tarefa">
+                <td class="when">14/12/2026 10:35:02</td>
+                <td>Davi Lima</td>
+                <td>Override pedido</td>
+                <td class="mono"><a href="#" title="Filtrar por PAG-42">PAG-42</a></td>
+                <td class="mono"><span class="subtle">—</span></td>
+                <td>Nunca registrar dados pessoais em logs (v3)</td>
+                <td><a href="#" data-open="detalhe-transicao" aria-label="Ver detalhes de Override pedido, 14/12/2026 10:35:02">Ver detalhes</a></td>
+              </tr>
+              <tr data-list="tarefa">
+                <td class="when">14/12/2026 11:04:55</td>
+                <td>Tiago Lima</td>
+                <td>Override decidido</td>
+                <td class="mono"><a href="#" title="Filtrar por PAG-42">PAG-42</a></td>
+                <td class="mono"><span class="subtle">—</span></td>
+                <td>Nunca registrar dados pessoais em logs (v3)</td>
+                <td><a href="#" data-open="detalhe-override" aria-label="Ver detalhes de Override decidido, 14/12/2026 11:04:55">Ver detalhes</a></td>
+              </tr>
+              <tr data-list="tarefa">
+                <td class="when">14/12/2026 11:20:18</td>
+                <td>Agente: spec-writer (executado por Davi Lima)</td>
+                <td>Spec gerada</td>
+                <td class="mono"><a href="#" title="Filtrar por PAG-42">PAG-42</a></td>
+                <td class="mono">v2</td>
+                <td>Toda rota pública exige autenticação (v1) <span class="more">+1</span></td>
+                <td><a href="#" data-open="detalhe-transicao" aria-label="Ver detalhes de Spec gerada, 14/12/2026 11:20:18">Ver detalhes</a></td>
+              </tr>
+              <tr data-list="tarefa">
+                <td class="when">14/12/2026 11:41:09</td>
+                <td>Davi Lima</td>
+                <td>Checkpoint aprovado</td>
+                <td class="mono"><a href="#" title="Filtrar por PAG-42">PAG-42</a></td>
+                <td class="mono">v2</td>
+                <td><span class="subtle">—</span></td>
+                <td><a href="#" data-open="detalhe-transicao" aria-label="Ver detalhes de Checkpoint aprovado, 14/12/2026 11:41:09">Ver detalhes</a></td>
+              </tr>
+              <tr data-list="tarefa">
+                <td class="when">14/12/2026 14:07:33</td>
+                <td>Agente: test-runner (executado por Davi Lima)</td>
+                <td>Gate registrado</td>
+                <td class="mono"><a href="#" title="Filtrar por PAG-42">PAG-42</a></td>
+                <td class="mono">v2</td>
+                <td><span class="subtle">—</span></td>
+                <td><a href="#" data-open="detalhe-gate" aria-label="Ver detalhes de Gate registrado, 14/12/2026 14:07:33">Ver detalhes</a></td>
+              </tr>
+              <tr data-list="tarefa">
+                <td class="when">14/12/2026 14:09:12</td>
+                <td>Agente: acceptance-verifier (executado por Davi Lima)</td>
+                <td>Gate registrado</td>
+                <td class="mono"><a href="#" title="Filtrar por PAG-42">PAG-42</a></td>
+                <td class="mono">v2</td>
+                <td><span class="subtle">—</span></td>
+                <td><a href="#" data-open="detalhe-gate" aria-label="Ver detalhes de Gate registrado, 14/12/2026 14:09:12">Ver detalhes</a></td>
+              </tr>
+              <tr data-list="tarefa">
+                <td class="when">14/12/2026 14:09:12</td>
+                <td>Sistema</td>
+                <td>Estado alterado<span class="sub mono">quality_check → impl_review</span></td>
+                <td class="mono"><a href="#" title="Filtrar por PAG-42">PAG-42</a></td>
+                <td class="mono"><span class="subtle">—</span></td>
+                <td><span class="subtle">—</span></td>
+                <td><a href="#" data-open="detalhe-transicao" aria-label="Ver detalhes de Estado alterado, 14/12/2026 14:09:12">Ver detalhes</a></td>
+              </tr>
+              <tr data-list="tarefa">
+                <td class="when">14/12/2026 14:30:46</td>
+                <td>Davi Lima</td>
+                <td>PR aberto</td>
+                <td class="mono"><a href="#" title="Filtrar por PAG-42">PAG-42</a></td>
+                <td class="mono"><span class="subtle">—</span></td>
+                <td><span class="subtle">—</span></td>
+                <td><a href="#" data-open="detalhe-transicao" aria-label="Ver detalhes de PR aberto, 14/12/2026 14:30:46">Ver detalhes</a></td>
+              </tr>
+              <tr data-list="tarefa">
+                <td class="when">15/12/2026 09:12:05</td>
+                <td>Revisor rita-revisora (GitHub)</td>
+                <td>Revisão do PR recebida</td>
+                <td class="mono"><a href="#" title="Filtrar por PAG-42">PAG-42</a></td>
+                <td class="mono"><span class="subtle">—</span></td>
+                <td><span class="subtle">—</span></td>
+                <td><a href="#" data-open="detalhe-revisor" aria-label="Ver detalhes de Revisão do PR recebida, 15/12/2026 09:12:05">Ver detalhes</a></td>
+              </tr>
+              <tr data-list="tarefa">
+                <td class="when">15/12/2026 16:48:30</td>
+                <td>GitHub</td>
+                <td>PR mergeado</td>
+                <td class="mono"><a href="#" title="Filtrar por PAG-42">PAG-42</a></td>
+                <td class="mono"><span class="subtle">—</span></td>
+                <td><span class="subtle">—</span></td>
+                <td><a href="#" data-open="detalhe-transicao" aria-label="Ver detalhes de PR mergeado, 15/12/2026 16:48:30">Ver detalhes</a></td>
+              </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card" data-show="vazio">
+          <div class="empty">
+            <svg><use href="#i-history" /></svg>
+            <div>Nenhum evento encontrado para os filtros escolhidos.</div>
+          </div>
+        </div>
+
+        <div class="pager" data-hide="falha vazio">
+          <span class="subtle" id="page">Página 1 de 11</span>
+          <span class="actions">
+            <a class="btn btn-sm" href="#" aria-disabled="true">Anterior</a>
+            <a class="btn btn-sm" href="#">Próxima</a>
+          </span>
+        </div>
+
+        <div class="mock-note">
+          <strong>Notas do mockup</strong> (não fazem parte da tela)
+          <ul>
+            <li>Sem filtro de tarefa, a lista vem do mais novo para o mais antigo. Com a tarefa no filtro, vira linha do tempo: do mais antigo para o mais novo (P5). O período começa vazio: sem "De" e "Até", vale todo o histórico.</li>
+            <li>Os filtros são um formulário comum, e o endereço guarda os filtros (dá para compartilhar o link). A chave da tarefa na tabela é um link que filtra por ela.</li>
+            <li>20 eventos por página. Datas no fuso de São Paulo, com segundos.</li>
+            <li>Em "Estado alterado", a linha de baixo mostra os dois estados com os códigos da pipeline, como no CLI.</li>
+            <li>"Regra citada" mostra a primeira regra com a versão; havendo mais, "+N". Todas aparecem no detalhe, com o texto daquela versão.</li>
+            <li>"Ver detalhes" abre o detalhe por cima da lista, com endereço próprio (<span class="mono">?evento=…</span>). A tela não tem nenhum botão de alteração.</li>
+            <li>Em "Dados do evento", os campos conhecidos têm nome em português (lista abaixo); os demais, e os identificadores, aparecem com o nome técnico. Os valores são os códigos gravados.</li>
+            <li>"Tipo de evento" é um campo de busca: ao digitar, a lista dos 68 tipos (em ordem alfabética) mostra só os que contêm o texto, sem diferenciar maiúsculas nem acentos. A lista só é refeita quando a digitação para por 150 ms. Setas, Enter e Esc funcionam pelo teclado; "Todos" tira o filtro.</li>
+            <li>Quem tem a permissão só em projetos vê no filtro "Projeto" apenas os projetos dele, e na lista os eventos desses projetos mais os de regras da empresa.</li>
+          </ul>
+          <p><strong>Nomes dos campos em "Dados do evento"</strong>: Gatilho (trigger) · Motivo (reason) · Checkpoint (checkpoint) · Resultado (outcome, result) · Decisão (decision) · Situação (status) · Gate (agent) · Ciclo (cycle) · Iteração (iteration) · Limite de iterações (limit) · Commit (commitSha) · Número do PR (number) · Revisor (reviewerLogin) · Link da revisão (reviewUrl) · Estado (state) · Versão (version) · Papel (roleKey) · Fornecedor (provider) · Justificativa (justification, warningJustification) · Critérios de aceite afetados (affectedAcceptanceCriteria) · Repositório (fullName) · Campos faltando (missingFields) · Tarefa do plano (code) · Erro (error) · Labels (labels) · Campos alterados (changes, changed, changedFields) · Escopo (scope, scopeType) · Severidade (severity) · Categoria (category) · Tipo de tarefa (issueType) · Tipo de documento (docType) · Pessoa (userId) · Pedido por (requestedBy) · Decidido por (decidedBy) · Aprovado por (approverId).</p>
+          <p><strong>Outros textos do detalhe</strong>: checkpoints "Plano (checkpoint 1)", "Implementação (checkpoint 2)" e "PR (checkpoint 3)"; resultado do feedback "Aceito", "Recusado por conflito", "Mudança de escopo" e "Liberado por override"; situação do override "Aguardando decisão", "Aprovado" e "Negado"; situação da mudança de escopo "Aguardando decisão", "Aprovada", "Recusada" e "Resolvida no Jira"; resultado do gate "Passou", "Falhou" e "Erro"; severidade da regra "Bloqueante", "Aviso" e "Informativa".</p>
+        </div>
+      </main>
+    </div>
+
+    <!-- ───── Detalhe do evento ───── -->
+    <div class="overlay" id="detail" hidden>
+      <div class="dialog detail" role="dialog" aria-modal="true" aria-labelledby="detail-title">
+        <header>
+          <div>
+            <h2 id="detail-title">Detalhe do evento</h2>
+            <p class="subtle" style="margin: 0.125rem 0 0" id="detail-sub"></p>
+          </div>
+        </header>
+        <div class="body">
+          <dl class="defs">
+            <dt>Evento</dt><dd id="d-evento"></dd>
+            <dt>Data e hora</dt><dd id="d-quando"></dd>
+            <dt>Ator</dt><dd id="d-ator"></dd>
+            <dt>Tarefa</dt><dd><span class="mono">PAG-42</span> · <a href="#">Abrir no Jira</a></dd>
+            <dt>Projeto</dt><dd>Pagamentos</dd>
+            <dt data-show="detalhe-gate">Versão da spec</dt><dd data-show="detalhe-gate" class="mono">v2</dd>
+            <dt data-show="detalhe-transicao">Estado</dt><dd data-show="detalhe-transicao" class="mono">quality_check → impl_review</dd>
+          </dl>
+
+          <div data-show="detalhe-feedback detalhe-override detalhe-revisor">
+            <h3>Feedback</h3>
+            <dl class="defs">
+              <dt>Texto</dt><dd><p class="quote" id="d-feedback"></p></dd>
+              <dt>Checkpoint</dt><dd id="d-checkpoint"></dd>
+              <dt>Resultado</dt><dd id="d-resultado"></dd>
+              <dt data-show="detalhe-revisor">Revisão</dt><dd data-show="detalhe-revisor"><a href="#">Abrir no GitHub</a></dd>
+            </dl>
+          </div>
+
+          <div data-show="detalhe-feedback">
+            <h3>Conflitos</h3>
+            <div class="cited">
+              <span class="tag"><span class="dot danger"></span>Bloqueante</span>
+              <span class="cite">Nunca registrar dados pessoais em logs</span> <span class="version">v3</span>
+              <p>O feedback pede para gravar o CPF do cliente no log de depuração, e a regra proíbe registrar dados pessoais em logs.</p>
+            </div>
+          </div>
+
+          <div data-show="detalhe-override">
+            <h3>Override</h3>
+            <dl class="defs">
+              <dt>Situação</dt><dd>Aprovado</dd>
+              <dt>Conflito</dt><dd>O feedback pede para gravar o CPF do cliente no log de depuração, e a regra proíbe registrar dados pessoais em logs.</dd>
+              <dt>Pedido por</dt><dd>Davi Lima</dd>
+              <dt>Justificativa</dt><dd><p class="quote">exigência do cliente, aprovada pelo jurídico</p></dd>
+              <dt>Decidido por</dt><dd>Tiago Lima, em 14/12/2026 11:04:55</dd>
+              <dt>Nota da decisão</dt><dd><p class="quote">só neste caso</p></dd>
+            </dl>
+          </div>
+
+          <div data-show="detalhe-gate">
+            <h3>Gate</h3>
+            <dl class="defs">
+              <dt>Gate</dt><dd class="mono">acceptance-verifier</dd>
+              <dt>Resultado</dt><dd>Passou</dd>
+              <dt>Ciclo e iteração</dt><dd>ciclo 1, iteração 1</dd>
+              <dt>Commit</dt><dd class="mono">a1b2c3d</dd>
+              <dt>Resumo</dt><dd><p class="quote">Todos os critérios têm evidência.</p></dd>
+              <dt>Achados</dt>
+              <dd>
+                <ul class="findings">
+                  <li><span class="mono">AC-1</span> Verificado. <span class="subtle mono">pix.test.ts:10</span></li>
+                  <li><span class="mono">AC-2</span> Verificado. <span class="subtle mono">pix.test.ts:42</span></li>
+                </ul>
+              </dd>
+            </dl>
+          </div>
+
+          <div data-show="detalhe-feedback detalhe-override">
+            <h3>Regras citadas</h3>
+            <div class="cited">
+              <span class="tag"><span class="dot danger"></span>Bloqueante</span>
+              <span class="cite">Nunca registrar dados pessoais em logs</span> <span class="version">v3</span>
+              <p class="subtle">Texto desta versão:</p>
+              <p>Nunca registrar dados pessoais em logs. Revisão 3.</p>
+            </div>
+          </div>
+
+          <h3>Dados do evento</h3>
+          <dl class="defs" id="d-dados"></dl>
+        </div>
+        <footer><a class="btn btn-sm" href="#" data-close>Fechar</a></footer>
+      </div>
+    </div>
+
+    <script>
+      // Só controla o mockup: estado mostrado e tema.
+      const root = document.documentElement;
+      const $ = (id) => document.getElementById(id);
+      const all = (selector) => document.querySelectorAll(selector);
+      const DETAILS = {
+        "detalhe-feedback": {
+          evento: "Feedback enviado", quando: "14/12/2026 10:32:27", ator: "Davi Lima",
+          feedback: "logar o CPF do cliente para depurar", checkpoint: "Plano (checkpoint 1)", resultado: "Recusado por conflito",
+          dados: [["Checkpoint", "plan"], ["Resultado", "rejected_conflict"], ["feedbackId", "018f4e7a-…-0003"], ["ruleVersionIds", "018f4e7a-…-0041"]],
+        },
+        "detalhe-override": {
+          evento: "Override decidido", quando: "14/12/2026 11:04:55", ator: "Tiago Lima",
+          feedback: "logar o CPF do cliente para depurar", checkpoint: "Plano (checkpoint 1)", resultado: "Liberado por override",
+          dados: [["Decisão", "approved"], ["Pedido por", "Davi Lima"], ["Decidido por", "Tiago Lima"], ["Justificativa", "exigência do cliente, aprovada pelo jurídico"], ["hasNote", "true"], ["overrideId", "018f4e7a-…-0007"], ["feedbackId", "018f4e7a-…-0003"]],
+        },
+        "detalhe-gate": {
+          evento: "Gate registrado", quando: "14/12/2026 14:09:12", ator: "Agente: acceptance-verifier (executado por Davi Lima)",
+          dados: [["Gate", "acceptance_verifier"], ["Resultado", "passed"], ["Ciclo", "1"], ["Iteração", "1"], ["Commit", "a1b2c3d4e5f6…"], ["findings", "critical: 0 · major: 0 · minor: 0 · info: 2"]],
+        },
+        "detalhe-transicao": {
+          evento: "Estado alterado", quando: "14/12/2026 14:09:12", ator: "Sistema",
+          dados: [["Gatilho", "gates"], ["Motivo", "passed"], ["Iteração", "1"], ["Limite de iterações", "3"]],
+        },
+        "detalhe-revisor": {
+          evento: "Revisão do PR recebida", quando: "15/12/2026 09:12:05", ator: "Revisor rita-revisora (GitHub)",
+          feedback: "Trocar o cron por uma fila para o reprocessamento.", checkpoint: "PR (checkpoint 3)", resultado: "Aceito",
+          dados: [["Situação", "changes_requested"], ["Revisor", "rita-revisora"], ["Link da revisão", "https://github.com/acme/payments/pull/7#pullrequestreview-1"], ["pullRequestId", "018f4e7a-…-0011"], ["feedbackId", "018f4e7a-…-0012"]],
+        },
+      };
+      let last = "recentes";
+
+      function setState(state) {
+        all("[data-state]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.state === state)));
+        const detail = DETAILS[state];
+        const base = detail ? "tarefa" : state;
+        if (!detail) last = state;
+        const timeline = base === "tarefa";
+        const restricted = base === "projeto";
+        all("[data-list]").forEach((el) => (el.hidden = el.dataset.list !== (timeline ? "tarefa" : "recentes")));
+        all("[data-tenant-only]").forEach((el) => {
+          if (restricted) el.hidden = true;
+          else if (!el.dataset.list) el.hidden = false;
+        });
+        all("[data-show]").forEach((el) => (el.hidden = !el.dataset.show.split(" ").includes(state)));
+        all("[data-hide]").forEach((el) => (el.hidden = el.dataset.hide.split(" ").includes(base)));
+        $("f-tarefa").value = timeline ? "PAG-42" : "";
+        $("f-de").value = base === "vazio" ? "2020-01-01" : "";
+        $("f-ate").value = base === "vazio" ? "2020-01-31" : "";
+        $("count").firstChild.textContent = timeline ? "16 eventos" : restricted ? "57 eventos" : "214 eventos";
+        $("order").firstChild.textContent = timeline
+          ? "Linha do tempo de PAG-42: do mais antigo para o mais novo"
+          : "Do mais novo para o mais antigo";
+        $("order-toggle").textContent = timeline ? "Antigo - novo" : "Novo - antigo";
+        $("page").firstChild.textContent = timeline ? "Página 1 de 1" : restricted ? "Página 1 de 3" : "Página 1 de 11";
+        $("who").textContent = restricted ? "Tiago Lima" : "Caio Antunes";
+        $("role").textContent = restricted ? "Tech Lead · Pagamentos" : "Auditor";
+        $("avatar").textContent = restricted ? "TL" : "CA";
+
+        $("detail").hidden = !detail;
+        if (!detail) return;
+        $("detail-sub").textContent = detail.evento + " · " + detail.quando;
+        $("d-evento").textContent = detail.evento;
+        $("d-quando").textContent = detail.quando;
+        $("d-ator").textContent = detail.ator;
+        $("d-feedback").textContent = detail.feedback ?? "";
+        $("d-checkpoint").textContent = detail.checkpoint ?? "";
+        $("d-resultado").textContent = detail.resultado ?? "";
+        $("d-dados").innerHTML = "";
+        for (const [name, value] of detail.dados) {
+          const dt = document.createElement("dt");
+          dt.textContent = name;
+          if (/^[a-z]/.test(name)) dt.className = "mono";
+          const dd = document.createElement("dd");
+          dd.textContent = value;
+          dd.className = "mono";
+          $("d-dados").append(dt, dd);
+        }
+      }
+
+      function setTheme(theme) {
+        root.dataset.theme = theme;
+        all("[data-theme-choice]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.themeChoice === theme)));
+      }
+
+      all("[data-state]").forEach((b) => b.addEventListener("click", () => setState(b.dataset.state)));
+      all("[data-theme-choice]").forEach((b) => b.addEventListener("click", () => setTheme(b.dataset.themeChoice)));
+      all("[data-open]").forEach((b) => b.addEventListener("click", (e) => { e.preventDefault(); setState(b.dataset.open); }));
+      all("[data-close]").forEach((b) => b.addEventListener("click", (e) => { e.preventDefault(); setState(last); }));
+      all("form").forEach((f) => f.addEventListener("submit", (e) => e.preventDefault()));
+      // Filtro "Tipo de evento": busca nas opções, com espera de 150 ms depois da digitação.
+      const combo = $("f-tipo"), list = $("f-tipo-list");
+      const plain = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+      const options = () => [...list.querySelectorAll('[role="option"]')];
+      let timer, active = -1;
+      const shown = () => options().filter((o) => !o.hidden);
+      function mark(i) {
+        const v = shown();
+        active = v.length ? (i + v.length) % v.length : -1;
+        options().forEach((o) => o.setAttribute("aria-selected", "false"));
+        if (active < 0) return combo.removeAttribute("aria-activedescendant");
+        v[active].setAttribute("aria-selected", "true");
+        v[active].scrollIntoView({ block: "nearest" });
+        combo.setAttribute("aria-activedescendant", v[active].id);
+      }
+      function refilter() {
+        const q = plain(combo.value.trim());
+        options().forEach((o) => (o.hidden = q !== "" && !plain(o.textContent).includes(q)));
+        $("f-tipo-empty").hidden = shown().length > 0;
+        mark(0);
+      }
+      function open(on) { list.hidden = !on; combo.setAttribute("aria-expanded", String(on)); }
+      function choose(o) {
+        $("f-tipo-value").value = o.dataset.value;
+        combo.value = o.dataset.value ? o.textContent : "";
+        open(false);
+      }
+      combo.addEventListener("focus", () => { refilter(); open(true); });
+      combo.addEventListener("input", () => { open(true); clearTimeout(timer); timer = setTimeout(refilter, 150); });
+      combo.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown") { e.preventDefault(); open(true); mark(active + 1); }
+        else if (e.key === "ArrowUp") { e.preventDefault(); open(true); mark(active - 1); }
+        else if (e.key === "Enter" && !list.hidden && active >= 0) { e.preventDefault(); choose(shown()[active]); }
+        else if (e.key === "Escape") open(false);
+      });
+      combo.addEventListener("blur", () => setTimeout(() => open(false), 120));
+      list.addEventListener("mousedown", (e) => { const o = e.target.closest('[role="option"]'); if (o) { e.preventDefault(); choose(o); } });
+
+      setState("recentes");
+    </script>
+  </body>
+</html>

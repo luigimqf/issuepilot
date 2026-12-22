@@ -15,6 +15,13 @@ export {
   type UserTenantLookup,
 } from "./client.js";
 export { appendEvent, type AppendEventInput } from "./events.js";
+export {
+  EVENT_TYPES,
+  PROJECT_PAYLOAD_EVENT_TYPES,
+  RULE_EVENT_TYPES,
+  TENANT_ONLY_EVENT_TYPES,
+  type EventType,
+} from "./event-types.js";
 export { isForeignKeyViolation, isUniqueViolation } from "./errors.js";
 export * as identityRepo from "./repositories/identity.js";
 export type {
@@ -29,7 +36,12 @@ export type {
 export * as cliTokensRepo from "./repositories/cli-tokens.js";
 export type { CliTokenRow } from "./repositories/cli-tokens.js";
 export * as eventsRepo from "./repositories/events.js";
-export type { DomainEventRow } from "./repositories/events.js";
+export type {
+  AuditEventFilter,
+  AuditEventRow,
+  AuditVisibilityFilter,
+  DomainEventRow,
+} from "./repositories/events.js";
 export * as projectsRepo from "./repositories/projects.js";
 export type {
   ListProjectsOptions,

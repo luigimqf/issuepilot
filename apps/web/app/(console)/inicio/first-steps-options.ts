@@ -9,4 +9,5 @@ export const FIRST_STEP_LINKS: Record<FirstStepId, { href: string; label: string
   review_rules: { href: "/regras", label: "Abrir Regras" },
   review_issue_templates: { href: "/templates-de-tarefa", label: "Abrir Templates de tarefa" },
   review_pending_approvals: { href: "/aprovacoes-pendentes", label: "Abrir Aprovações pendentes" },
+  review_audit: { href: "/auditoria", label: "Abrir Auditoria" },
 };

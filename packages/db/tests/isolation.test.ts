@@ -424,6 +424,18 @@ describe("domain_events é append-only", () => {
       ),
     ).rejects.toThrow(/append-only/);
   });
+
+  // PRD, RF-025 "Evento é imutável" (feature 015). O `throw` desfaz a transação se o TRUNCATE passasse: o banco
+  // local guarda os eventos de todos os tenants de teste.
+  it("ninguém esvazia a tabela: o app_user não tem TRUNCATE e o dono é barrado pelo trigger", async () => {
+    const truncate = (sql: Sql) =>
+      sql.begin(async (tx) => {
+        await tx`truncate domain_events`;
+        throw new Error("o TRUNCATE passou");
+      });
+    await expect(truncate(app)).rejects.toThrow(/permission denied/);
+    await expect(truncate(migrator)).rejects.toThrow(/append-only/);
+  });
 });
 
 describe("gate_runs e a reversão no plano (feature 013)", () => {

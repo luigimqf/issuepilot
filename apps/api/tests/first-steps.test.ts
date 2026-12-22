@@ -75,12 +75,25 @@ describe("GET /me/first-steps", () => {
       "review_rules",
       "review_issue_templates",
       "review_pending_approvals",
+      "review_audit",
     ]);
   });
 
-  it("Auditor não tem passo", async () => {
+  // Feature 015 (pendência da 016, P4): quem tem `audit.read` ganha o passo da Auditoria.
+  it("Auditor: o passo da Auditoria, que ele marca como feito; o Developer não o tem", async () => {
     const tenant = await newTenant();
-    expect(await steps(tenant.users.caio!)).toEqual({ visible: false, steps: [] });
+    const caio = tenant.users.caio!;
+    expect(await steps(caio)).toEqual({
+      visible: true,
+      steps: [{ id: "review_audit", done: false, informative: true }],
+    });
+    const marked = await acknowledge(caio, "review_audit");
+    expect(marked.status).toBe(200);
+    expect(firstStepsSchema.parse(marked.body)).toEqual({
+      visible: false,
+      steps: [{ id: "review_audit", done: true, informative: true }],
+    });
+    expect((await acknowledge(tenant.users.ana!, "review_audit")).status).toBe(404);
   });
 });
 

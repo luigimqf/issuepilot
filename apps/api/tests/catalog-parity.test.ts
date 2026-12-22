@@ -1,5 +1,11 @@
 // O domínio (packages/domain) e o contrato (packages/contracts) mantêm o mesmo catálogo de permissões e papéis.
 import * as contracts from "@issue-pilot/contracts";
+import {
+  EVENT_TYPES,
+  PROJECT_PAYLOAD_EVENT_TYPES,
+  RULE_EVENT_TYPES,
+  TENANT_ONLY_EVENT_TYPES,
+} from "@issue-pilot/db";
 import * as domain from "@issue-pilot/domain";
 import { missingMarkdownSections, TRACKER_OPT_IN_LABEL } from "@issue-pilot/integrations";
 import { describe, expect, it } from "vitest";
@@ -17,6 +23,29 @@ describe("catálogo de identidade: domínio = contrato", () => {
 describe("primeiros passos: domínio = contrato (feature 016)", () => {
   it("ids, na mesma ordem", () => {
     expect([...domain.FIRST_STEP_IDS]).toEqual([...contracts.FIRST_STEP_IDS]);
+  });
+});
+
+describe("tipos de evento: domínio = contrato (feature 015)", () => {
+  it("o mesmo catálogo, na mesma ordem, e um rótulo para cada tipo", () => {
+    expect([...domain.DOMAIN_EVENT_TYPES]).toEqual([...contracts.AUDIT_EVENT_TYPES]);
+    // `packages/db` não depende do domínio: `appendEvent` aceita a cópia dele da mesma lista.
+    expect([...EVENT_TYPES]).toEqual([...domain.DOMAIN_EVENT_TYPES]);
+    expect(Object.keys(contracts.AUDIT_EVENT_LABELS)).toEqual([...domain.DOMAIN_EVENT_TYPES]);
+    for (const type of domain.DOMAIN_EVENT_TYPES)
+      expect(contracts.AUDIT_EVENT_LABELS[type], type).toMatch(/\S/);
+  });
+
+  it("os grupos do escopo da auditoria são os mesmos no domínio e no banco", () => {
+    // A regra existe por extenso no domínio (`canSeeAuditEvent`) e em SQL no repositório (`visibleTo`).
+    expect([...PROJECT_PAYLOAD_EVENT_TYPES]).toEqual([...domain.PROJECT_PAYLOAD_EVENT_TYPES]);
+    expect([...RULE_EVENT_TYPES]).toEqual([...domain.RULE_EVENT_TYPES]);
+    expect([...TENANT_ONLY_EVENT_TYPES]).toEqual([...domain.TENANT_ONLY_EVENT_TYPES]);
+  });
+
+  it("o filtro de ator aceita os agentes do plugin", () => {
+    for (const agent of domain.AGENT_NAMES)
+      expect(contracts.auditEventListQuerySchema.safeParse({ actorId: agent }).success).toBe(true);
   });
 });
 

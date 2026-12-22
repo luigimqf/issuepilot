@@ -915,12 +915,14 @@ Cenário: Evento é imutável
   Então a operação é recusada pelo banco
 
 Cenário: Developer sem acesso à auditoria
-  Quando um Developer abre a tela de Auditoria
+  Quando um Developer chama GET /audit-events
   Então recebe 403 com código "FORBIDDEN"
+  E o menu "Auditoria" não aparece para ele
 ```
 
 **Regras de negócio**
 - Log append-only modelado para agregação futura (analytics).
+- Quem tem `audit.read` só em projetos vê os eventos desses projetos (menos os de papel atribuído ou removido) e os eventos de regras do tenant; o detalhe de um evento mostra o texto do feedback, a regra com versão e a explicação do conflito (feature 015, ADR-0019).
 
 ---
 
@@ -1002,6 +1004,7 @@ Cenário: Dispensar
 ```
 
 **Regras de negócio**
+- Quem tem `audit.read` vê o passo "Conhecer a Auditoria" (feature 015).
 - Os passos saem das permissões efetivas do usuário. O Tenant Admin vê o Onboarding guiado (RF-013) enquanto ele não termina.
 
 ---

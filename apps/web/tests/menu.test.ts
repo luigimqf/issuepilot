@@ -1,6 +1,6 @@
 import { BASE_ROLES, type RoleKey } from "@issue-pilot/domain";
 import { describe, expect, it } from "vitest";
-import { menuFor, primaryRoleLabel } from "../lib/menu";
+import { MENU, menuFor, primaryRoleLabel } from "../lib/menu";
 
 describe("menu por permissão", () => {
   it("Tenant Admin vê Usuários e papéis", () => {
@@ -44,6 +44,7 @@ describe("menu por permissão", () => {
       "Regras",
       "Base de conhecimento",
       "Aprovações pendentes",
+      "Auditoria",
       "Meus dispositivos",
       "Minha conta",
     ]);
@@ -65,6 +66,7 @@ describe("menu por permissão", () => {
       "Regras",
       "Base de conhecimento",
       "Aprovações pendentes",
+      "Auditoria",
       "Meus dispositivos",
       "Minha conta",
     ]);
@@ -109,9 +111,20 @@ describe("menu por permissão", () => {
     }
     expect(labelsFor("tech_lead")).not.toContain("Perfil da empresa");
     expect(labelsFor("tech_lead")).toContain("Templates de tarefa");
-    for (const role of ["developer", "auditor"] as const) {
-      expect(labelsFor(role)).toEqual(["Início", "Projetos", "Meus dispositivos", "Minha conta"]);
-    }
+    expect(labelsFor("developer")).toEqual([
+      "Início",
+      "Projetos",
+      "Meus dispositivos",
+      "Minha conta",
+    ]);
+    // Feature 015: o Auditor ganhou a tela dele.
+    expect(labelsFor("auditor")).toEqual([
+      "Início",
+      "Projetos",
+      "Auditoria",
+      "Meus dispositivos",
+      "Minha conta",
+    ]);
   });
 
   it("Templates de tarefa aparece com a permissão em qualquer escopo; Perfil da empresa, só no tenant inteiro", () => {
@@ -230,5 +243,30 @@ describe("menu por permissão", () => {
         "/aprovacoes-pendentes",
       );
     }
+  });
+
+  // Feature 015.
+  it("Auditoria para quem tem audit.read, em qualquer escopo", () => {
+    const labelsFor = (role: RoleKey, projectId: string | null = null) =>
+      menuFor(BASE_ROLES[role].permissions.map((permission) => ({ permission, projectId }))).map(
+        (i) => i.label,
+      );
+    for (const role of ["tenant_admin", "tech_lead", "auditor"] as const) {
+      expect(labelsFor(role), role).toContain("Auditoria");
+    }
+    for (const role of ["po", "developer"] as const) {
+      expect(labelsFor(role), role).not.toContain("Auditoria");
+    }
+    const projectId = "0190a000-0000-7000-8000-000000000001";
+    // Tech Lead e Auditor restritos a um projeto também entram: a tela mostra só o que o escopo alcança.
+    expect(labelsFor("tech_lead", projectId)).toContain("Auditoria");
+    expect(labelsFor("auditor", projectId)).toEqual([
+      "Início",
+      "Projetos",
+      "Auditoria",
+      "Meus dispositivos",
+      "Minha conta",
+    ]);
+    expect(MENU.find((i) => i.label === "Auditoria")?.href).toBe("/auditoria");
   });
 });

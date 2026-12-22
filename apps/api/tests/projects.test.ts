@@ -67,6 +67,8 @@ describe("POST /projects", () => {
       expect.objectContaining({ projectId: project.id }),
     );
     expect(events[0]!.actorId).toBe(tenant.users.admin!.id);
+    // Feature 015: o projeto vai também na coluna (a auditoria filtra o escopo por ela).
+    expect(events.map((e) => e.projectId)).toContain(project.id);
   });
 
   it("nome sem diferença de espaços em volta; chave opcional", async () => {
@@ -182,6 +184,7 @@ describe("PATCH /projects/{id}", () => {
     expect(res.body).toMatchObject({ name: "Pagamentos BR", issueTrackerProjectKey: "PAG" });
     const events = await eventsOf(t.db, tenant.id, "project.updated");
     expect(events.map((e) => e.payload)).toContainEqual(expect.objectContaining({ projectId: id }));
+    expect(events.map((e) => e.projectId)).toEqual(events.map(() => id));
   });
 
   it("chave omitida não muda; null remove", async () => {
@@ -205,8 +208,11 @@ describe("PATCH /projects/{id}", () => {
     expect((await patch(tenant, id, { name: "CRM", archived: false })).body).toMatchObject({
       archived: false,
     });
-    expect(await eventsOf(t.db, tenant.id, "project.archived")).toHaveLength(1);
-    expect(await eventsOf(t.db, tenant.id, "project.unarchived")).toHaveLength(1);
+    const archived = await eventsOf(t.db, tenant.id, "project.archived");
+    const unarchived = await eventsOf(t.db, tenant.id, "project.unarchived");
+    expect(archived).toHaveLength(1);
+    expect(unarchived).toHaveLength(1);
+    expect([archived[0]!.projectId, unarchived[0]!.projectId]).toEqual([id, id]);
   });
 
   it("sem mudança: 200 sem evento", async () => {

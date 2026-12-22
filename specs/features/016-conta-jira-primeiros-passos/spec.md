@@ -161,7 +161,7 @@ Funcionalidade: Primeiros passos por papel
 | Conferir os templates de tarefa | quem tem `issue_templates.manage` em algum escopo | informativo |
 | Conhecer Aprovações pendentes | quem tem `overrides.approve` ou `scope_changes.approve` | informativo |
 
-Os passos saem das permissões efetivas, como o menu, e não do nome do papel.
+Os passos saem das permissões efetivas, como o menu, e não do nome do papel. A feature 015 acrescentou o passo "Conhecer a Auditoria", para quem tem `audit.read` em algum escopo (texto e regra na spec 015).
 
 ## Interface
 

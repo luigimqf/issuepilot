@@ -17,3 +17,4 @@ export * from "./gates.js";
 export * from "./pull-requests.js";
 export * from "./feedback.js";
 export * from "./issue-context.js";
+export * from "./audit.js";

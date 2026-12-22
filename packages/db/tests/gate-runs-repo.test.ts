@@ -110,6 +110,35 @@ describe("gateRunsRepo", () => {
     expect(await list({})).toHaveLength(4);
   });
 
+  // Feature 015: o detalhe de `gate.recorded` na auditoria acha a execução pelos dados do evento.
+  it("acha a execução de um evento pelo gate, ciclo, iteração e commit", async () => {
+    const issue = await seedIssue("quality_check");
+    await client.withTenant(tenantId, async (tx) => {
+      await gateRunsRepo.insertGateRun(tx, gateRun(issue.id, { summary: "Primeiro commit." }));
+      await gateRunsRepo.insertGateRun(
+        tx,
+        gateRun(issue.id, { commitSha: "def5678", summary: "Segundo commit." }),
+      );
+      await gateRunsRepo.insertGateRun(tx, gateRun(issue.id, { agent: "code_reviewer" }));
+    });
+    const find = (over: Partial<Parameters<typeof gateRunsRepo.findGateRun>[1]>) =>
+      client.withTenant(tenantId, (tx) =>
+        gateRunsRepo.findGateRun(tx, {
+          issueId: issue.id,
+          agent: "test_runner",
+          cycle: 1,
+          iteration: 1,
+          commitSha: "abc1234",
+          ...over,
+        }),
+      );
+    expect((await find({}))?.summary).toBe("Primeiro commit.");
+    expect((await find({ commitSha: "def5678" }))?.summary).toBe("Segundo commit.");
+    expect((await find({ agent: "code_reviewer" }))?.agent).toBe("code_reviewer");
+    expect(await find({ iteration: 2 })).toBeNull();
+    expect(await find({ issueId: (await seedIssue("quality_check")).id })).toBeNull();
+  });
+
   it("o mesmo gate, commit e iteração só entra uma vez; outro commit entra", async () => {
     const issue = await seedIssue("quality_check");
     const insert = (over: Partial<Insert> = {}) =>

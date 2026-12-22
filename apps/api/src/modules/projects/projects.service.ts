@@ -16,7 +16,12 @@ import {
   type DbClient,
   type Tx,
 } from "@issue-pilot/db";
-import { hasAccessToProject, planProjectUpdate, projectsVisibleTo } from "@issue-pilot/domain";
+import {
+  hasAccessToProject,
+  planProjectUpdate,
+  projectsVisibleTo,
+  type ProjectEventType,
+} from "@issue-pilot/domain";
 import { uuidv7 } from "uuidv7";
 import { ApiError } from "../../common/errors/api-error.js";
 import { describeForLog } from "../../common/errors/error.filter.js";
@@ -215,12 +220,19 @@ export class ProjectsService {
     }
   }
 
-  private event(tx: Tx, auth: UserAuth, eventType: string, payload: Record<string, unknown>) {
+  /** O projeto vai na coluna e no payload: a auditoria filtra o escopo pela coluna (feature 015). */
+  private event(
+    tx: Tx,
+    auth: UserAuth,
+    eventType: ProjectEventType,
+    payload: Record<string, unknown> & { projectId: string },
+  ) {
     return appendEvent(tx, {
       tenantId: auth.tenantId,
       eventType,
       actorType: "user",
       actorId: auth.userId,
+      projectId: payload.projectId,
       payload,
     });
   }

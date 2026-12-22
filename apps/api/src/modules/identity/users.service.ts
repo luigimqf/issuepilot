@@ -12,6 +12,7 @@ import {
   identityRepo,
   isUniqueViolation,
   type DbClient,
+  type EventType,
   type Tx,
 } from "@issue-pilot/db";
 import { assertKeepsTenantAdmin } from "@issue-pilot/domain";
@@ -60,7 +61,7 @@ export class UserService {
       const current = await identityRepo.lockUser(tx, userId);
       if (!current) throw ApiError.notFound("Usuário não encontrado.");
 
-      const event = (eventType: string, extra: Record<string, string> = {}) =>
+      const event = (eventType: EventType, extra: Record<string, string> = {}) =>
         appendEvent(tx, {
           tenantId: auth.tenantId,
           eventType,

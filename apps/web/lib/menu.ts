@@ -21,6 +21,7 @@ export interface MenuItem {
     | "book"
     | "inbox"
     | "laptop"
+    | "history"
     | "user";
   /** Permissão no tenant inteiro exigida para ver o item; nulo = todos. */
   permission: Permission | null;
@@ -76,6 +77,14 @@ export const MENU: readonly MenuItem[] = [
     permission: "overrides.approve",
     anyScope: true,
     orAnyScope: ["scope_changes.approve"],
+  },
+  // Quem lê a trilha de auditoria, no tenant ou só em projetos (feature 015): a tela mostra o que o escopo alcança.
+  {
+    href: "/auditoria",
+    label: "Auditoria",
+    icon: "history",
+    permission: "audit.read",
+    anyScope: true,
   },
   // Todos os papéis: cada pessoa vê e revoga os próprios tokens de CLI (feature 007).
   { href: "/meus-dispositivos", label: "Meus dispositivos", icon: "laptop", permission: null },

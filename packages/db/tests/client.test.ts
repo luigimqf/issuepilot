@@ -136,7 +136,7 @@ describe("appendEvent", () => {
       client.withTenant(tenantA, (tx) =>
         appendEvent(tx, {
           tenantId: tenantB,
-          eventType: "x",
+          eventType: "tenant.settings_updated",
           actorType: "system",
           actorId: null,
           payload: {},

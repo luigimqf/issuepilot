@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { appendEvent, identityRepo, type DbClient } from "@issue-pilot/db";
+import { appendEvent, identityRepo, type DbClient, type EventType } from "@issue-pilot/db";
 import { isInvitationExpired } from "@issue-pilot/domain";
 import type { IdentityProvider, IdentitySession } from "@issue-pilot/integrations";
 import { uuidv7 } from "uuidv7";
@@ -49,7 +49,7 @@ export class InvitationAcceptance {
         name: person.name,
       });
       const event = (
-        eventType: string,
+        eventType: EventType,
         payload: Record<string, unknown>,
         projectId: string | null = null,
       ) =>

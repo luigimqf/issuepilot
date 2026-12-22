@@ -30,10 +30,11 @@ const MANAGE = ["review_rules", "review_issue_templates", "review_pending_approv
 describe("primeiros passos (feature 016)", () => {
   it.each<[RoleKey, string[]]>([
     ["developer", CLI],
-    ["tech_lead", [...CLI, ...MANAGE]],
+    ["tech_lead", [...CLI, ...MANAGE, "review_audit"]],
     ["po", ["review_issue_templates", "review_pending_approvals"]],
-    ["tenant_admin", MANAGE],
-    ["auditor", []],
+    ["tenant_admin", [...MANAGE, "review_audit"]],
+    // Feature 015: quem tem `audit.read` ganha o passo da Auditoria.
+    ["auditor", ["review_audit"]],
   ])("%s", (role, expected) => {
     expect(ids(permissionsOf(role))).toEqual(expected);
     expect(firstStepsFor(permissionsOf(role), facts()).visible).toBe(expected.length > 0);
@@ -65,6 +66,7 @@ describe("primeiros passos (feature 016)", () => {
     ]);
     expect(isInformativeStep("install_plugin")).toBe(false);
     expect(isInformativeStep("review_rules")).toBe(true);
+    expect(isInformativeStep("review_audit")).toBe(true);
   });
 
   it("some quando tudo está feito ou dispensado, e volta se um passo automático deixar de valer", () => {

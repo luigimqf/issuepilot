@@ -517,3 +517,20 @@ export async function lockRulesForShare(tx: Tx, ruleIds: readonly string[]): Pro
     .orderBy(asc(rules.id))
     .for("share");
 }
+
+/**
+ * Versões de regra pelos ids (feature 015): o que um evento cita em `rule_version_ids`, com o texto daquela
+ * versão. Na ordem do título e da versão; id que não existe fica de fora.
+ */
+export async function listRuleVersionsByIds(
+  tx: Tx,
+  ruleVersionIds: readonly string[],
+): Promise<RuleVersionRow[]> {
+  const ids = [...new Set(ruleVersionIds)];
+  if (ids.length === 0) return [];
+  return tx
+    .select()
+    .from(ruleVersions)
+    .where(inArray(ruleVersions.id, ids))
+    .orderBy(asc(ruleVersions.title), asc(ruleVersions.version), asc(ruleVersions.id));
+}

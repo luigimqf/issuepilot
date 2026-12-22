@@ -135,6 +135,8 @@ describe("POST /webhooks/github", () => {
     const events = await eventsOf(t.db, s.tenant.id, "repository.claude_md_checked");
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ actorType: "webhook", actorId: "github" });
+    expect(events[0]!.projectId).toBe(events[0]!.payload.projectId);
+    expect(events[0]!.projectId).toMatch(/^[0-9a-f-]{36}$/);
   });
 
   it("push que muda o CLAUDE.md enfileira a checagem com as regras; a entrega repetida, não (feature 008)", async () => {

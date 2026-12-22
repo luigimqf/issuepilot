@@ -27,6 +27,7 @@ Funcionalidade: Primeiros passos por papel
       | Conhecer as regras do projeto               |
       | Conferir os templates de tarefa             |
       | Conhecer Aprovações pendentes               |
+      | Conhecer a Auditoria                        |
 
   Cenário: PO no primeiro acesso
     Dado que sou PO
@@ -34,6 +35,13 @@ Funcionalidade: Primeiros passos por papel
     Então vejo os primeiros passos:
       | Conferir os templates de tarefa |
       | Conhecer Aprovações pendentes   |
+
+  # Feature 015 (pendência da 016, P4): o Auditor ganhou um passo; Tech Lead e Tenant Admin também o veem.
+  Cenário: Auditor no primeiro acesso
+    Dado que sou Auditor no console
+    Quando abro o Início
+    Então vejo os primeiros passos:
+      | Conhecer a Auditoria |
 
   Cenário: Passo feito fica marcado
     Dado que sou Developer
@@ -62,6 +70,7 @@ Funcionalidade: Primeiros passos por papel
       | Conhecer as regras do projeto   |
       | Conferir os templates de tarefa |
       | Conhecer Aprovações pendentes   |
+      | Conhecer a Auditoria            |
 
   Cenário: Usuário com mais de um papel
     Dado que sou Tech Lead e PO
@@ -73,3 +82,4 @@ Funcionalidade: Primeiros passos por papel
       | Conhecer as regras do projeto               |
       | Conferir os templates de tarefa             |
       | Conhecer Aprovações pendentes               |
+      | Conhecer a Auditoria                        |

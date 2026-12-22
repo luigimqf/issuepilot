@@ -229,3 +229,18 @@ describe("migração 0016_issue_intake (feature 010)", () => {
     expect(grant?.can).toBe(true);
   });
 });
+
+describe("índices da auditoria (feature 015, migração 0023)", () => {
+  it("domain_events tem os índices por projeto e por ator, com o tenant na frente", async () => {
+    const rows = await migrator<Array<{ indexname: string; indexdef: string }>>`
+      select indexname, indexdef from pg_indexes
+      where tablename = 'domain_events' and indexname like 'domain_events_tenant_%' order by indexname`;
+    const byName = new Map(rows.map((row) => [row.indexname, row.indexdef]));
+    expect(byName.get("domain_events_tenant_project_occurred_idx")).toMatch(
+      /\(tenant_id, project_id, occurred_at\)/,
+    );
+    expect(byName.get("domain_events_tenant_actor_occurred_idx")).toMatch(
+      /\(tenant_id, actor_id, occurred_at\)/,
+    );
+  });
+});
